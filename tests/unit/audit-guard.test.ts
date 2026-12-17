@@ -158,6 +158,13 @@ describe('DG-06: AuditLog rows must be written through writeAudit()', () => {
         // shops, moved on the owner's word, one CLOSE / REACTIVATE row each, in
         // that customer's own transaction (no STARTING / COMPLETED pair needed).
         'scripts/ops/customer-status-drift.ts',
+        // The document-expiry worker (switched off, deployed nowhere, not approved):
+        // one PHOTO_VIEW row per stored picture it fetches, written before the fetch,
+        // source script:document-expiry:<run id>. It may not import lib/audit, which
+        // opens the app's database (docs/DOCUMENT-EXPIRY-WORKER.md). Unlike the
+        // scripts above it is not run by hand and refuses the owner login: it builds
+        // its own client on a non-owner role (tests/unit/scripts-production-guard).
+        'scripts/document-expiry/worker.ts',
       ];
       for (const f of OPERATOR_WRITERS) {
         expect(await guardHits(f, code), `${f} must stay outside the rule`).toHaveLength(0);
@@ -213,6 +220,7 @@ describe('DG-06: AuditLog rows must be written through writeAudit()', () => {
         'scripts/ops/visitdays-from-sheets.ts',
         'scripts/ops/app-role.ts',
         'scripts/ops/customer-status-drift.ts',
+        'scripts/document-expiry/worker.ts',
       ].sort();
 
       expect(

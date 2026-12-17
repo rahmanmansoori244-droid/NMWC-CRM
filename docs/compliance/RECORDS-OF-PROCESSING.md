@@ -105,7 +105,7 @@ Retention periods are the ones the system actually enforces — see `DATA-RETENT
 | **Retention** | Rate-limit rows 1 day; dumps 30 days; Sentry per its own org setting **[OWNER]**; Vercel logs 30 days with Observability Plus since the Pro upgrade on 2026-09-27 (request paths, including search terms, are not scrubbed: DATA-RETENTION-SCHEDULE.md). Since the watch-and-prove branch (gap 25) every clean-up the application runs keeps a summary of each batch it deletes (`PurgeSummary`: table, rule, count, date range, counts by category — never a key, a name or text), kept for ever; the periods did not change. |
 | **Lawful basis** | **[COUNSEL]** |
 
-**The rows the ledger cannot attribute to a device.** Ten maintenance scripts write
+**The rows the ledger cannot attribute to a device.** Eleven scripts write
 `AuditLog` directly: the bulk credential reset, the go-live account bootstrap, the
 least-privilege role probe (whose insert is rolled back and is not an audit record at
 all), and six
@@ -119,7 +119,13 @@ rescore (`scripts/ops/rescore-completeness.ts`, auditor recheck F21) and the
 visit-day sheet load (`scripts/ops/visitdays-from-sheets.ts`); and the customer-status
 drift fix (`scripts/ops/customer-status-drift.ts`, owner decision 7, 2026-10-07), which
 writes one `CLOSE` or `REACTIVATE` row on each customer it moves, in that customer's own
-transaction. Three more — the synthetic-data wipe, its clean-up and the branch flatten —
+transaction. The eleventh is the document-expiry worker (`scripts/document-expiry/worker.ts`),
+which is switched off and deployed nowhere: if it is ever run, it writes one `PHOTO_VIEW` row
+per stored picture it fetches, before the fetch, under the Data Steward named in its settings,
+with the reason `system: document expiry OCR` and the source `script:document-expiry:<run id>`
+(`docs/DOCUMENT-EXPIRY-WORKER.md`). Unlike the others it would be started by a timer, not by
+a person, so the Data Steward its rows name did not open the picture himself: whose name those
+rows should carry is an open owner decision (question 27 of that document). Three more — the synthetic-data wipe, its clean-up and the branch flatten —
 wrote rows of the same class until the owner removed them from the repository on
 2026-10-11 (data audit 2026-10-10; git history keeps them), so rows of this class from
 them can already be in the ledger. An operator runs
