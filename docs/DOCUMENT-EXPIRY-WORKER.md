@@ -3,7 +3,7 @@
 **State, in one line: the code is in the repository, switched off, deployed nowhere, and not
 approved by the owner.**
 
-This page is for the owner first. Parts 1 to 4 are plain English. Parts 5 to 9 are for the
+This page is for the owner first. Parts 1 to 4 are plain English. Parts 5 to 10 are for the
 person who would install it, and they are technical.
 
 ---
@@ -133,7 +133,13 @@ is decided by accident. Each question says what the code does today.
 19. **Should reading problems give a note?** _Today:_ yes. A "review" note is sent for: a
     paper of the wrong type, a CR number that looks different, no readable date, two different
     dates, a blank or unrecognised page, a picture the reader refuses, more than 4 pages on
-    file, and more than one set of the same paper on file.
+    file, and more than one set of the same paper on file. Also open: who acts on these notes
+    and what they should say (the wording is the bundle's); how dark a page must be before it
+    counts as not blank (the bundle's threshold); and whether a document with a refused
+    picture should still get date reminders (_today:_ no, it gets only the one review note for
+    that version, without a date). A picture whose stored file type is not JPEG, PNG or WebP
+    is refused on that stored type alone, although the app may still show it (the app also
+    trusts the file name's ending); should the worker do the same?
 20. **Should "document number not readable" give a note on its own?** _Today:_ yes, even when
     the date is years away (`REVIEW_WHEN_NUMBER_UNREADABLE = true` in `policy.ts`). On the
     author's samples about one paper in four had a number the reader could not find.
@@ -171,7 +177,9 @@ is decided by accident. Each question says what the code does today.
 29. **How long may the worker keep its own records?** _Today:_ on its own computer it keeps
     the dates it read for 30 days after last use, a list of notes already sent for 365 days,
     and a list of pictures that failed. A picture that keeps failing is retried after 6 hours,
-    24 hours, 72 hours, then every 7 days, with no end.
+    24 hours, 72 hours, then every 7 days, with no end. Should it give up after some tries, and
+    who is told when it does? (Today nobody is told: a failure sends no note, and every run
+    exits 2 while a picture is on hold.)
 30. **Whose papers were the bundle author's 23 sample pages, and where were they processed?**
     _Today:_ not known.
 31. **Is machine reading of ID cards allowed under Omani data-protection law?** This is a
@@ -184,7 +192,7 @@ is decided by accident. Each question says what the code does today.
 
 ## 5. How it works
 
-Three files of TypeScript and one of Python, all in `scripts/document-expiry/`:
+Four files of TypeScript and one of Python, all in `scripts/document-expiry/`:
 
 | File         | Job                                                                                                                                                       |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -205,11 +213,12 @@ Three files of TypeScript and one of Python, all in `scripts/document-expiry/`:
 --version` must give a version; one real scan of a generated blank picture through
    `scan.py` must come back as "blank".
 4. Connect with one connection. Refuse when the login is a superuser or owns the `AuditLog`
-   table. Drop recipients who are not eligible Data Stewards (active, not test, no pending
-   password change, role STEWARD) and print how many were dropped; refuse if none is left.
-5. `run()` takes a database advisory lock (key `2026121701`). If another run holds it, the run
-   prints one line and exits 0. It then checks that the audit actor is an eligible Data
-   Steward, once.
+   table. Take a database advisory lock (key `2026121701`): if another run holds it, print one
+   line and exit 0, before anything else is read or the cache is opened. Drop recipients who
+   are not eligible Data Stewards (active, not test, no pending password change, role
+   STEWARD) and print how many were dropped; refuse if none is left.
+5. `run()` re-takes the same lock (and again before each batch and each note), then checks
+   that the audit actor is an eligible Data Steward, once.
 6. It walks the customers in pages of 50, by id. For each customer and each of the five
    documents it collects the live pages and computes the document's **revision**: SHA-256
    over the customer id, the document kind, the CR pointer (CR only), each page's id, storage
@@ -268,6 +277,9 @@ and bucket, the reader version (SHA-256 of `scan.py` plus the Tesseract version)
 and the page id; the notes already written; and the failure holds. It holds no picture, no
 text and no document number, only dates and the six flags. Losing it costs a full re-read
 (new audit rows, the page budget) but no duplicate note while the old note rows still exist.
+A refused picture is kept in the same table as the readings, so it too is read again (one new
+audit row) after 30 days without a run that looks at it, or after the reader changes (a new
+`scan.py` or Tesseract version); the review note is not repeated.
 
 ## 6. Settings and command line
 
@@ -278,7 +290,8 @@ node --import tsx scripts/document-expiry/main.ts --expect-host <database host> 
 ```
 
 `--expect-host` follows the rule of every other script here (`docs/OPERATIONS.md` §5j): it must
-match the host in `EXPIRY_DATABASE_URL`, and production is reachable only when it names
+be part of the host in `EXPIRY_DATABASE_URL` (the guard checks that the host contains it), and
+production is reachable only when it names
 production. `--expect-bucket` must equal `EXPIRY_R2_BUCKET`.
 
 The settings (template: `scripts/document-expiry/worker.env.example`; secrets marked S):
