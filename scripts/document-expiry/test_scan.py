@@ -333,6 +333,38 @@ class ExitCodes(unittest.TestCase):
             self.assertEqual(done.stdout, b'')
 
 
+class Header(unittest.TestCase):
+    """main() in this process, with the page reading patched to succeed: only the header can fail."""
+
+    OK = dict(dates=[], wrong=False, mismatch=False, blank=True, recognised=False, number=False)
+
+    def call(self, header):
+        stdin = io.BytesIO(json.dumps(header).encode() + b'\n' + png(white((120, 120))))
+        stdout = io.StringIO()
+        with patch.object(scan, 'inspect', return_value=self.OK):
+            code = scan.main(stdin, stdout)
+        return code, stdout.getvalue()
+
+    def test_good_header(self):
+        self.assertEqual(self.call({'slot': 'VAT_CERT', 'expected': '5520917'})[0], 0)
+
+    def test_unknown_slot_is_exit_4(self):
+        self.assertEqual(self.call({'slot': 'PASSPORT', 'expected': None}), (4, ''))
+
+    def test_expected_that_is_not_a_string_is_exit_4(self):
+        self.assertEqual(self.call({'slot': 'VAT_CERT', 'expected': 5520917}), (4, ''))
+
+
+class OutOfMemory(unittest.TestCase):
+    def test_memory_error_is_not_a_refusal(self):
+        # Running out of memory describes the host, not the picture: temporary (4), never 3.
+        with patch.object(scan.Image, 'open', side_effect=MemoryError):
+            with self.assertRaises(MemoryError):
+                picture(png(white((120, 120))))
+            stdin = io.BytesIO(b'{"slot": "VAT_CERT", "expected": null}\n' + png(white((120, 120))))
+            self.assertEqual(scan.main(stdin, io.StringIO()), 4)
+
+
 def find_tesseract():
     path = os.environ.get('EXPIRY_TESSERACT') or shutil.which('tesseract')
     return os.path.abspath(path) if path and os.path.exists(path) else None
