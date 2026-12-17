@@ -297,6 +297,11 @@ describe('policy', () => {
     const n = plan('ID_CARD', [], NOW, ['picture']);
     expect(n).toMatchObject({ stage: 'refused', title: 'Owner ID · review' });
     expect(n!.body).toBe('picture cannot be read by the checker · Verify the current original.');
+    // The other pages' date is not shown: the delivered notice for a document not
+    // fully read showed none.
+    expect(plan('VAT_CERT', [hit], NOW, ['picture'])!.body).toBe(
+      'picture cannot be read by the checker · Verify the current original.'
+    );
     expect(plan('ID_CARD', [], NOW, ['pages'])!.body).toContain(
       `more than ${MAX_PAGES_PER_DOCUMENT} pages on file`
     );

@@ -218,17 +218,13 @@ export function plan(
 ): Notice | null {
   const dates = [...new Set(reads.flatMap((r) => r.dates))];
   if (refusals.length) {
+    // No date, even when the other pages read one: the delivered notice for a
+    // document not fully read showed none, and adding one is the owner's call.
     const causes = [...new Set(refusals)].map((c) => REFUSAL_TEXT[c]);
     return {
       stage: 'refused',
       title: labels[slot] + ' · review',
-      body: [
-        dates.length === 1 && !reads.some((r) => r.wrong) ? 'OCR date ' + dates[0] : '',
-        ...causes,
-        'Verify the current original.',
-      ]
-        .filter(Boolean)
-        .join(' · '),
+      body: [...causes, 'Verify the current original.'].join(' · '),
     };
   }
   const issues: string[] = [];
