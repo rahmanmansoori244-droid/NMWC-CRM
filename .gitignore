@@ -79,3 +79,9 @@ prisma/*.db-journal
 # Launch e2e (playwright.launch.config.ts): crash registry and server logs.
 # Kept OUTSIDE test-results/ so a later run cannot wipe a crashed run's registry.
 /.e2e-launch/
+
+# The document-expiry worker's local state (SQLite cache, its -wal/-shm/-journal files)
+# and Python bytecode from its reader and tests: never committed.
+*.sqlite
+*.sqlite-*
+__pycache__/

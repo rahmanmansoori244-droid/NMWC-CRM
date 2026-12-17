@@ -1,8 +1,17 @@
+# UNTESTED TEMPLATE. Never installed or run: systemd was not available where this was
+# written. Check it on the target host with `systemd-analyze verify` and
+# `systemd-analyze security nmwc-expiry.service` before use. docs/DOCUMENT-EXPIRY-WORKER.md
+# part 8 is the set-up; nothing may be installed before the owner's answers (part 4).
+#
+# Replace EXPECT_HOST_HERE and EXPECT_BUCKET_HERE below with the database host and the
+# photo bucket, so both are named in this reviewed file and not next to the credentials.
+# Left as they are, the worker refuses to start (they match no database and no bucket).
 [Unit]
 Description=NMWC credit document expiry review
 Wants=network-online.target
 After=network-online.target
-ConditionPathExists=/etc/nmwc/expiry.env
+# A missing settings file is a failure, not a silent skip.
+AssertPathExists=/etc/nmwc/expiry.env
 
 [Service]
 Type=oneshot
@@ -10,10 +19,13 @@ User=nmwc-expiry
 Group=nmwc-expiry
 WorkingDirectory=/opt/nmwc-crm
 EnvironmentFile=/etc/nmwc/expiry.env
-ExecStart=/usr/bin/node --import tsx scripts/document-expiry/main.ts
+ExecStart=/usr/bin/node --import tsx scripts/document-expiry/main.ts --expect-host EXPECT_HOST_HERE --expect-bucket EXPECT_BUCKET_HERE
+# /var/lib/nmwc-expiry, mode 0700: put EXPIRY_STATE (the SQLite cache) here.
 StateDirectory=nmwc-expiry
 StateDirectoryMode=0700
 UMask=0077
+# A time-out or stop kills the whole group: node, python and tesseract.
+KillMode=control-group
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -21,9 +33,19 @@ ProtectHome=true
 ProtectSystem=strict
 ProtectKernelTunables=true
 ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+RemoveIPC=true
 CapabilityBoundingSet=
 MemoryMax=1300M
 TasksMax=96
 LimitCORE=0
+# Above EXPIRY_MAX_MINUTES (at most 45) plus the last page's reading time.
 TimeoutStartSec=50min

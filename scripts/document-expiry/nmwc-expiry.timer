@@ -1,3 +1,7 @@
+# UNTESTED TEMPLATE. Never installed or run: systemd was not available where this was
+# written. Do not enable it before the owner's answers (docs/DOCUMENT-EXPIRY-WORKER.md
+# part 4). The schedule below is the delivered one and is itself an owner decision
+# (question 18): every day, Friday and Saturday included.
 [Unit]
 Description=Run NMWC document checks at 07:15 and 13:15 Oman time
 
