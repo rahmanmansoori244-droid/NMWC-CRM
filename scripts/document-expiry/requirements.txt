@@ -1,2 +1,4 @@
-Pillow>=11.3,<14
-numpy>=1.26,<3
+# The versions scan.py and test_scan.py were tested with. Exact pins; hash pinning
+# (pip --require-hashes) and a release-age check are still open: docs/DOCUMENT-EXPIRY-WORKER.md.
+Pillow==12.2.0
+numpy==2.3.1
