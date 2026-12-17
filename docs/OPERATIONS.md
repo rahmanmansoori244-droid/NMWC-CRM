@@ -1319,6 +1319,12 @@ The next night's `test-flags-changed` check reports the change (that is expected
 
 **Deploy order of its alert.** Migration `20261114110000_notification_temix_daily_summary` adds the notification kind `TEMIX_DAILY_SUMMARY` on its own. The build that ships it reads the kind but never writes it (`lib/temix-daily-policy.ts` `TEMIX_DAILY_SUMMARY_ENABLED = false`; finalize calls the writer only inside that switch, so while it is off not even the counts are read for it, and the day's page says the alert is off); a one-line follow-up commit turns it on once that build has served production and passed smoke, as for `INTEGRITY_ALERT` (§5k "Deploy order"). Before rolling back past the build that turned it on, delete the `TEMIX_DAILY_SUMMARY` notification rows.
 
+### The document-expiry worker (not deployed, not approved)
+
+`scripts/document-expiry/` holds a worker for a separate Linux host that would read the stored credit-document pictures and leave the Data Stewards a `DOCUMENT_EXPIRY` note. It is **switched off, deployed nowhere and not approved**; nothing here is to be done before the owner answers the questions in `docs/DOCUMENT-EXPIRY-WORKER.md` §4. That document is the whole runbook: set-up and activation (§8), exit codes and counters (§7), roll-back (§9). Nothing in the CRM watches the worker: it records no heartbeat.
+
+**Deploy order of its notification kind (step one of two).** Migration `20261217120000_notification_document_expiry` adds the kind `DOCUMENT_EXPIRY` on its own. The build that ships it reads the kind (the inbox label) but never writes it: the worker's notify mode is refused while `scripts/document-expiry/policy.ts` `DOCUMENT_EXPIRY_NOTIFY_ENABLED = false`. A one-line follow-up commit turns it on, once that build has served production and passed smoke and the owner has approved the feature, as for `TEMIX_DAILY_SUMMARY` above. The worker's host checkout moves only after production serves the same commit, and goes back with it. Before rolling back past the build that reads the kind, stop the worker and delete the `DOCUMENT_EXPIRY` notification rows.
+
 ### Re-import the master after a bulk fix
 
 **The rule (code review 2026-11-10, finding 1; the owner's field-ownership rule).** The CRM is

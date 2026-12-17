@@ -67,6 +67,12 @@ This is the hardest question in the system and it was created deliberately.
 
 **Needed from the owner.** The account holder of record per vendor, and whether each is being transferred to the company — including whether the notification sender moves to a dedicated or company mailbox before e-mail is switched on.
 
+## Q7 — May the stored identity documents be read by a machine?
+
+**Facts.** The repository holds a document-expiry worker (`scripts/document-expiry/`, `docs/DOCUMENT-EXPIRY-WORKER.md`) that is **switched off, deployed nowhere and not approved**. If it were run, it would pass the stored photographs of each active customer's CR, the owner's ID card, the VAT certificate, the tax card and the chamber membership certificate through a text reader (Tesseract) on a separate computer whose location is not decided. On an ID card the reader sees the whole card, the civil number included, in memory only; it keeps the printed expiry date. That date would be kept in a local cache on that computer (30 days after last use) and could appear in the text of an in-app note to the Data Stewards (kept 90 days after reading, 180 unread). Each picture read would add a permanent audit row. Today the documents are only stored and shown to staff (`RECORDS-OF-PROCESSING.md` A3); none of the compliance records describes machine reading, and the worker's host is not in `DATA-RESIDENCY-REGISTER.md`.
+
+**Needed from counsel.** Whether automated reading of owners' identity documents and the other credit documents, to watch their expiry dates, falls within the purpose for which they were collected or needs its own basis or notice; whether the location of the reading computer matters (Q1); and what retention would apply to the dates it keeps.
+
 ---
 
 ## Timing

@@ -88,6 +88,19 @@ and `NEXT_PUBLIC_SENTRY_RELEASE` at build time.
   a new key cannot decrypt the dumps made for the old one. OPERATIONS.md §6.7.
 - **Local `.env` files** on the owner's machine. The main checkout's `.env` holds the
   **production** `DIRECT_URL`. Anyone with that machine holds the owner role.
+- **The document-expiry worker's settings — not in use: worker not deployed.** If it is ever
+  installed (`docs/DOCUMENT-EXPIRY-WORKER.md`, owner decision), a separate Linux host holds
+  them in `/etc/nmwc/expiry.env`, and that host becomes a credential holder of its own. The
+  secrets: `EXPIRY_DATABASE_URL` (its own database login, never the owner and never a
+  superuser; which login is the owner's decision) and `EXPIRY_R2_ACCESS_KEY_ID` /
+  `EXPIRY_R2_SECRET_ACCESS_KEY` (its own storage token, meant to be read-only on the photo
+  bucket; never the app's `R2_*` token). If they leak: the database login's reach, and
+  every photograph in the bucket, the confidential documents included; revoke both. The
+  settings: `EXPIRY_MODE`, `EXPIRY_R2_ACCOUNT_ID`, `EXPIRY_R2_BUCKET`, `EXPIRY_PYTHON`,
+  `EXPIRY_TESSERACT`, `TESSDATA_PREFIX`, `EXPIRY_STATE`, `EXPIRY_AUDIT_ACTOR_ID`,
+  `EXPIRY_RECIPIENT_IDS`, `EXPIRY_PAGE_BUDGET`, `EXPIRY_NOTICE_BUDGET`, `EXPIRY_MAX_MINUTES`.
+  Rotating either secret means changing that file on the host, as well as in Neon or
+  Cloudflare.
 - **Application accounts with administrative reach**: the Data Steward and the Managers.
   These are users of the app, not infrastructure, but if the only active Steward is
   unavailable, nobody can import, correct quarantined rows or reset passwords. Keep at
