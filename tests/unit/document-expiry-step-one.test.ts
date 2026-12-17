@@ -71,7 +71,9 @@ describe('step one: the kind exists and is read', () => {
     expect(list).toMatch(/DOCUMENT_EXPIRY: 'bg-amber-50 text-amber-800 ring-amber-200'/);
   });
 
-  it('is not e-mailed and asks nobody to act', () => {
+  // The bell still counts it in the red action number (every kind but REQUEST_FYI
+  // does): which bell group it belongs in is an owner question, not decided here.
+  it('is not e-mailed and is in no must-act list', () => {
     expect(EMAIL_KINDS as readonly string[]).not.toContain('DOCUMENT_EXPIRY');
     expect(MUST_ACT_KINDS as readonly string[]).not.toContain('DOCUMENT_EXPIRY');
     expect(SETTLED_ON_DECISION_KINDS as readonly string[]).not.toContain('DOCUMENT_EXPIRY');
