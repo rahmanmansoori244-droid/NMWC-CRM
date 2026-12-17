@@ -220,6 +220,28 @@ export async function selfTest(s: Settings): Promise<string> {
   return digest(scanPyDigest(), line.trim());
 }
 
+/**
+ * The start-up refusal of the database owner login: a superuser, or a role that
+ * owns (or is a member of the owner of) the AuditLog table, can switch off the
+ * audit trail's append-only protection and must never run this worker. Any other
+ * role is accepted. Exported so the integration suite checks this same query.
+ */
+export async function refuseOwnerLogin(db: Pick<PrismaClient, '$queryRaw'>): Promise<void> {
+  const roles = await db.$queryRaw<Array<{ superuser: boolean; owner: boolean }>>`
+    SELECT r.rolsuper AS "superuser", pg_has_role(current_user, c.relowner, 'MEMBER') AS "owner"
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_roles r ON r.rolname = current_user
+    WHERE c.relname = 'AuditLog' AND n.nspname = current_schema()`;
+  const role = roles[0];
+  if (!role) throw new ExpiryRefusal('The database has no AuditLog table in its schema.');
+  if (role.superuser || role.owner)
+    throw new ExpiryRefusal(
+      'Refused: EXPIRY_DATABASE_URL logs in as a superuser or as the owner of the AuditLog table. ' +
+        'The worker must use a role that does not own the database.'
+    );
+}
+
 /** What may be printed about an error: the worker's fixed message, or a class name and a code. */
 export function errorLine(e: unknown): string {
   if (e instanceof ExpiryRefusal) return e.message;
@@ -264,19 +286,7 @@ async function main(): Promise<number> {
   const db = new PrismaClient({ datasourceUrl: url });
   let cache: ReturnType<typeof openCache> | null = null;
   try {
-    const roles = await db.$queryRaw<Array<{ superuser: boolean; owner: boolean }>>`
-      SELECT r.rolsuper AS "superuser", pg_has_role(current_user, c.relowner, 'MEMBER') AS "owner"
-      FROM pg_class c
-      JOIN pg_namespace n ON n.oid = c.relnamespace
-      JOIN pg_roles r ON r.rolname = current_user
-      WHERE c.relname = 'AuditLog' AND n.nspname = current_schema()`;
-    const role = roles[0];
-    if (!role) throw new ExpiryRefusal('The database has no AuditLog table in its schema.');
-    if (role.superuser || role.owner)
-      throw new ExpiryRefusal(
-        'Refused: EXPIRY_DATABASE_URL logs in as a superuser or as the owner of the AuditLog table. ' +
-          'The worker must use a role that does not own the database.'
-      );
+    await refuseOwnerLogin(db);
     const eligible = await db.user.findMany({
       where: { id: { in: s.recipients }, ...STEWARD },
       select: { id: true },
