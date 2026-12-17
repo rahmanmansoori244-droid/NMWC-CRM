@@ -116,6 +116,16 @@ describe('main.ts as a command', { timeout: 60_000 }, () => {
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/refused by the production guard/);
     expect(r.out).toMatch(/\[db-guard\] refusing/);
+    // A part of the production host that is not the production marker matches the
+    // host, but does not name production: still refused, by the second rule.
+    const part = runMain({ ...SETTINGS, EXPIRY_DATABASE_URL: url(PROD_HOST) }, [
+      '--expect-host',
+      'region.invalid',
+      '--expect-bucket',
+      'test-bucket',
+    ]);
+    expect(part.status).toBe(1);
+    expect(part.out).toMatch(/\[db-guard\] refusing: this connection points at PRODUCTION/);
   });
 
   it('refuses the production photo bucket with a database that is not production', () => {
@@ -194,7 +204,7 @@ describe('main.ts helpers', () => {
     expect(errorLine(Object.assign(new Error('x'), { code: 'has a value: secret' }))).toBe('Error');
   });
 
-  it('exits 2 when pages failed or are held, or documents were deferred or changed', () => {
+  it('exits 2 when pages failed or are held, documents were deferred or changed, or a recipient left', () => {
     const clean = {
       busy: false,
       customers: 1,

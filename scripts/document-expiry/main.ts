@@ -19,7 +19,7 @@
  * Exit codes: 0 done (or disabled, or another run holds the lock); 1 refused or
  * failed (one line: a fixed message, or an error's class and code, never a
  * value); 2 done, but pages failed or are held, or documents were deferred or
- * changed under the run.
+ * changed under the run, or a recipient stopped being eligible (exitCodeFor).
  */
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -50,7 +50,7 @@ import {
   MAX_MINUTES_RANGE,
   PRODUCTION_PHOTO_BUCKET,
 } from './policy';
-import { run, STEWARD, type Stats } from './worker';
+import { run, STEWARD, takeRunLock, type Stats } from './worker';
 
 /** The settings main.ts reads, in the order it checks them. */
 export const REQUIRED_SETTINGS = [
@@ -287,6 +287,12 @@ async function main(): Promise<number> {
   let cache: ReturnType<typeof openCache> | null = null;
   try {
     await refuseOwnerLogin(db);
+    // One run at a time, decided before the recipient check and the cache prune,
+    // so a second run does nothing at all. run() re-takes the same session lock.
+    if (!(await takeRunLock(db))) {
+      console.log('Another document expiry run holds the lock. Nothing was done.');
+      return 0;
+    }
     const eligible = await db.user.findMany({
       where: { id: { in: s.recipients }, ...STEWARD },
       select: { id: true },

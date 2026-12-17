@@ -555,6 +555,29 @@ describe('run(): reading and notifying', () => {
     expect(reads).toHaveLength(0);
   });
 
+  it('re-checks the lock: losing it stops the run before the next batch or notice', async () => {
+    // Free for the first N checks only, then taken by "another run".
+    const losingAfter = (n: number) => {
+      const f = fakeDb({ customers: [customer()] });
+      let calls = 0;
+      (f.db as unknown as { $queryRaw: () => Promise<unknown> }).$queryRaw = async () => {
+        f.state.order.push('lock');
+        return [{ locked: ++calls <= n }];
+      };
+      return f;
+    };
+    // Lost before the first batch: nothing audited, read or written.
+    const early = losingAfter(1);
+    await expect(run(config, cache, deps(early.db))).rejects.toThrow(/run lock/);
+    expect(early.state.audits).toHaveLength(0);
+    expect(reads).toHaveLength(0);
+    // Lost after the page was read, before the notice: no notice is written.
+    const late = losingAfter(2);
+    await expect(run(config, cache, deps(late.db))).rejects.toThrow(/run lock/);
+    expect(late.state.audits).toHaveLength(1);
+    expect(late.state.writes).toHaveLength(0);
+  });
+
   it('refuses to start when the audit actor is not an eligible Steward', async () => {
     const f = fakeDb({ customers: [customer()], stewards: ['steward'] });
     await expect(run(config, cache, deps(f.db))).rejects.toThrow(/audit actor/);

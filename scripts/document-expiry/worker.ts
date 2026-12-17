@@ -158,17 +158,23 @@ export type Stats = {
   scans: number;
   /** Pages answered from the cache. */
   cached: number;
-  /** Pages that failed for a reason not about the picture, now held. */
+  /**
+   * Pages that failed for a reason not about the picture (now held), plus
+   * notification transactions that failed for a document.
+   */
   failed: number;
   /** Pages skipped because they are held after an earlier failure. */
   held: number;
-  /** Pages or documents refused for their content (cached, one notice per revision). */
+  /**
+   * Documents with a content refusal, counted on every run that looks at them
+   * (cached refusals included); the notice itself is sent once per revision.
+   */
   refused: number;
   /** Documents that changed while the run looked at them. */
   changed: number;
   /** Documents skipped because a recipient is no longer eligible. */
   recipientsChanged: number;
-  /** Notices due (preview counts them too). */
+  /** Documents with a notice due on this run, including ones already sent (preview counts them too). */
   candidates: number;
   /** Notification rows written. */
   inserted: number;
