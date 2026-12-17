@@ -303,6 +303,8 @@ jobs:
           # the same rows again) and the drill-down's Reviewed marks
           # (temix-daily-finalize). Names are hashed with the AUTH_SECRET above.
           RUN_TEMIX_DAILY_FINALIZE: '1'
+          # The document-expiry worker's real run() on Postgres, fake storage and reader (document-expiry).
+          RUN_DOCUMENT_EXPIRY: '1'
 
   # GAP-07 (re-benchmark 2026-09-24): the browser suite was invoked ONLY by a
   # person typing `npm run test:e2e`. It shows: login.spec.ts asserted
