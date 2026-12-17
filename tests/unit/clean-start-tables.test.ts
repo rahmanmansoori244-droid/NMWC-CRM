@@ -121,7 +121,8 @@ function migrationFkRules(t: Tables, fks = migrationForeignKeys()): string[] {
  * customers are emptied), the enum itself is schema and is kept. tables.json,
  * guards.sql and the fingerprint need no change.
  */
-const REVIEWED_THROUGH = { count: 44, last: '20261114110000_notification_temix_daily_summary' };
+// Migration 45 adds one enum value only. Notification stays EMPTY. No inventory changes.
+const REVIEWED_THROUGH = { count: 45, last: '20261217120000_document_expiry' };
 
 /** The rules; each returns what is wrong (empty = right). */
 function tableRules(t: Tables, schema: ParsedSchema): string[] {

@@ -10,6 +10,7 @@ import {
 import { omanDayTime } from '@/lib/tz';
 
 const KIND_LABEL: Record<string, string> = {
+  DOCUMENT_EXPIRY: 'Document expiry',
   EDIT_SUBMITTED: 'Review',
   EDIT_STAGE_ADVANCED: 'Progress',
   EDIT_APPROVED_FINAL: 'Approved',
@@ -40,6 +41,7 @@ const KIND_TONE: Record<string, string> = {
   REACTIVATION_REQUESTED: 'bg-sky-50 text-sky-700 ring-sky-200',
   SIGNED_FORM_REQUESTED: 'bg-amber-50 text-amber-800 ring-amber-200',
   INTEGRITY_ALERT: 'bg-red-50 text-red-700 ring-red-200',
+  DOCUMENT_EXPIRY: 'bg-amber-50 text-amber-800 ring-amber-200',
   TEMIX_DAILY_SUMMARY: 'bg-violet-50 text-violet-700 ring-violet-200',
 };
 

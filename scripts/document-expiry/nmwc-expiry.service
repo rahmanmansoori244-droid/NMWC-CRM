@@ -1,0 +1,29 @@
+[Unit]
+Description=NMWC credit document expiry review
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/nmwc/expiry.env
+
+[Service]
+Type=oneshot
+User=nmwc-expiry
+Group=nmwc-expiry
+WorkingDirectory=/opt/nmwc-crm
+EnvironmentFile=/etc/nmwc/expiry.env
+ExecStart=/usr/bin/node --import tsx scripts/document-expiry/main.ts
+StateDirectory=nmwc-expiry
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+MemoryMax=1300M
+TasksMax=96
+LimitCORE=0
+TimeoutStartSec=50min

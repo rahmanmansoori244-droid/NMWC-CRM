@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "incremental": false },
+  "include": ["scripts/document-expiry/*.ts", "tests/unit/document-expiry*.ts", "next-env.d.ts"]
+}
