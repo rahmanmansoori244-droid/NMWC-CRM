@@ -1,0 +1,26 @@
+-- The document-expiry worker (scripts/document-expiry, docs/DOCUMENT-EXPIRY-WORKER.md):
+-- the notice it leaves the Data Steward about a stored credit document.
+--
+--   DOCUMENT_EXPIRY  to the Data Stewards the worker is configured with, about
+--                    one document of one customer (a printed expiry date that
+--                    is near or past, or a page the reader could not use),
+--                    linking to that customer. In-app only while the Steward is
+--                    not an e-mailed role (lib/notify-policy.ts EMAIL_ROLES) and
+--                    the kind is not in EMAIL_KINDS, so the outbox marks it
+--                    SKIPPED_KIND.
+--
+-- Isolated enum-only migration: Postgres refuses a new enum value in the same
+-- transaction that added it, so nothing else goes here (the precedent is
+-- 20261024120300_notification_integrity_alert).
+--
+-- Step one of two. A Prisma client that does not know an enum value throws when
+-- it reads a row holding one, so the build that READS this value must be
+-- production's rollback target before any build WRITES it. The build that ships
+-- this migration reads it (the inbox's label) and never writes it: the worker
+-- is not deployed, and scripts/document-expiry/policy.ts
+-- DOCUMENT_EXPIRY_NOTIFY_ENABLED is false, so its notify mode refuses to start.
+-- A later commit turns it on, after this build has served production and passed
+-- smoke, and only once the owner has approved the feature. Before rolling back
+-- past this build, delete the DOCUMENT_EXPIRY notification rows (there are none
+-- while the switch is off).
+ALTER TYPE "NotificationKind" ADD VALUE IF NOT EXISTS 'DOCUMENT_EXPIRY';

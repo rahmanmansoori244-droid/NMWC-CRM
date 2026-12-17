@@ -3,6 +3,20 @@ import { CREDIT_DOCUMENT_KINDS } from '../../lib/credit-documents';
 import { omanDateISO } from '../../lib/tz';
 import { z } from 'zod';
 
+/**
+ * The notice the worker leaves the Data Steward (NotificationKind DOCUMENT_EXPIRY).
+ * OFF in the build that ships the enum value (migration
+ * 20261217120000_notification_document_expiry): an older Prisma client throws on
+ * a kind it does not know, so the build that READS the value must be
+ * production's rollback target before any build WRITES it, exactly as
+ * TEMIX_DAILY_SUMMARY was rolled out (lib/temix-daily-policy.ts). While this is
+ * false main.ts refuses EXPIRY_MODE=notify; preview mode writes no notice and is
+ * not affected. Turning it on is its own one-line commit, deployed only after
+ * this build has served production and passed smoke, and only once the owner
+ * has approved the feature (docs/DOCUMENT-EXPIRY-WORKER.md).
+ */
+export const DOCUMENT_EXPIRY_NOTIFY_ENABLED = false;
+
 export const slots = ['CR', ...CREDIT_DOCUMENT_KINDS] as const;
 export type Slot = (typeof slots)[number];
 const labels: Record<Slot, string> = {

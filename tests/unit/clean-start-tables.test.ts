@@ -120,9 +120,18 @@ function migrationFkRules(t: Tables, fks = migrationForeignKeys()): string[] {
  * summary would only ever name a day's counts, which mean nothing once the
  * customers are emptied), the enum itself is schema and is kept. tables.json,
  * guards.sql and the fingerprint need no change.
+ *
+ * Re-checked 2026-12-17 against the 45th,
+ * 20261217120000_notification_document_expiry (the document-expiry worker,
+ * scripts/document-expiry): one value, DOCUMENT_EXPIRY, added to the
+ * NotificationKind enum, and nothing else. No table, column, trigger, foreign
+ * key or sequence is added or changed, so the inventory is unchanged:
+ * Notification stays EMPTY (a notice names one customer's document, which
+ * means nothing once the customers are emptied), the enum itself is schema and
+ * is kept. The worker's own reading cache is a file on its host, not a table.
+ * tables.json, guards.sql and the fingerprint need no change.
  */
-// Migration 45 adds one enum value only. Notification stays EMPTY. No inventory changes.
-const REVIEWED_THROUGH = { count: 45, last: '20261217120000_document_expiry' };
+const REVIEWED_THROUGH = { count: 45, last: '20261217120000_notification_document_expiry' };
 
 /** The rules; each returns what is wrong (empty = right). */
 function tableRules(t: Tables, schema: ParsedSchema): string[] {

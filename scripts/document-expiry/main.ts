@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { prisma } from '../../lib/db';
 import { openCache } from './adapter';
 import { run } from './worker';
-import { digest } from './policy';
+import { digest, DOCUMENT_EXPIRY_NOTIFY_ENABLED } from './policy';
 
 async function main() {
   const env = process.env;
@@ -13,6 +13,8 @@ async function main() {
     console.log('Document reader disabled');
     return;
   }
+  if (env.EXPIRY_MODE === 'notify' && !DOCUMENT_EXPIRY_NOTIFY_ENABLED)
+    throw new Error('Notify mode is switched off in this build');
   function required(key: string) {
     const value = env[key]?.trim();
     if (!value) throw new Error('Configuration missing');

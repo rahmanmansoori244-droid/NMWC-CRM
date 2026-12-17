@@ -142,7 +142,6 @@ enum TemixSyncState {
 }
 
 enum NotificationKind {
-  DOCUMENT_EXPIRY // In-app only. Post-finalization reader worker.
   EDIT_SUBMITTED // to the first approver
   EDIT_STAGE_ADVANCED // to the next approver in the chain
   EDIT_APPROVED_FINAL // to submitter (+ Stewards: ready for Temix upload)
@@ -155,6 +154,7 @@ enum NotificationKind {
   SIGNED_FORM_REQUESTED // Owner decisions 2026-10-11: the salesman must upload the signed credit application
   INTEGRITY_ALERT // Gap 29: the nightly data check found a problem; to the Data Steward, in-app only (lib/integrity)
   TEMIX_DAILY_SUMMARY // Daily Temix import: one a day per Data Steward, counts only; written only once lib/temix-daily-policy.ts switches it on
+  DOCUMENT_EXPIRY // Document-expiry worker (scripts/document-expiry): to the configured Data Stewards, in-app only; written only once its policy.ts switches notify mode on
 }
 
 // ── ORG HIERARCHY ────────────────────────────────────────
