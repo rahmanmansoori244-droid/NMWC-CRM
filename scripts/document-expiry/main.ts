@@ -120,6 +120,10 @@ export function readSettings(env: Env, args: readonly string[]): Settings | null
     value[key] = v;
   }
   const v = value as Record<(typeof REQUIRED_SETTINGS)[number], string>;
+  if (pooledConnection(v.EXPIRY_DATABASE_URL))
+    throw new ExpiryRefusal(
+      'Setting EXPIRY_DATABASE_URL must be a direct connection, not a pooled one: the run lock needs one database session.'
+    );
   if (!expectHostArg(args))
     throw new ExpiryRefusal('The command line must name the database: --expect-host <host>.');
   const expectBucket = flagValue(args, '--expect-bucket');
@@ -167,6 +171,25 @@ export function readSettings(env: Env, args: readonly string[]): Settings | null
     cap,
     maxMinutes,
   };
+}
+
+/**
+ * A connection string that goes through a connection pooler: the provider's
+ * pooled host (a first host label ending in "-pooler") or `pgbouncer=true`.
+ * Behind a pooler each statement may run on another database session, so the
+ * run lock (a session-level advisory lock) would neither hold nor be released.
+ * This names the poolers the worker can recognise; any other pooler must be
+ * avoided by the person who sets the worker up (docs/DOCUMENT-EXPIRY-WORKER.md).
+ * A string the URL parser cannot read is left for the production guard to refuse.
+ */
+export function pooledConnection(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    const firstLabel = u.hostname.toLowerCase().split('.')[0] ?? '';
+    return firstLabel.endsWith('-pooler') || u.searchParams.get('pgbouncer') === 'true';
+  } catch {
+    return false;
+  }
 }
 
 /**

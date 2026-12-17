@@ -14,6 +14,7 @@ import {
   errorLine,
   exitCodeFor,
   oneConnection,
+  pooledConnection,
   readSettings,
 } from '../../scripts/document-expiry/main';
 import { ExpiryRefusal } from '../../scripts/document-expiry/policy';
@@ -90,6 +91,16 @@ describe('main.ts as a command', { timeout: 60_000 }, () => {
       expect(r.out).toContain(`Setting ${key} is missing.`);
     }
   );
+
+  it('refuses a pooled database connection, before anything connects', () => {
+    // The run lock is a session-level advisory lock: behind a pooler it neither
+    // holds nor is released. Both shapes the worker can recognise are refused.
+    for (const pooled of [url('db-expiry-pooler.region.invalid'), `${url(HOST)}?pgbouncer=true`]) {
+      const r = runMain({ ...SETTINGS, EXPIRY_DATABASE_URL: pooled });
+      expect(r.status).toBe(1);
+      expect(r.out).toMatch(/EXPIRY_DATABASE_URL must be a direct connection, not a pooled one/);
+    }
+  });
 
   it('refuses without --expect-host, or with the flag but no value', () => {
     for (const args of [
@@ -186,6 +197,18 @@ describe('main.ts helpers', () => {
       'require'
     );
     expect(oneConnection('not a url')).toBe('not a url');
+  });
+
+  it('knows a pooled connection by its host or its pgbouncer flag, and nothing else', () => {
+    expect(pooledConnection(url('db-expiry-pooler.region.invalid'))).toBe(true);
+    expect(pooledConnection(url('DB-EXPIRY-POOLER.region.invalid'))).toBe(true);
+    expect(pooledConnection(`${url(HOST)}?pgbouncer=true`)).toBe(true);
+    expect(pooledConnection(url(HOST))).toBe(false);
+    // Only the first host label counts, and only as an ending.
+    expect(pooledConnection(url('db.my-pooler.invalid'))).toBe(false);
+    expect(pooledConnection(url('pooler-db.region.invalid'))).toBe(false);
+    expect(pooledConnection(`${url(HOST)}?pgbouncer=false`)).toBe(false);
+    expect(pooledConnection('not a url')).toBe(false);
   });
 
   it('prints a refusal as it is, and anything else as its class and code only', () => {

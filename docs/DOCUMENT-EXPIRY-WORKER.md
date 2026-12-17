@@ -377,6 +377,11 @@ merged and deployed through the normal process (`docs/HANDOVER.md` §2) and pass
 **The database login.** Any login that is not a superuser and does not own `AuditLog`. It
 needs to read customers, attachments and users, and to insert audit rows and notification
 rows. Which login is the owner's decision (question 28); none is created by this branch.
+The connection must be a **direct** one, not the provider's pooled host: the worker allows
+only one run at a time with a lock that lives on one database session, and behind a connection
+pooler that lock neither holds nor is released. The worker refuses a host whose first label
+ends in `-pooler` and a connection string with `pgbouncer=true`; it cannot recognise any other
+pooler, so the person who sets it up must check.
 
 **The storage token.** A new token, read-only, limited to the photo bucket. Not the app's.
 
