@@ -875,7 +875,15 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
           if (kinds.length === 1) seen.clearedLate += 1;
         } else {
           seen.refused += 1;
-          expect(sent, about).toMatchObject({ code: 'EDIT_LOCKED' });
+          // Clear was first. Send reads the request and then its pages, so it is told of
+          // whichever was gone: both at once, or, with Clear between the two, the pages.
+          if (sent.code !== 'EDIT_LOCKED')
+            expect(sent, about).toMatchObject({
+              code: 'VALIDATION_FAILED',
+              fields: {
+                'creditDoc.ID_CARD': `${LABEL.ID_CARD}: a page was removed. Take it again.`,
+              },
+            });
           expect(await prisma.customerEdit.count({ where: { customerId: c } }), about).toBe(1);
           expect(await livePages({ id: { in: all } }), about).toEqual([]);
           expect(await clearedRows(old.id), about).toBe(1);
