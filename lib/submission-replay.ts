@@ -23,6 +23,8 @@ import {
   type PrismaClient,
 } from '@prisma/client';
 import { ConflictError } from '@/lib/errors';
+import { isCreditDocumentKind } from '@/lib/credit-documents';
+import { carriesRenewedPaper, renewedPapersLabel } from '@/lib/renewed-papers';
 import { omanWhen, type SubmitReceipt } from '@/lib/submission';
 
 type Db = Pick<PrismaClient, 'customerEdit'> | Prisma.TransactionClient;
@@ -34,6 +36,8 @@ export type ReplayExpect = {
   customerId?: string;
   branchId?: string;
   isReactivation?: boolean;
+  /** Whether it must have been a renewed paper: one is an UPDATE of the customer too (lib/renewed-papers.ts). */
+  paper?: boolean;
   /** A resumed new-customer request names its own row. */
   editId?: string;
 };
@@ -55,6 +59,7 @@ export async function findReceipt(
       customerId: true,
       branchId: true,
       isReactivation: true,
+      attachmentChanges: true,
       submittedAt: true,
       updatedAt: true,
     },
@@ -66,6 +71,7 @@ export async function findReceipt(
     (expect.customerId === undefined || e.customerId === expect.customerId) &&
     (expect.branchId === undefined || e.branchId === expect.branchId) &&
     (expect.isReactivation === undefined || e.isReactivation === expect.isReactivation) &&
+    (expect.paper === undefined || carriesRenewedPaper(e.attachmentChanges) === expect.paper) &&
     (expect.editId === undefined || e.id === expect.editId);
   if (!same) {
     // A phone mints a fresh id per payload; the same id for another request is a
@@ -114,11 +120,17 @@ export function isUniqueViolation(err: unknown): boolean {
   return code === 'P2002' || /Unique constraint failed/i.test(message);
 }
 
-/** The kind of field request a CustomerEdit on an existing customer is. */
-export type RequestKind = 'update' | 'close' | 'reactivate';
-export function requestKindOf(e: { target: EditTarget; isReactivation: boolean }): RequestKind {
+/**
+ * The kind of field request a CustomerEdit on an existing customer is. A renewed
+ * credit paper (lib/renewed-papers.ts) is stored as an update and is never one:
+ * it changes no field, so calling it "your changes" would be wrong everywhere.
+ */
+export type RequestKind = 'update' | 'close' | 'reactivate' | 'paper';
+/** The columns that tell the kind. attachmentChanges is required, so no caller can forget it. */
+type KindColumns = { target: EditTarget; isReactivation: boolean; attachmentChanges: unknown };
+export function requestKindOf(e: KindColumns): RequestKind {
   if (e.target === EditTarget.BRANCH) return e.isReactivation ? 'reactivate' : 'close';
-  return 'update';
+  return carriesRenewedPaper(e.attachmentChanges) ? 'paper' : 'update';
 }
 
 /**
@@ -132,7 +144,8 @@ export function requestKindOf(e: { target: EditTarget; isReactivation: boolean }
  * this phone" was false there (item 22 review). Said for every such customer,
  * even one with another branch still open or closed — the edit page's branch
  * list is narrowed to the caller's scope and cannot tell, and a spare warning
- * costs less than a lost draft.
+ * costs less than a lost draft. A renewed paper changes none of them: no field,
+ * no branch and no status.
  */
 export function pendingReplacesDraft(kind: RequestKind | null, customerStatus: CustomerStatus): boolean {
   return (
@@ -146,6 +159,27 @@ const KIND_PHRASE: Record<RequestKind, string> = {
   update: 'changes to this customer',
   close: 'request to mark a branch closed',
   reactivate: 'request to reactivate a branch',
+  paper: 'renewed-paper request',
+};
+
+/** What is waiting, in words; a renewed paper is named, so one for another paper is not taken for this one. */
+function kindPhrase(open: KindColumns): string {
+  const kind = requestKindOf(open);
+  const entries = kind === 'paper' && Array.isArray(open.attachmentChanges) ? open.attachmentChanges : [];
+  const label = renewedPapersLabel(
+    entries.flatMap((e: { kind?: unknown } | null) =>
+      typeof e?.kind === 'string' && isCreditDocumentKind(e.kind) ? [{ kind: e.kind }] : []
+    )
+  );
+  return label ? `${KIND_PHRASE[kind]} (${label})` : KIND_PHRASE[kind];
+}
+
+/** What a refused submit was, and so what was not sent. */
+const NOT_SENT: Record<RequestKind, string> = {
+  update: 'these changes were NOT sent. Send them',
+  close: 'this request was NOT sent. Send it',
+  reactivate: 'this request was NOT sent. Send it',
+  paper: 'this renewed paper was NOT sent. Send it',
 };
 
 /**
@@ -158,21 +192,52 @@ const KIND_PHRASE: Record<RequestKind, string> = {
  * already arrived" to a salesman whose update was refused).
  */
 export function ownOpenRequestMessage(
-  open: { target: EditTarget; isReactivation: boolean; branchId: string | null; submittedAt: Date | null },
+  open: KindColumns & { branchId: string | null; submittedAt: Date | null },
   sending: { kind: RequestKind; branchId?: string },
   now: Date = new Date()
 ): string {
   const at = open.submittedAt ? ` at ${omanWhen(open.submittedAt, now)}` : '';
   const openKind = requestKindOf(open);
-  const sameRequest = openKind === sending.kind && (openKind === 'update' || open.branchId === sending.branchId);
+  const ofCustomer = openKind === 'update' || openKind === 'paper';
+  const sameRequest = openKind === sending.kind && (ofCustomer || open.branchId === sending.branchId);
   if (sameRequest) {
     return openKind === 'update'
       ? `Your changes sent${at} already arrived and are waiting for approval. Anything you changed since was not sent — send it once they are decided.`
-      : `Your ${KIND_PHRASE[openKind]}, sent${at}, already arrived and is waiting for review. It must be decided before you can send another.`;
+      : `Your ${kindPhrase(open)}, sent${at}, already arrived and is waiting for review. It must be decided before you can send another.`;
   }
   const waiting = openKind === 'update' ? 'are still waiting for approval' : 'is still waiting for review';
-  const notSent = sending.kind === 'update' ? 'these changes were NOT sent' : 'this request was NOT sent';
-  return `Your ${KIND_PHRASE[openKind]}, sent${at}, ${waiting}, so ${notSent}. Send ${sending.kind === 'update' ? 'them' : 'it'} once that is decided.`;
+  return `Your ${kindPhrase(open)}, sent${at}, ${waiting}, so ${NOT_SENT[sending.kind]} once that is decided.`;
+}
+
+/** SOMEBODY ELSE's waiting request, by kind, when a renewed paper is on either side of the refusal. */
+const OTHERS_PHRASE: Record<RequestKind, string> = {
+  update: 'A change to this customer',
+  close: 'A request to mark a branch closed',
+  reactivate: 'A request to reactivate a branch',
+  paper: 'A renewed credit paper of this customer',
+};
+
+/**
+ * The refusal when a customer's one open request is SOMEBODY ELSE'S. For an
+ * update, a close or a reactivation refused by another of them, the words it
+ * always had. A renewed paper on either side is named (owner decisions
+ * 2026-12-19): "a submitted edit is pending" would send him looking for a change
+ * nobody made, and one who sends a paper is told what holds it and, with
+ * `sentBy`, whose it is. `open` is null when it was decided in the meantime.
+ */
+export function othersOpenRequestMessage(
+  open: KindColumns | null,
+  sending: RequestKind,
+  sentBy?: string
+): string {
+  const openKind = open ? requestKindOf(open) : null;
+  if (openKind !== null && (openKind === 'paper' || sending === 'paper')) {
+    const by = sentBy ? `, sent by ${sentBy},` : '';
+    return `${OTHERS_PHRASE[openKind]}${by} is waiting for approval, so ${NOT_SENT[sending]} once that is decided.`;
+  }
+  return sending === 'update'
+    ? 'A submitted edit is already pending review for this customer.'
+    : 'This customer already has a pending change awaiting review. That must be approved or rejected before you can submit another.';
 }
 
 /**
@@ -182,12 +247,11 @@ export function ownOpenRequestMessage(
  * invite a draft: approving the pending changes replaces one saved meanwhile.
  */
 export function ownPendingBanner(
-  open: { target: EditTarget; isReactivation: boolean; submittedAt: Date | null },
+  open: KindColumns & { submittedAt: Date | null },
   now: Date = new Date()
 ): string {
   const at = open.submittedAt ? ` at ${omanWhen(open.submittedAt, now)}` : '';
-  const kind = requestKindOf(open);
-  return kind === 'update'
+  return requestKindOf(open) === 'update'
     ? `Your changes sent${at} arrived and are waiting for approval. You cannot submit again until they are decided.`
-    : `Your ${KIND_PHRASE[kind]}, sent${at}, is waiting for review. You cannot submit changes until it is decided.`;
+    : `Your ${kindPhrase(open)}, sent${at}, is waiting for review. You cannot submit changes until it is decided.`;
 }

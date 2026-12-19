@@ -2,7 +2,7 @@
  * Auditor recheck 2026-09-27, F05: which branches a salesman's customer edit is
  * gated on — at submit, and again at approval.
  *
- * The mandatory-field gate (services/edits.ts collectMissingMandatory) scanned
+ * The mandatory-field gate (lib/mandatory-gate.ts collectMissingMandatory) scanned
  * EVERY live branch of the customer. On a chain split across routes, salesman A
  * could not submit because of a missing GPS point on salesman B's branch — a
  * branch his page does not show him (lib/access.ts filterBranchesByScope) and his

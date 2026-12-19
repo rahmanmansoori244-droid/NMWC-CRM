@@ -42,6 +42,7 @@ import {
   parseChain,
   parseChainOrNull,
   reactivationChain,
+  renewedPaperChain,
   readFrozenChain,
   resolveChain,
   stepName,
@@ -91,6 +92,8 @@ describe('the stored form ships off: this build writes what the rollback target 
     ['a credit create', credit],
     ['a close', closeRequestChain()],
     ['a reactivation', reactivationChain()],
+    ['a salesman’s renewed paper', renewedPaperChain('SALESMAN')],
+    ['a Manager’s renewed paper', renewedPaperChain('MANAGER')],
   ])('%s is written as the bare array, which a454239 reads step for step', (_label, steps) => {
     const value = stored(freezeChain(steps));
     expect(value).toEqual(steps);

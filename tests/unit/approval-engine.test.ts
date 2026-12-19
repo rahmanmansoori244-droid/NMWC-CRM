@@ -6,6 +6,7 @@ import { Role, PaymentTerms, EditProcess } from '@prisma/client';
 import {
   CHAIN_VERSION,
   DECISION_FORM_UPLOADED,
+  renewedPaperChain,
   resolveChain,
   isFinalStep,
   isSignedFormStep,
@@ -62,6 +63,41 @@ describe('resolveChain', () => {
   it('GM is always present on the credit chain (no threshold skip)', () => {
     const c = resolveChain(EditProcess.CREATE, PaymentTerms.CREDIT);
     expect(c.some((s) => s.role === Role.GM)).toBe(true);
+  });
+});
+
+describe('renewedPaperChain (owner decisions 2026-12-19)', () => {
+  const SUPERVISOR = { role: Role.SUPERVISOR, scope: 'SUPERVISOR_OF_SUBMITTER', slaHours: STAGE_SLA_MINUTES[Role.SUPERVISOR]! / 60 };
+  const ACCOUNTANT = { role: Role.ACCOUNTANT, scope: 'REGION_OVERLAP', slaHours: STAGE_SLA_MINUTES[Role.ACCOUNTANT]! / 60 };
+
+  it('a salesman’s: the Supervisor step, then the Accountant; a Manager’s: the Accountant alone', () => {
+    expect(renewedPaperChain('SALESMAN')).toEqual([SUPERVISOR, ACCOUNTANT]);
+    expect(renewedPaperChain('MANAGER')).toEqual([ACCOUNTANT]);
+  });
+
+  it('who decides it: a Manager of the region, then that region’s Accountant — and never its sender', () => {
+    const branches = [{ regionId: 'g1', deletedAt: null }];
+    const at = (regionId: string, customerBranches = branches) => ({ customerBranches, managedRegionIds: [regionId] });
+    const person = (id: string, role: Role) => ({ id, role, username: id });
+    const salesman = { id: 'sm1', supervisorId: null };
+    const [first, last] = renewedPaperChain('SALESMAN');
+    expect(canActOnStep(person('m1', Role.MANAGER), first!, salesman, at('g1'))).toBe(true);
+    expect(canActOnStep(person('m2', Role.MANAGER), first!, salesman, at('g2'))).toBe(false);
+    expect(canActOnStep(person('acc1', Role.ACCOUNTANT), last!, salesman, at('g1'))).toBe(true);
+    expect(canActOnStep(person('acc2', Role.ACCOUNTANT), last!, salesman, at('g2'))).toBe(false);
+    expect(canActOnStep(person('m1', Role.MANAGER), last!, salesman, at('g1'))).toBe(false);
+    // A Manager's own: no Manager stands at its one step, himself least of all.
+    const manager = { id: 'm1', supervisorId: null };
+    const [only] = renewedPaperChain('MANAGER');
+    expect(canActOnStep(person('m1', Role.MANAGER), only!, manager, at('g1'))).toBe(false);
+    expect(canActOnStep(person('acc1', Role.ACCOUNTANT), only!, manager, at('g1'))).toBe(true);
+  });
+
+  it('a send-back from the Accountant goes to the Manager on a salesman’s, and to the sender on a Manager’s', () => {
+    expect(resolveRejectTarget(1, 0)).toEqual({ kind: 'STEP_BACK', toStepIndex: 0 });
+    expect(resolveRejectTarget(0, 0)).toEqual({ kind: 'TO_SALESMAN' });
+    expect(isFinalStep(renewedPaperChain('MANAGER'), 0)).toBe(true);
+    expect(isFinalStep(renewedPaperChain('SALESMAN'), 0)).toBe(false);
   });
 });
 

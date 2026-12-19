@@ -44,6 +44,7 @@ import {
   answerIfLanded,
   findReceipt,
   isUniqueViolation,
+  othersOpenRequestMessage,
   ownOpenRequestMessage,
   type RequestKind,
 } from '@/lib/submission-replay';
@@ -177,13 +178,20 @@ async function openEditConflict(
   if (!isUniqueViolation(err)) throw err;
   const open = await prisma.customerEdit.findFirst({
     where: { customerId, state: EditState.SUBMITTED },
-    select: { submittedById: true, target: true, isReactivation: true, branchId: true, submittedAt: true },
+    select: {
+      submittedById: true,
+      target: true,
+      isReactivation: true,
+      branchId: true,
+      attachmentChanges: true,
+      submittedAt: true,
+    },
   });
   throw new ConflictError(
     'OPEN_EDIT_EXISTS',
     open?.submittedById === meId
       ? ownOpenRequestMessage(open, sending)
-      : 'This customer already has a pending change awaiting review. That must be approved or rejected before you can submit another.'
+      : othersOpenRequestMessage(open, sending.kind)
   );
 }
 

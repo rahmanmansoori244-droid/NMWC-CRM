@@ -12,7 +12,7 @@
  * chain with resolveChain/stepDeadline, records the salesman's submitGate, and
  * finally proves with planApproval() that an approval would apply every change
  * — no STALE_BEFORE, no dropped branch. It does NOT run the mandatory-field gate
- * (collectMissingMandatory is private to the service): seed on a customer whose
+ * (lib/mandatory-gate.ts collectMissingMandatory): seed on a customer whose
  * result is complete (FULL) when the test approves it, or submit through the
  * real /api/forms/customer-edit when the gate itself is under test.
  */

@@ -13,7 +13,9 @@
  * stored value that is not a chain.
  *
  * Owner-confirmed (2026-07-15):
- *   - UPDATE:        Salesman → Supervisor
+ *   - UPDATE:        Salesman → Supervisor (one step; but a renewed credit paper,
+ *                    stored as an UPDATE, has its own chain, and a salesman's has
+ *                    two: renewedPaperChain, owner decisions 2026-12-19)
  *   - CASH create:   Salesman → Supervisor → Accountant
  *   - Finance Manager + GM are ORG-WIDE; Accountant is REGION-SCOPED.
  *   - GM is ALWAYS required for credit (no credit-limit threshold skip).
@@ -80,7 +82,8 @@ const SUPERVISOR_STEP: ApprovalStep = {
   scope: 'SUPERVISOR_OF_SUBMITTER',
   slaHours: stageHours(Role.SUPERVISOR),
 };
-// Accountant is the final approver on BOTH create chains and is region-scoped.
+// Accountant is the final approver on BOTH create chains, and on a renewed paper,
+// and is region-scoped.
 const ACCOUNTANT_STEP: ApprovalStep = {
   role: Role.ACCOUNTANT,
   scope: 'REGION_OVERLAP',
@@ -351,6 +354,21 @@ export function closeRequestChain(): ApprovalStep[] {
  */
 export function reactivationChain(): ApprovalStep[] {
   return [{ role: Role.MANAGER, scope: 'REGION_OVERLAP', slaHours: stageHours(Role.MANAGER) }];
+}
+
+/**
+ * The chain a renewed credit paper rides (owner decisions 2026-12-19,
+ * lib/renewed-papers.ts), by who sends it:
+ *   - a salesman's: a Manager of the region, then the region's Accountant. The
+ *     Manager acts on the Supervisor step, as on every other request: there are
+ *     no Supervisor accounts, and a Manager clears that step for his regions
+ *     (lib/permissions.ts stepAuthority);
+ *   - a Manager's: the region's Accountant alone. He is one of those who would
+ *     clear the first step, and nobody approves his own request.
+ * The request is an UPDATE, so resolveChain never says this: the submit asks here.
+ */
+export function renewedPaperChain(role: 'SALESMAN' | 'MANAGER'): ApprovalStep[] {
+  return role === Role.MANAGER ? [ACCOUNTANT_STEP] : [SUPERVISOR_STEP, ACCOUNTANT_STEP];
 }
 
 /**

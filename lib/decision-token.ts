@@ -29,7 +29,8 @@
  *   paymentTermDays  (X-APPR-1). Bound explicitly as well, so a finance decision
  *                    is tied to the numbers on screen even if the invariant above
  *                    is ever broken.
- *   guarantees       A CREATE request only (null on an UPDATE): a digest of the
+ *   guarantees       A CREATE request, and a renewed paper (below); null on every
+ *                    other UPDATE. On a CREATE: a digest of the
  *                    sorted ids of its live decision-bound documents as the page
  *                    rendered them — the guarantees, and since owner decisions
  *                    2026-10-11 the four credit documents and the signed credit
@@ -47,6 +48,12 @@
  *                    page rendered before the change still decides. The names
  *                    (guarantees, guaranteeDigest, assertGuaranteesAsViewed) are
  *                    kept to limit churn; they mean every decision-bound document.
+ *                    A renewed paper (owner decisions 2026-12-19,
+ *                    lib/renewed-papers.ts), an UPDATE whose whole content is
+ *                    pages: at every step, a digest of its new pages and of the
+ *                    pages on the customer's file they are to replace, each said
+ *                    to be which (renewedPaperTokenIds). The approver compared
+ *                    the two, so either one changing is a page he did not see.
  *
  * Not bound: live photo slots of an UPDATE's customer (EL-04 re-checks those at
  * approval), and the CREATE drafts' photos (finalize re-checks those).
@@ -59,6 +66,15 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ConflictError, ValidationError, type ConflictMeta } from './errors';
 import { DECISION_BOUND_KINDS } from './credit-documents';
+import { logger } from './logger';
+import {
+  RENEWED_PAPER_UNREADABLE_MESSAGE,
+  readRenewedPapers,
+  renewedPaperPagesTokenIds,
+  type RenewedPaperEdit,
+  type RenewedPapersRead,
+} from './renewed-papers';
+import { renewedPaperPages } from './renewed-papers-db';
 
 export const STALE_VIEW_CODE = 'STALE_VIEW';
 export const STALE_VIEW_MESSAGE =
@@ -75,13 +91,23 @@ export type DecisionView = {
   /** OMR with three decimals, exactly as the approval screens print it. */
   creditLimit: string | null;
   paymentTermDays: number | null;
-  /** CREATE: guaranteeDigest of the live decision-bound document ids the page rendered. UPDATE: null. */
+  /**
+   * CREATE: guaranteeDigest of the live decision-bound document ids the page
+   * rendered. A renewed paper: guaranteeDigest of its renewedPaperTokenIds. Any
+   * other UPDATE: null.
+   */
   guarantees: string | null;
 };
 
-/** The columns of a CustomerEdit row the token is made from. */
+/**
+ * The columns of a CustomerEdit row the token is made from. Those that say
+ * whether it is a renewed paper are optional, so that a page deciding only
+ * new-customer requests need not load them. A page that shows a renewed paper
+ * and leaves one out renders a token that states no pages, which the server
+ * refuses; never one it wrongly accepts.
+ */
 export type DecisionRow = {
-  /** EditProcess: only a CREATE request carries guarantee documents. */
+  /** EditProcess: a CREATE request carries guarantee documents. */
   process: string;
   cycle: number;
   currentStepIndex: number;
@@ -89,7 +115,15 @@ export type DecisionRow = {
   /** Prisma.Decimal on a real row; a number is accepted too. Both have toFixed. */
   requestedCreditLimit: { toFixed(dp: number): string } | null;
   requestedPaymentTermDays: number | null;
-};
+} & Partial<Omit<RenewedPaperEdit, 'process'>>;
+
+/**
+ * The same row as the server decides on it. It must have read attachmentChanges:
+ * without it a renewed paper reads as an ordinary update, and its approval files
+ * nothing. The other columns may be missing only because a paper without one of
+ * them is unreadable, and refused.
+ */
+export type DecidedRow = { attachmentChanges: unknown };
 
 /**
  * The live decision-bound documents of a request (DECISION_BOUND_KINDS), as one
@@ -111,12 +145,23 @@ export function formatRequestedLimit(v: { toFixed(dp: number): string } | null):
   return v == null ? null : v.toFixed(3);
 }
 
+type PaperColumns = Pick<DecisionRow, 'process'> & Partial<RenewedPaperEdit>;
+
 const isCreate = (row: Pick<DecisionRow, 'process'>) => row.process === 'CREATE';
 
+/** A column that was not loaded is undefined, which readRenewedPapers does not take for its value. */
+const papersOf = (row: PaperColumns): RenewedPapersRead => readRenewedPapers(row as RenewedPaperEdit);
+
+/** The requests whose documents a decision is bound to: a new customer's, and a renewed paper's. */
+const bindsDocuments = (row: PaperColumns) => isCreate(row) || papersOf(row).state === 'papers';
+
 /**
- * The view a page shows: the row, and for a CREATE request the ids of the live
- * decision-bound documents it rendered (ignored for an UPDATE, which has none).
- * Pages read them with decisionBoundWhere, the same rule as the server.
+ * The view a page shows: the row, and the documents it rendered.
+ *   - A CREATE request: the ids of its live decision-bound documents, read with
+ *     decisionBoundWhere, the same rule as the server.
+ *   - A renewed paper: renewedPaperPagesTokenIds of the pages it rendered, read
+ *     with lib/renewed-papers-db.ts renewedPaperPages, the server's own reader.
+ *   - Any other UPDATE has none, and whatever is passed is ignored.
  */
 export function decisionView(row: DecisionRow, guaranteeIds: readonly string[]): DecisionView {
   return {
@@ -125,7 +170,7 @@ export function decisionView(row: DecisionRow, guaranteeIds: readonly string[]):
     stageEnteredAt: row.stageEnteredAt,
     creditLimit: formatRequestedLimit(row.requestedCreditLimit),
     paymentTermDays: row.requestedPaymentTermDays,
-    guarantees: isCreate(row) ? guaranteeDigest(guaranteeIds) : null,
+    guarantees: bindsDocuments(row) ? guaranteeDigest(guaranteeIds) : null,
   };
 }
 
@@ -207,9 +252,21 @@ export function readDecisionToken(formData: FormData): DecisionView {
   return view;
 }
 
-/** A token states guarantees exactly when the request is a CREATE. */
-const guaranteesStatedRight = (expected: DecisionView, row: Pick<DecisionRow, 'process'>) =>
-  (expected.guarantees !== null) === isCreate(row);
+/** A token states documents exactly when the request is one whose documents a decision is bound to. */
+const guaranteesStatedRight = (expected: DecisionView, row: PaperColumns) =>
+  (expected.guarantees !== null) === bindsDocuments(row);
+
+/**
+ * A request that says it is a renewed paper and cannot be read as one: refused,
+ * to everyone and for a rejection too, as a request whose approval steps cannot
+ * be read is (lib/approval-chains.ts CHAIN_UNREADABLE). Taken for an ordinary
+ * update it would be approved and file nothing. No form sends one, so the row
+ * has to be looked at.
+ */
+function refuseUnreadablePaper(lost: ConflictMeta | undefined): never {
+  logger.error({ editId: lost?.entityId }, 'renewed_paper.unreadable');
+  throw new ConflictError('RENEWED_PAPER_UNREADABLE', RENEWED_PAPER_UNREADABLE_MESSAGE, lost);
+}
 
 /**
  * Refuse a decision made on a view of the request that is no longer current.
@@ -218,10 +275,12 @@ const guaranteesStatedRight = (expected: DecisionView, row: Pick<DecisionRow, 'p
  * step and requested credit figures one call at a time.
  *
  * This compares the row. The guarantees are compared by assertGuaranteesAsViewed,
- * inside the decision transaction; here only their presence is: a CREATE token
- * that states none, or an UPDATE token that states some, is refused now.
+ * inside the decision transaction; here only their presence is: a CREATE or
+ * renewed-paper token that states none, or any other UPDATE token that states
+ * some, is refused now. So is a renewed paper that cannot be read.
  */
-export function assertDecisionView(expected: DecisionView, row: DecisionRow, lost?: ConflictMeta): void {
+export function assertDecisionView(expected: DecisionView, row: DecisionRow & DecidedRow, lost?: ConflictMeta): void {
+  if (papersOf(row).state === 'unreadable') refuseUnreadablePaper(lost);
   if (!sameColumns(expected, decisionView(row, [])) || !guaranteesStatedRight(expected, row)) {
     throw new ConflictError(STALE_VIEW_CODE, STALE_VIEW_MESSAGE, staleViewMeta(lost, expected, row));
   }
@@ -263,7 +322,9 @@ export function decisionBoundWhere(editId: string | { in: string[] }) {
 
 /**
  * Refuse a decision on a CREATE request whose live decision-bound documents are
- * not the ones the reviewer's page rendered. Nothing to read for an UPDATE.
+ * not the ones the reviewer's page rendered, or on a renewed paper whose new
+ * pages, or whose pages on the customer's file, are not. Nothing to read for any
+ * other UPDATE.
  *
  * Call it inside the decision transaction, straight after the claim. There, the
  * claim holds the request's row lock, so no other decision on this request can
@@ -276,24 +337,43 @@ export function decisionBoundWhere(editId: string | { in: string[] }) {
  * first, then its attachments: the order finalize (binding these same rows) and
  * the salesman's resubmit already take. A refusal throws, and the transaction —
  * the claim with it — rolls back.
+ *
+ * A renewed paper's pages are read plainly, with no row lock. Half of them are on
+ * the CUSTOMER, and Remove locks the customer before it touches a page, while
+ * this runs with the request claimed and the customer not yet locked: a lock on
+ * those pages here could deadlock with it. So a Remove still in flight is not
+ * seen here. That is enough for the steps that write nothing to the customer; the
+ * last step reads both sets again, locked, under the customer's lock, before it
+ * files anything (lib/renewed-papers-apply.ts).
  */
 export async function assertGuaranteesAsViewed(
-  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
-  edit: { id: string; process: string },
+  tx: Pick<Prisma.TransactionClient, '$queryRaw' | 'attachment'>,
+  edit: { id: string; customerId?: string | null } & PaperColumns & DecidedRow,
   expected: DecisionView,
   /** Gap 22 (part C): who decides, on what (staleViewMeta). */
   lost?: ConflictMeta
 ): Promise<void> {
+  const paper = papersOf(edit);
+  if (paper.state === 'unreadable') refuseUnreadablePaper(lost);
   if (!guaranteesStatedRight(expected, edit)) {
     throw new ConflictError(STALE_VIEW_CODE, STALE_VIEW_MESSAGE, staleViewMeta(lost, expected, null));
   }
-  if (!isCreate(edit)) return;
-  // "kind"::text: the kinds are bound as text parameters, which an enum column
-  // does not compare with directly.
-  const live = await tx.$queryRaw<
-    Array<{ id: string }>
-  >`SELECT "id" FROM "Attachment" WHERE "editId" = ${edit.id} AND "kind"::text IN (${Prisma.join([...DECISION_BOUND_KINDS])}) AND "deletedAt" IS NULL FOR SHARE`;
-  if (guaranteeDigest(live.map((r) => r.id)) !== expected.guarantees) {
+  let liveIds: string[];
+  if (paper.state === 'papers') {
+    // Nothing would say which pages are on file. No such row is ever written.
+    if (!edit.customerId) refuseUnreadablePaper(lost);
+    liveIds = renewedPaperPagesTokenIds(
+      await renewedPaperPages(tx, { editId: edit.id, customerId: edit.customerId, papers: paper.papers })
+    );
+  } else if (isCreate(edit)) {
+    // "kind"::text: the kinds are bound as text parameters, which an enum column
+    // does not compare with directly.
+    const live = await tx.$queryRaw<
+      Array<{ id: string }>
+    >`SELECT "id" FROM "Attachment" WHERE "editId" = ${edit.id} AND "kind"::text IN (${Prisma.join([...DECISION_BOUND_KINDS])}) AND "deletedAt" IS NULL FOR SHARE`;
+    liveIds = live.map((r) => r.id);
+  } else return;
+  if (guaranteeDigest(liveIds) !== expected.guarantees) {
     throw new ConflictError(STALE_VIEW_CODE, STALE_VIEW_MESSAGE, staleViewMeta(lost, expected, null, ['guarantees']));
   }
 }

@@ -1,6 +1,6 @@
 /**
  * Owner decision 4 (2026-10-07): what a salesman's update is held complete on.
- * Shared by the submit gate and its approval re-check (services/edits.ts
+ * Shared by the submit gate and its approval re-check (lib/mandatory-gate.ts
  * collectMissingMandatory) and the form's missing list (EnrichmentForm), so the
  * form and the server agree.
  *

@@ -152,6 +152,7 @@ async function submitSignedFormCore(input: unknown): Promise<SignedFormReceipt> 
       submittedAt: true,
       requestedCreditLimit: true,
       requestedPaymentTermDays: true,
+      attachmentChanges: true,
       customerDraft: { select: { legalName: true } },
       branchDrafts: { select: { routeId: true, route: { select: { code: true, regionId: true } } } },
       submittedBy: { select: { supervisorId: true } },

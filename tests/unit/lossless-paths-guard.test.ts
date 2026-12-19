@@ -56,8 +56,8 @@ describe('gap 15: a removed or replaced photo keeps its fingerprint', () => {
     expect(src).toMatch(/action: 'SOFT_DELETE',\s*entityType: 'Attachment'/);
   });
 
-  it("a release at a new-customer resubmit and of a signed application's page has its SOFT_DELETE row", () => {
-    for (const f of ['services/creates.ts', 'services/signed-form.ts']) {
+  it("a release at a new-customer resubmit, of a signed application's page and of a renewed paper's page has its SOFT_DELETE row", () => {
+    for (const f of ['services/creates.ts', 'services/signed-form.ts', 'lib/renewed-papers-apply.ts']) {
       expect(read(f), f).toMatch(/for \(const a of released\) \{\s*await writeAudit\(tx, env, \{\s*action: 'SOFT_DELETE'/);
     }
   });

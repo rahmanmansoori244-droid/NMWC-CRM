@@ -162,6 +162,7 @@ export default async function EditCustomerPage({
       submittedById: true,
       target: true,
       isReactivation: true,
+      attachmentChanges: true,
       submittedBy: { select: { fullName: true } },
     },
   });

@@ -1,7 +1,9 @@
 /**
  * Launch fix (returned work): which of a salesman's sent-back requests still
  * wait on him — the one query behind Today's "Needs correction" tile, Work's
- * sent-back rows, /rejected and the edit page's "sent back" banner.
+ * sent-back rows, /rejected and the edit page's "sent back" banner. It reads by
+ * who sent the request, so it answers for a Manager's own renewed papers too
+ * (owner decisions 2026-12-19): the only requests of his that can be sent back.
  *
  * An update is never fixed in place: he answers a sent-back update by sending
  * a NEW request (services/edits.ts — every submit is a new row), so the row
@@ -13,11 +15,14 @@
  * A sent-back request is ANSWERED once the same salesman has sent a later
  * request of the same kind on the same customer — the same branch, for a close
  * or a reactivation (lib/submission-replay.ts requestKindOf) — whatever became
- * of it. Nothing is written to mark it: the later request is the trail, and
- * services/edits.ts also writes an audit row on the old one when an update
- * answers it. A new-customer request reuses its own row (services/creates.ts),
- * so it leaves these lists by its own state: resubmitted, saved as a draft or
- * withdrawn. A request whose customer has since been archived waits on nobody.
+ * of it. A renewed paper (lib/renewed-papers.ts) is stored as an update and is a
+ * kind of its own: changing a phone number does not answer a sent-back paper,
+ * nor a paper a sent-back change. Nothing is written to mark it: the later
+ * request is the trail, and the submit also writes an audit row on the old one it
+ * answers (services/edits.ts). A new-customer request reuses its own row
+ * (services/creates.ts), so it leaves these lists by its own state: resubmitted,
+ * saved as a draft or withdrawn. A request whose customer has since been archived
+ * waits on nobody.
  *
  * One he has nothing to send again for — "the number on file is right", or a
  * Manager has since written the values, or the customer has left his route — he
@@ -31,6 +36,7 @@
  * CustomerEdit(customerId, state) and AuditLog(entityType, entityId, at).
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { isRenewedPaperSql } from './renewed-papers-db';
 
 type Db = Pick<PrismaClient, '$queryRaw'> | Prisma.TransactionClient;
 
@@ -40,8 +46,10 @@ export const RETURNED_CLEARED_REASON = 'cleared by the salesman: nothing to send
 export type ReturnedFilter = {
   /** Only this customer's. */
   customerId?: string;
-  /** Only updates of the customer (not new-customer, close or reactivation requests). */
+  /** Only updates of the customer (not new-customer, close or reactivation requests, nor a renewed paper). */
   updatesOnly?: boolean;
+  /** Only renewed credit papers. Not with updatesOnly: no request is both. */
+  papersOnly?: boolean;
 };
 
 function openReturnedWhere(userId: string, f: ReturnedFilter): Prisma.Sql {
@@ -51,9 +59,10 @@ function openReturnedWhere(userId: string, f: ReturnedFilter): Prisma.Sql {
    ${f.customerId ? Prisma.sql`AND e."customerId" = ${f.customerId}` : Prisma.empty}
    ${
      f.updatesOnly
-       ? Prisma.sql`AND e."process" = 'UPDATE' AND e."target" = 'CUSTOMER' AND NOT e."isReactivation"`
+       ? Prisma.sql`AND e."process" = 'UPDATE' AND e."target" = 'CUSTOMER' AND NOT e."isReactivation" AND NOT ${isRenewedPaperSql('e')}`
        : Prisma.empty
    }
+   ${f.papersOnly ? Prisma.sql`AND ${isRenewedPaperSql('e')}` : Prisma.empty}
    AND (e."customerId" IS NULL OR c."deletedAt" IS NULL)
    AND NOT EXISTS (
      SELECT 1
@@ -64,6 +73,7 @@ function openReturnedWhere(userId: string, f: ReturnedFilter): Prisma.Sql {
         AND n."target" = e."target"
         AND n."isReactivation" = e."isReactivation"
         AND n."branchId" IS NOT DISTINCT FROM e."branchId"
+        AND ${isRenewedPaperSql('n')} = ${isRenewedPaperSql('e')}
         AND n."state" <> 'DRAFT'
         AND n."submittedAt" > COALESCE(e."reviewedAt", e."submittedAt", e."createdAt"))
    AND NOT EXISTS (

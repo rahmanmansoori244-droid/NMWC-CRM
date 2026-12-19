@@ -48,6 +48,7 @@ import {
 } from '@/lib/validation/edit';
 import { reportedIssues } from '@/lib/validation/fields';
 import { gateScopeOf } from '@/lib/validation/gate-scope';
+import { collectMissingMandatory } from '@/lib/mandatory-gate';
 import {
   BRANCH_EDIT_FIELDS,
   CUSTOMER_EDIT_FIELDS,
@@ -90,7 +91,12 @@ import { lockCustomerRow, lockLiveCustomer } from '@/lib/locks';
 import { assertStatusEvidence, evidenceIds } from '@/lib/status-evidence';
 import { namingShop, rescoreAfterChangeTx } from '@/lib/shop-rescore';
 import { checkLimit, FORM_LIMIT } from '@/lib/rate-limit';
-import { answerIfLanded, findReceipt, ownOpenRequestMessage } from '@/lib/submission-replay';
+import {
+  answerIfLanded,
+  findReceipt,
+  othersOpenRequestMessage,
+  ownOpenRequestMessage,
+} from '@/lib/submission-replay';
 import { submissionIdSchema, type SubmitReceipt } from '@/lib/submission';
 import {
   freezeChain,
@@ -129,7 +135,7 @@ import {
 import { notifySalesmanRequest } from '@/lib/notify-hierarchy';
 import { finalizeCreateInTx, assertFinalizable, temixCodeTakenError } from '@/lib/create-finalize';
 import { normalizeTemixCode, temixCodeProblem, temixCodeRefusal } from '@/lib/temix-code';
-import { salesmanSubmitGate, isRequired, type SubmitGate } from '@/lib/submit-gate';
+import { salesmanSubmitGate } from '@/lib/submit-gate';
 import { PRINT_REQUEST_TITLE } from '@/lib/print';
 import { openReturnedIds, RETURNED_CLEARED_REASON } from '@/lib/returned-work';
 import { earlierInRoundText, needsCorrectionBody, roundSendBacks, type SendBack } from '@/lib/request-reasons';
@@ -375,127 +381,6 @@ function staleFieldsError(
 }
 
 /**
- * Validate that the would-be customer state (existing record + proposed
- * patches) has every mandatory field populated. Returns a flat map of
- * `path -> human message` suitable for ValidationError. Empty map ⇒ complete.
- *
- * Mandatory fields per PRD §6 / completeness scoring:
- *  Customer: legalName, channelId, subChannelId, primaryPhone, contactPerson,
- *            crNumber, crPhotoId
- *  Branch:   address (≥3 chars), gpsLat, gpsLng, dayOfVisit, shopPhotoId,
- *            signboardPhotoId
- *
- * F05 (auditor recheck 2026-09-27): the branch checks run on `gateBranches`
- * only — a salesman's own route's branches at submit (lib/edit-scope.ts
- * salesmanBranches), the set frozen on the request at approval
- * (gateBranchesForApproval) — never on every branch of the customer: another
- * route's missing GPS blocked a salesman who could neither see nor edit it.
- * A proposed null (a clear) merges as missing.
- *
- * Owner decision 4 (2026-10-07, lib/validation/gate-scope.ts): callers pass only
- * the branches the request changes, and `customerFields` false when it changes
- * no customer-level field — then the customer's fields are not checked at all.
- */
-function collectMissingMandatory(
-  customer: {
-    legalName: string;
-    paymentTerms: 'CASH' | 'CREDIT';
-    channelId: string | null;
-    subChannelId: string | null;
-    primaryPhone: string | null;
-    contactPerson: string | null;
-    crNumber: string | null;
-    crPhotoId: string | null;
-  },
-  gateBranches: ReadonlyArray<{
-    id: string;
-    branchCode: string;
-    address: string | null;
-    gpsLat: number | null;
-    gpsLng: number | null;
-    dayOfVisit: string | null;
-    shopPhotoId: string | null;
-    signboardPhotoId: string | null;
-  }>,
-  customerProposed: Record<string, unknown>,
-  branchProposedById: Map<string, Record<string, unknown>>,
-  /**
-   * 2026-05-11: when the actor is a SALESMAN, fields they cannot edit
-   * (legalName always, crNumber on CREDIT) are NOT their responsibility.
-   * Skip them from the missing-list so the salesman is never blocked by
-   * data only the Steward can fix.
-   */
-  actorIsSalesman = false,
-  /** Go-live: FULL (PRD §6) or CORE — see lib/submit-gate.ts. */
-  gate: SubmitGate = salesmanSubmitGate(),
-  /** Owner decision 4: whether the request changes a customer-level field. */
-  customerFields = true
-): Record<string, string> {
-  const errors: Record<string, string> = {};
-  const merged = (k: keyof typeof customer, fallback: unknown) =>
-    customerProposed[k as string] !== undefined ? customerProposed[k as string] : fallback;
-  const isStr = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
-  const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  const req = (field: string) => isRequired(field, gate);
-
-  // Lock-aware skips for salesman actor.
-  const skipLegalName = actorIsSalesman; // always locked for salesman
-  const skipCrNumber = actorIsSalesman && customer.paymentTerms === 'CREDIT';
-  // Owner decision 2 (2026-10-07): the CR document follows the CR number.
-  const skipCrPhoto = skipCrNumber;
-
-  if (customerFields) {
-    if (!skipLegalName && !isStr(merged('legalName', customer.legalName))) {
-      errors['customer.legalName'] = 'Legal name is required.';
-    }
-    if (!isStr(merged('channelId', customer.channelId))) {
-      errors['customer.channelId'] = 'Channel is required.';
-    }
-    if (req('subChannelId') && !isStr(merged('subChannelId', customer.subChannelId))) {
-      errors['customer.subChannelId'] = 'Sub-channel is required.';
-    }
-    if (!isStr(merged('primaryPhone', customer.primaryPhone))) {
-      errors['customer.primaryPhone'] = 'Primary phone is required.';
-    }
-    if (!isStr(merged('contactPerson', customer.contactPerson))) {
-      errors['customer.contactPerson'] = 'Contact person is required.';
-    }
-    if (req('crNumber') && !skipCrNumber && !isStr(merged('crNumber', customer.crNumber))) {
-      errors['customer.crNumber'] = 'CR number is required.';
-    }
-    // Photos are wired via attachPhotoAction, so we read from the live customer
-    // (the edit payload does not carry photoId fields).
-    if (req('crPhoto') && !skipCrPhoto && !customer.crPhotoId) {
-      errors['customer.crPhoto'] = 'CR document photo is required.';
-    }
-  }
-
-  for (const b of gateBranches) {
-    const bp = branchProposedById.get(b.id) ?? {};
-    const bMerged = (k: string, fallback: unknown) => (bp[k] !== undefined ? bp[k] : fallback);
-    const tag = b.branchCode || b.id;
-    const addr = bMerged('address', b.address);
-    if (!isStr(addr) || (addr as string).trim().length < 3) {
-      errors[`branch.${b.id}.address`] = `Branch ${tag}: address is required.`;
-    }
-    if (!isNum(bMerged('gpsLat', b.gpsLat)) || !isNum(bMerged('gpsLng', b.gpsLng))) {
-      errors[`branch.${b.id}.gps`] = `Branch ${tag}: GPS coordinates are required.`;
-    }
-    if (req('dayOfVisit') && !isStr(bMerged('dayOfVisit', b.dayOfVisit))) {
-      errors[`branch.${b.id}.dayOfVisit`] = `Branch ${tag}: day of visit is required.`;
-    }
-    if (!b.shopPhotoId) {
-      errors[`branch.${b.id}.shopPhoto`] = `Branch ${tag}: shop photo is required.`;
-    }
-    if (req('signboardPhoto') && !b.signboardPhotoId) {
-      errors[`branch.${b.id}.signboardPhoto`] = `Branch ${tag}: signboard photo is required.`;
-    }
-  }
-
-  return errors;
-}
-
-/**
  * Salesman submits an edit. We collect ALL field changes across the customer
  * and any branches into a single CustomerEdit record (target=CUSTOMER), so
  * the supervisor reviews it as one decision.
@@ -531,6 +416,7 @@ async function submitEditCore(input: SubmitEditInput): Promise<SubmitReceipt> {
           process: EditProcess.UPDATE,
           target: EditTarget.CUSTOMER,
           customerId: rawCustomerId,
+          paper: false,
         })
       : Promise.resolve(null);
   const replayed = await receipt();
@@ -683,7 +569,7 @@ async function submitEditOnce(
         // lost reply this is how he learns his earlier submit arrived.
         existing.submittedById === session.id
           ? ownOpenRequestMessage(existing, { kind: 'update' })
-          : 'A submitted edit is already pending review for this customer.',
+          : othersOpenRequestMessage(existing, 'update'),
         { ...lostOnCustomer(session.id, customerId, 'edit.submit'), liveVersion: `open request ${existing.id}` }
       );
     }
@@ -1889,10 +1775,11 @@ async function approveEditCore(formData: FormData) {
   const isFinal = isFinalStep(chain, stepIndex);
   const requestName = isCreate ? edit.customerDraft!.legalName : edit.customer!.legalName;
 
-  // Non-final step (multi-step CREATE chains): advance the pointer atomically and
-  // record the step decision. NO customer data is written until the FINAL step,
-  // so the all-or-nothing apply semantics are preserved. UPDATE is a single
-  // step, so this branch is never taken for an enrichment edit.
+  // Non-final step (the CREATE chains, and a salesman's renewed paper): advance the
+  // pointer atomically and record the step decision. NO customer data is written
+  // until the FINAL step, so the all-or-nothing apply semantics are preserved. Any
+  // other UPDATE is a single step, so this branch is never taken for an enrichment
+  // edit.
   if (!isFinal) {
     const nextStep = chain[stepIndex + 1]!;
     const advancedAt = new Date();
@@ -2273,7 +2160,9 @@ async function approveEditCore(formData: FormData) {
           lostOnEdit(session.id, editId, 'edit.approve', { expected })
         );
       }
-      // N01: an UPDATE has no guarantees to read; this refuses a token that states some.
+      // N01: an UPDATE has no guarantees to read; this refuses a token that states
+      // some. A renewed paper has pages: the new ones and those on file are the
+      // ones the approver's page showed.
       await assertGuaranteesAsViewed(tx, edit, expected, lostOnEdit(session.id, editId, 'edit.approve'));
       await tx.editApproval.create({
         data: {
