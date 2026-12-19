@@ -37,6 +37,7 @@ import {
   SLA_SETTINGS_INVALID_MESSAGE,
   closeRequestChain,
   freezeChain,
+  freezePaperChain,
   frozenStepBudgetMin,
   isFinalStep,
   parseChain,
@@ -92,8 +93,6 @@ describe('the stored form ships off: this build writes what the rollback target 
     ['a credit create', credit],
     ['a close', closeRequestChain()],
     ['a reactivation', reactivationChain()],
-    ['a salesman’s renewed paper', renewedPaperChain('SALESMAN')],
-    ['a Manager’s renewed paper', renewedPaperChain('MANAGER')],
   ])('%s is written as the bare array, which a454239 reads step for step', (_label, steps) => {
     const value = stored(freezeChain(steps));
     expect(value).toEqual(steps);
@@ -108,6 +107,47 @@ describe('the stored form ships off: this build writes what the rollback target 
     // There, the Supervisor's approval at step 0 is final: the Accountant is skipped.
     expect(isFinalStep(fallback, 0)).toBe(true);
     expect(isFinalStep(parseChain(value), 0)).toBe(false);
+  });
+});
+
+/**
+ * The reader of every build between gap 37 and renewed papers, the one production ran
+ * when they were built (142701b) included, as it is there: the bare array as it stands,
+ * the object only with a whole version, and nothing is decided on anything else.
+ */
+function readerBeforeRenewedPapers(value: unknown): unknown {
+  if (Array.isArray(value)) return value;
+  const o = value as Record<string, unknown>;
+  if (typeof o.v !== 'number' || !Number.isInteger(o.v) || o.v < 1) return 'REFUSED';
+  return o.steps;
+}
+
+// Independent review 2026-12-19: such a build approved a waiting renewed paper, told its
+// sender that his changes were live, and put nothing on file.
+describe('a renewed paper’s chain, which only a build that knows renewed papers reads', () => {
+  it.each(['SALESMAN', 'MANAGER'] as const)('a %s’s', (role) => {
+    const steps = renewedPaperChain(role);
+    const value = stored(freezePaperChain(steps));
+    expect(value).toEqual({ paper: CHAIN_VERSION, calendar: workingCalendar(), steps });
+    expect(readerBeforeRenewedPapers(value)).toBe('REFUSED');
+    // Neither of the two forms it knows would do.
+    expect(readerBeforeRenewedPapers(stored(freezeChain(steps)))).toEqual(steps);
+    expect(readerBeforeRenewedPapers(stored(freezeChain(steps, true)))).toEqual(steps);
+    // This build reads its steps, its calendar and its budgets.
+    expect(parseChain(value)).toEqual(steps);
+    expect(parseChainOrNull(value)).toEqual(steps);
+    expect(readFrozenChain(value)).toEqual({ v: CHAIN_VERSION, calendar: workingCalendar(), steps });
+    expect(frozenStepBudgetMin(value, 0)).toBe(steps[0]!.slaHours * 60);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it('is checked as the other forms are', () => {
+    const steps = renewedPaperChain('SALESMAN');
+    for (const bad of [{ paper: 0, steps }, { paper: '2', steps }, { paper: 2 }, { paper: 2, steps: [] }, { paper: 2, steps: [{ role: 'ACCOUNTANT' }] }]) {
+      expect(refusal(() => parseChain(bad))?.code, JSON.stringify(bad)).toBe('CHAIN_UNREADABLE');
+    }
+    expect(refusal(() => freezePaperChain([{ ...steps[0]!, slaHours: Number.NaN }]))?.code).toBe('SLA_SETTINGS_INVALID');
+    expect(() => freezePaperChain([])).toThrow(/at least one step/);
   });
 });
 
@@ -258,7 +298,7 @@ describe('every writer freezes the chain, and every reader reads it (structural)
     });
   const files = ['services', 'lib', 'app'].flatMap(walk);
 
-  it('every approvalChain write in services/ is freezeChain(...), or a copy of the stored one', () => {
+  it('every approvalChain write in services/ is freezeChain(...), a renewed paper’s freezePaperChain(...), or a copy of the stored one', () => {
     let writes = 0;
     for (const f of walk('services')) {
       const src = stripComments(readFileSync(f, 'utf8'), f);
@@ -266,12 +306,13 @@ describe('every writer freezes the chain, and every reader reads it (structural)
         const value = m[1]!.trim();
         if (value === 'true') continue; // a select
         writes += 1;
-        const ok = /^freezeChain\(/.test(value) || /^frozenChain as unknown as Prisma\.InputJsonValue/.test(value) || value === 'edit.approvalChain';
+        const freeze = /paper-renewals\.ts$/.test(f) ? /^freezePaperChain\(/ : /^freezeChain\(/;
+        const ok = freeze.test(value) || /^frozenChain as unknown as Prisma\.InputJsonValue/.test(value) || value === 'edit.approvalChain';
         expect(ok, `${f}: approvalChain: ${value}`).toBe(true);
       }
     }
-    // The UPDATE submit, the create submit and its revision, close and reactivation.
-    expect(writes).toBeGreaterThanOrEqual(5);
+    // The UPDATE submit, the create submit and its revision, close and reactivation, a renewed paper.
+    expect(writes).toBeGreaterThanOrEqual(6);
     const creates = stripComments(readFileSync('services/creates.ts', 'utf8'), 'creates.ts');
     expect(creates).toContain('const frozenChain = freezeChain(chain);');
     const react = stripComments(readFileSync('services/reactivations.ts', 'utf8'), 'reactivations.ts');

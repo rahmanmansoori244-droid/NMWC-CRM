@@ -23,7 +23,7 @@
 import { EditProcess, EditState, EditTarget, PaymentTerms, Role, type Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { assertCanEditCustomer, loadScope } from '@/lib/access';
-import { freezeChain, renewedPaperChain, stepDeadline } from '@/lib/approval-chains';
+import { freezePaperChain, renewedPaperChain, stepDeadline } from '@/lib/approval-chains';
 import { getAuditEnvelope, writeAudit } from '@/lib/audit';
 import { setChangeContext, src, withChangeContext } from '@/lib/change-context';
 import { prisma } from '@/lib/db';
@@ -350,7 +350,7 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
         // F05: the branches that made it his: its home, for who may decide it.
         submitGate: submitGateRecord(homeIds),
         ...scope,
-        approvalChain: freezeChain(chain) as unknown as Prisma.InputJsonValue,
+        approvalChain: freezePaperChain(chain) as unknown as Prisma.InputJsonValue,
         currentStepIndex: 0,
         cycle: 1,
         pendingRole: firstStep.role,

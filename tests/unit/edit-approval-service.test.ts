@@ -102,7 +102,7 @@ vi.mock('next/navigation', () => ({ redirect: vi.fn(), notFound: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ logger: log }));
 
 import { approveEditAction, bulkApproveEditsAction, rejectEditAction } from '@/services/edits';
-import { freezeChain, renewedPaperChain } from '@/lib/approval-chains';
+import { freezePaperChain, renewedPaperChain } from '@/lib/approval-chains';
 import { resolveStepAudience, resolveStewardAudience } from '@/lib/notifications';
 import {
   RENEWED_PAPER_BULK_REFUSED_MESSAGE,
@@ -728,7 +728,7 @@ describe('a renewed credit paper (owner decisions 2026-12-19)', () => {
     request([], {
       customer: credit(),
       attachmentChanges: renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: ['p-new'] }]),
-      approvalChain: freezeChain(renewedPaperChain('SALESMAN')),
+      approvalChain: freezePaperChain(renewedPaperChain('SALESMAN')),
       currentStepIndex: 1,
       ...over,
     });

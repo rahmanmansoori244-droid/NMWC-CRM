@@ -322,7 +322,7 @@ describe.skipIf(!ENABLED)('renewed credit papers: the foundation', () => {
     const editId = await request({
       state: 'SUBMITTED',
       attachmentChanges: stored(papers),
-      approvalChain: chains.freezeChain(chain) as never,
+      approvalChain: chains.freezePaperChain(chain) as never,
       currentStepIndex: 0,
       pendingRole: chain[0]!.role,
       slaDueAt: chains.stepDeadline(new Date(), chain[0]!.slaHours),

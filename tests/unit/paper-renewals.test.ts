@@ -18,7 +18,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Role } from '@prisma/client';
-import { freezeChain, renewedPaperChain, stepDeadline } from '@/lib/approval-chains';
+import { freezePaperChain, renewedPaperChain, stepDeadline } from '@/lib/approval-chains';
 import { ROUTE_INACTIVE_MESSAGE, registerConflictRecorder } from '@/lib/errors';
 import { CUSTOMER_ARCHIVED_MESSAGE } from '@/lib/locks';
 import { RENEWED_PAPER_NOT_CREDIT_MESSAGE, readRenewedPapers } from '@/lib/renewed-papers';
@@ -555,7 +555,7 @@ describe('what a send writes', () => {
       submitGate: { v: 1, branchIds: ['b1'] },
       routeIdAtSubmit: 'r1',
       regionIdsAtSubmit: ['g1'],
-      approvalChain: freezeChain(chain),
+      approvalChain: freezePaperChain(chain),
       currentStepIndex: 0,
       cycle: 1,
       pendingRole: 'SUPERVISOR',
@@ -580,7 +580,7 @@ describe('what a send writes', () => {
     expect(sentRow()).toMatchObject({
       submittedById: 'u-mgr',
       pendingRole: 'ACCOUNTANT',
-      approvalChain: freezeChain(chain),
+      approvalChain: freezePaperChain(chain),
       submitGate: { v: 1, branchIds: ['b2'] },
       routeIdAtSubmit: null,
       regionIdsAtSubmit: ['g2'],

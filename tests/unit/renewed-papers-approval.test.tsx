@@ -136,7 +136,7 @@ vi.mock('@/app/(app)/approvals/BulkApprovalQueue', async (importOriginal) => {
 
 import ApprovalDetailPage from '@/app/(app)/approvals/[id]/page';
 import ApprovalsPage from '@/app/(app)/approvals/page';
-import { DECISION_APPROVED, DECISION_REJECTED, freezeChain, renewedPaperChain } from '@/lib/approval-chains';
+import { DECISION_APPROVED, DECISION_REJECTED, freezeChain, freezePaperChain, renewedPaperChain } from '@/lib/approval-chains';
 import {
   STALE_VIEW_CODE,
   assertDecisionView,
@@ -219,7 +219,7 @@ function request(papers: RenewedPaper[], over: Row = {}): Row {
     cycle: 1,
     currentStepIndex: 0,
     pendingRole: 'SUPERVISOR',
-    approvalChain: freezeChain(renewedPaperChain('SALESMAN')),
+    approvalChain: freezePaperChain(renewedPaperChain('SALESMAN')),
     stageEnteredAt: STAGE,
     submittedAt: new Date('2026-12-19T07:00:00Z'),
     slaDueAt: null,
@@ -576,7 +576,7 @@ describe('the words say what the decision does', () => {
     ]);
     const own = {
       submittedBy: MANAGER,
-      approvalChain: freezeChain(renewedPaperChain('MANAGER')),
+      approvalChain: freezePaperChain(renewedPaperChain('MANAGER')),
       pendingRole: 'ACCOUNTANT',
     };
     expect(await refuse(ACCOUNTANT, request([ID_CARD], own))).toEqual(['Reason for the Manager *', '✗ Send back to Manager']);
@@ -715,7 +715,7 @@ describe('a customer with shops in two regions', () => {
       request([TAX_CARD], {
         id: 'e2',
         submittedBy: MANAGER,
-        approvalChain: freezeChain(renewedPaperChain('MANAGER')),
+        approvalChain: freezePaperChain(renewedPaperChain('MANAGER')),
         pendingRole: 'ACCOUNTANT',
         submitGate: { v: 1, branchIds: ['b2'] },
       }),

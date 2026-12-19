@@ -156,7 +156,7 @@ describe.skipIf(!ENABLED)('renewed credit papers: deciding one', () => {
         attachmentChanges: papersLib.renewedPaperEntries(papers) as unknown as Prisma.InputJsonValue,
         paymentTermsAtSubmit: 'CREDIT',
         submitGate: { v: 1, branchIds: [c.branch] },
-        approvalChain: chains.freezeChain(chain) as unknown as Prisma.InputJsonValue,
+        approvalChain: chains.freezePaperChain(chain) as unknown as Prisma.InputJsonValue,
         currentStepIndex: 0,
         pendingRole: step.role,
         stageEnteredAt: now,
