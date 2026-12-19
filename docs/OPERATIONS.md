@@ -237,10 +237,11 @@ anything.
 > advises adding a rule by tag in the dashboard: R2 has no tags, so a rule made that way could
 > delete every photo.
 
-If the bucket still shows a rule named `gc-marked-7d` (dashboard → bucket `nmwc-photos` → Settings
-→ Lifecycle rules), delete that one rule: no photo ever carried the tag it waits for. **Look at it
-first:** if it shows no tag condition, it applies to every photo. Delete it at once and tell the
-engineer. No rule on this bucket should expire objects, `seals/` included (§5k).
+**Except to look once, before the first night of §5n.** Until 2026-12-19 this guide recorded a rule
+named `gc-marked-7d` as present on production's bucket. Open the dashboard → bucket `nmwc-photos` →
+Settings → Lifecycle rules. If the rule is there, delete that one rule: no photo ever carried the tag
+it waits for. **Look at it first:** if it shows no tag condition, it applies to every photo. Delete it
+at once and tell the engineer. No rule on this bucket should expire objects, `seals/` included (§5k).
 
 ### D. The R2 admin token for the photos bucket
 Only the *daily* check needs one (and the same check run by hand, §6.13 step 5). It is a repository secret, not a `.env` entry: §6.13 step 4. Never mint one for `npm run ops:r2-setup`. Until 2026-12-19 that script warned when it had no admin token, and with one it replaced every rule on the bucket; now it only prints a notice (the box above).

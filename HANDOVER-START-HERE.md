@@ -76,7 +76,8 @@ production.**
 | [`docs/CREDENTIAL-ROTATION.md`](docs/CREDENTIAL-ROTATION.md) | How to rotate the production database credential, step by step |
 | [`docs/SERVICE-LEVELS.md`](docs/SERVICE-LEVELS.md) | The six service objectives and where their numbers come from |
 | [`scripts/dev/`](scripts/dev/) | Helpers, each with a usage header: `env-check.cjs`, `leak-check.cjs`, `ci-watch-sha.sh`, and the production diagnostics `prod-run.cjs`, `build-id.cjs` and `deploy-watch.sh` (owner and Claude only, HANDOVER §5) |
-| [`CHANGELOG.md`](CHANGELOG.md), [`docs/CHANGELOG.md`](docs/CHANGELOG.md), `README.md` | All three are stale. The changelogs have no entries after May 2026, and the README still says "Milestone 0". Use `git log` and 07-PROJECT-HISTORY instead. |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed, and why, since 11 October 2026 (above it, the first milestones of May) |
+| [`docs/CHANGELOG.md`](docs/CHANGELOG.md), `README.md` | Both are stale. That changelog stops in May 2026, and the README still says "Milestone 0". For the time between the two use `git log` and 07-PROJECT-HISTORY. |
 
 **When sources disagree, trust them in this order:** the code, then `AUDITOR-BRIEF.md`,
 then recent commit messages, then everything else in `docs/` and `qa/`.

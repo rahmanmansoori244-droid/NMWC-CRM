@@ -13,6 +13,7 @@
  *    renewed paper that was sent back, and the two suites that hold what the audit page
  *    still says of a deleted photo to Postgres: they waited for RUN_AUDIT_SCOPE, which
  *    CI never set until 2026-12-19.
+ *  - Nothing runs it any more. Its one line in vercel.json is the whole "every night".
  *  - Something else deletes the bucket's files: a rule on the bucket looks at no row
  *    and takes no lock.
  *  - The texts promise more than it does. What they say is what the owner acts on.
@@ -125,6 +126,15 @@ describe('its database suites run in CI', () => {
     expect(step!.env?.[flag]).toBe('1');
     expect(step!.if).toBeUndefined();
     expect(step!['continue-on-error']).toBeUndefined();
+  });
+});
+
+describe('it runs every night', () => {
+  it('vercel.json calls it once a day, at 03:00 UTC', () => {
+    const { crons } = JSON.parse(readFileSync('vercel.json', 'utf8')) as { crons: Array<{ path: string; schedule: string }> };
+    expect(crons.filter((c) => c.path.includes('photo-gc'))).toEqual([{ path: '/api/cron/photo-gc', schedule: '0 3 * * *' }]);
+    // The address it calls is there.
+    expect(readFileSync('app/api/cron/photo-gc/route.ts', 'utf8')).toMatch(/export (?:async function|const) GET\b/);
   });
 });
 

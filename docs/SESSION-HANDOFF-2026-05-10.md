@@ -203,7 +203,7 @@ Full bug list with steps-to-reproduce, evidence file:line, business impact, and 
 
 These can't be automated because they're UI clicks in third-party dashboards (Cloudflare, Vercel, GitHub) that the user must do themselves with their account credentials. All three are nice-to-have for pilot, none block field rollout.
 
-1. **R2 photo lifecycle rule** — `nmwc-photos` bucket → Settings → Lifecycle rules → Add rule with tag filter `gc-marked=true` → expire 7 days. Without this, photo-gc-tagged photos accumulate (R2 cost slowly grows). Documented in `docs/OPERATIONS.md §5b.C`.
+1. **R2 photo lifecycle rule** (**withdrawn 2026-12-19: do not add it.** R2 has no object tags, so the rule could apply to every photo; the app deletes removed photos itself, `docs/OPERATIONS.md` §5b C) — `nmwc-photos` bucket → Settings → Lifecycle rules → Add rule with tag filter `gc-marked=true` → expire 7 days. Without this, photo-gc-tagged photos accumulate (R2 cost slowly grows). Documented in `docs/OPERATIONS.md §5b.C`.
 2. **Vercel ↔ GitHub auto-deploy** — Vercel dashboard → settings/git → reconnect repo. Without this, the user keeps doing `npx vercel --prod` manually after each push (works fine, just manual).
 3. **Rotate the R2 backup token** — the user pasted the token's Access Key + Secret in a screenshot earlier in this session. Standard hygiene: rotate. Documented in `docs/OPERATIONS.md §5b`.
 

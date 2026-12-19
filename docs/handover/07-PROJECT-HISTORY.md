@@ -9,13 +9,13 @@ order, and why the big decisions went the way they did. It runs from the first c
 on 2026-05-09 to the handover on 2026-10-04, when `main` was `9d0fd61`. This handover
 documentation set reached `main` after that commit (section 3.11).
 
-It also fills a gap. The two changelogs stop early:
+It also fills a gap between the two changelogs:
 
-- [`CHANGELOG.md`](../../CHANGELOG.md) lists only the first build milestones (M0–M8).
 - [`docs/CHANGELOG.md`](../CHANGELOG.md) stops at v1.0.1 on 2026-05-11.
+- [`CHANGELOG.md`](../../CHANGELOG.md) has the first build milestones (M0–M8) and then the changes since
+  11 October 2026.
 
-It has no entries after 2026-05-11. For everything after May, use the git log, the pull requests and the
-records linked below.
+For the time between, use the git log, the pull requests and the records linked below.
 
 ---
 

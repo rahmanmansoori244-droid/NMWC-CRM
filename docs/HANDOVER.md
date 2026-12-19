@@ -375,7 +375,7 @@ Decided since the list below was written: **X-AUTH-2** (the owner, 2026-10-04) �
 | Item | Question | Recommendation |
 |---|---|---|
 | F02, backup half | Photos exist once. The owner earlier chose R2 versioning (`scripts/ops/r2-photos-versioning.ts`), which R2 does not implement. (The deleting half is decided and built: §4, 2026-12-19) | Copy every photo nightly to a second bucket for recovery. A cost and data-residency choice as well |
-| F02, files with no row | Files of photos removed before about 15 August 2026 may still be in the bucket with no row: until 2026-09-14 the old clean-up dropped the row even when the file stayed, so no job can find them | Count them first, read only; then delete them once (04-PENDING A2) |
+| F02, files with no row | Files of photos removed before about 15 August 2026 may still be in the bucket with no row: until 2026-09-14 the old clean-up dropped the row even when the file stayed, so no job can find them | Count them first, read only; then delete them, and do the same regularly, each month say: uploads that were never finished and second uploads of the same picture keep arising (04-PENDING A2) |
 | F04 | Photo scope is customer-level (any branch of the customer in scope) | Branch-level: only photos of branches in the viewer's own scope |
 | F09 | Shared phone numbers inside one import file cannot be released | A reviewed release per row on the batch page, like the master-phone release |
 | F12 / E5 | The Temix lifecycle: what CLOSED and reactivated branches look like in the batch file; a live customer with no Temix code | Needs the file contract from Temix/ERP first |
@@ -464,7 +464,8 @@ truncating or dropping filters. Direct server-action calls and the separate filt
 are unchanged.
 
 Loose ends the reviews recorded: the Temix-linked (refresh) import lane does not repair a
-branch's region; the CHANGELOG has no entries after 2026-05-11 (v1.0.1).
+branch's region. The root `CHANGELOG.md` has the changes since 11 October 2026, after the
+first milestones of May; `docs/CHANGELOG.md` stops at 2026-05-11 (v1.0.1).
 
 CR-recompute and completeness rescore use the same verification-failure policy; their
 completed safeguards are recorded in §6.2; the production CR run is closed (nothing to recompute, 2026-10-04).
