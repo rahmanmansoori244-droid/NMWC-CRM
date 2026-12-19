@@ -162,11 +162,11 @@ and its auth rule).
   redirects to `/home`, which sends the user on to his role's landing page
   (`app/(app)/home/page.tsx`, `lib/role-home.ts`).
 - **Mutations** are server actions in `services/*.ts`.
-- **The three field forms** (update customer, new customer, close/reactivate) do
-  **not** call server actions directly. They POST JSON to
-  `app/api/forms/[form]/route.ts`, which calls the same action code. The reason: a
-  stalled server action cannot be aborted, and every later action queues behind it
-  (`lib/submit-client.ts` header). Photo attach and remove go the same way
+- **The field forms** (update customer, new customer, close/reactivate, the signed
+  credit application, renewed credit papers) do **not** call server actions directly.
+  They POST JSON to `app/api/forms/[form]/route.ts`, which calls the same action code.
+  The reason: a stalled server action cannot be aborted, and every later action queues
+  behind it (`lib/submit-client.ts` header). Photo attach and remove go the same way
   (`app/api/photos/attach`, `app/api/photos/detach`).
 - **Server actions and route handlers** read the session through `requireActor()` /
   `checkActor()` in `lib/session.ts`. `tests/unit/actor-guard.test.ts` fails if
@@ -311,11 +311,11 @@ the owner decisions of 2026-10-11, branch `claude/credit-flow`). Checks live in
 
 | Role | Sees | Lands on | Can do |
 |---|---|---|---|
-| `SALESMAN` | His own route only | `/today` | Enrich customers on his route (update requests). The **only** role that starts a new-customer request, a close-shop request or a reactivation request. Uploads and attaches photos he captured. `legalName` is always locked for him; `crNumber` is locked on CREDIT customers. On a credit request he holds the **signed-application step**: he uploads the customer's signed and stamped credit application (`services/signed-form.ts`). The only role that cannot print. |
+| `SALESMAN` | His own route only | `/today` | Enrich customers on his route (update requests). The **only** role that starts a new-customer request, a close-shop request or a reactivation request. Uploads and attaches photos he captured. `legalName` is always locked for him; `crNumber` is locked on CREDIT customers. On a credit request he holds the **signed-application step**: he uploads the customer's signed and stamped credit application (`services/signed-form.ts`). Sends renewed credit papers of the credit customers on his route (4.18). The only role that cannot print. |
 | `SUPERVISOR` | His direct reports' routes | `/approvals` | Approves the **Supervisor step** for his reports. Sees "My team". Exports his team's routes. Cannot edit customers. |
-| `MANAGER` | His managed regions | `/dashboard` | **Direct write**: his edits apply at once, with no approval (audited). Acts as the **fallback approver on the Supervisor step** for any request whose branches overlap his regions. The **only** role that decides reactivations. Archives a customer when every live branch is in his regions. Administers `SALESMAN` and `SUPERVISOR` accounts, and routes, in his regions. Exports, reads the audit log, the Service status page and the dashboard of his regions (4.17). |
+| `MANAGER` | His managed regions | `/dashboard` | **Direct write**: his edits apply at once, with no approval (audited). A renewed credit paper he sends is the exception: the region's Accountant approves it (4.18). Acts as the **fallback approver on the Supervisor step** for any request whose branches overlap his regions. The **only** role that decides reactivations. Archives a customer when every live branch is in his regions. Administers `SALESMAN` and `SUPERVISOR` accounts, and routes, in his regions. Exports, reads the audit log, the Service status page and the dashboard of his regions (4.17). |
 | `STEWARD` (Data Steward) | Everything | `/import` | Imports, duplicates and merge, Temix batches, direct write, archive. Creates regions and routes. Administers every role. Exports, audit log, Service status, the dashboard (from the menu). |
-| `ACCOUNTANT` | His managed regions | `/approvals` | The **final step** of both new-customer chains (cash and credit). |
+| `ACCOUNTANT` | His managed regions | `/approvals` | The **final step** of both new-customer chains (cash and credit) and of a renewed credit paper (4.18). |
 | `FINANCE_MANAGER` | Everything (read) | `/approvals` | A step on the **credit** new-customer chain only. Approves or rejects the requested credit figures; never amends them. |
 | `GM` | Everything (read) | `/approvals` | A step on the **credit** new-customer chain only, after the Finance Manager. Always required. |
 | `SALES_DIRECTOR` | Everything (read) | `/approvals` | One for every region in Oman, with the **GM's access everywhere** (owner decisions 2026-10-11). A step on the **credit** new-customer chain only, after the Supervisor. Created by the Steward on `/users`. |
@@ -327,9 +327,11 @@ salesmen directly, so `SUPERVISOR` accounts are optional (comment in
 by the submitter's direct supervisor (`User.supervisorId`, which may be a Manager) **or**
 by any active Manager whose regions overlap the request's branches (`canActOnStep` and
 `canApproveSpecificEdit` in `lib/permissions.ts`). Only the direct supervisor is
-**notified**; fallback Managers act from their queue (`lib/notifications.ts`). The one
-exception (F1): a close-shop request whose supervisor cannot act on it notifies the
-region's active Managers instead (`lib/notify-hierarchy.ts`).
+**notified**; fallback Managers act from their queue (`lib/notifications.ts`). When he
+cannot act on the request (he has none, the account is disabled, or he manages other
+regions), every active Manager of the request's regions is notified instead. That holds
+for every request that waits on this step (since 2026-10-07), a renewed credit paper
+included (`supervisorWhoCanAct`).
 
 **Rules that apply to every role:**
 
@@ -395,7 +397,8 @@ short version, with the files to open.
    under "Needs correction" (`/rejected`).
 
 A **Manager or Steward direct write** skips steps 3 and 7: it applies at once and is
-audited with a `direct-write:` reason.
+audited with a `direct-write:` reason. A renewed credit paper is a request of its own and
+has no direct write (4.18).
 
 ### 4.2 New customer: the cash and credit chains (CREATE)
 
@@ -424,6 +427,9 @@ flowchart LR
     end
     subgraph K["CREATE, CREDIT"]
         k1["Supervisor step"] --> k5["Sales Director"] --> k6["Signed application (the salesman)"] --> k2["Finance Manager"] --> k3["GM"] --> k4["Accountant"] --> k9["Finalize"]
+    end
+    subgraph P["UPDATE: renewed credit paper (4.18)"]
+        p1["Supervisor step (left out when a Manager sends it)"] --> p2["Accountant"] --> p9["On the customer's file"]
     end
 ```
 
@@ -496,18 +502,24 @@ live branch is in his regions, can archive a customer. Archive is a soft delete
 3. **Finalize:** the server checks the object in R2, re-checks the size and takes the
    capture time from R2.
 4. **Attach:** the photo is wired to a slot. Kinds (`AttachmentKind`): `SHOP`,
-   `SIGNBOARD`, `CR`, `GUARANTEE`, `FREE`.
+   `SIGNBOARD`, `CR`, `GUARANTEE`, `FREE`, and the credit documents `ID_CARD`,
+   `MEMBERSHIP_CERT`, `VAT_CERT`, `TAX_CARD` and `CREDIT_FORM` (the signed application).
+   A credit document has no slot: the request it is sent with claims it.
 
 - Only `SALESMAN`, `STEWARD` and `MANAGER` may upload (`PHOTO_WRITER_ROLES`). A
-  `GUARANTEE` document is for a salesman's new-customer request only.
+  `GUARANTEE` and the signed application are for a salesman's new-customer request only.
+  The other four credit documents are his too, and since 2026-12-19 a Manager's, to renew
+  one (4.18).
 - Photos are **served only** through `app/api/photos/[id]`, after a scope check.
 - Removing a photo soft-deletes it. 30 days later the `photo-gc` cron **deletes the file
   for good**, and its row with it (owner decision 2026-12-19). It skips a photo something
   live still shows, refuses any key that is not a photo's, and deletes nothing when the
   app is not on production's database but uses production's bucket, as UAT does
-  (`lib/photo-gc.ts`; [OPERATIONS §5n](../OPERATIONS.md)).
-- Photos held by an abandoned new-customer draft are never swept; a sweep needs an
-  owner-chosen period first (comment on `Attachment.editId` in `prisma/schema.prisma`).
+  (`lib/photo-gc.ts`; [OPERATIONS §5n](../OPERATIONS.md)). The same job deletes the photos
+  of a renewed credit paper 30 days after it was sent back, if it was not sent again (4.18).
+- Photos held by an abandoned new-customer request, and photos taken and never sent, are
+  never swept; a sweep needs an owner-chosen period first (comment on `Attachment.editId`
+  in `prisma/schema.prisma`).
 - **Open item: a second copy of the photos (finding F02, backup half).** Photo recovery
   was planned on bucket versioning, and **Cloudflare R2 supports neither object
   versioning nor object tagging**. The recommendation and the owner decision it waits on
@@ -635,8 +647,9 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
 - Pairs are computed when the page opens. It shows the true pair count and the first 50.
 - "Mark distinct" stores a dismissal as an `AuditLog` row (`entityType` `CustomerPair`).
 - **Merge** locks both customers, moves branches, requests and photos to the winner,
-  soft-deletes the loser, auto-rejects the loser's open request and, if Temix knew the
-  loser, queues its Temix deactivation.
+  soft-deletes the loser, auto-rejects the loser's open request (and removes its photos
+  when it was a renewed credit paper) and, if Temix knew the loser, queues its Temix
+  deactivation.
 
 ### 4.12 Users, routes and regions
 
@@ -694,24 +707,31 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
   usable — re-enter it" by the drain's own rule (`lib/notify-address.ts`).
   `scripts/ops/notify-readiness.ts` counts the gaps (read-only).
 - Who is told when a request reaches a step (`resolveStepAudience`):
-  - the Supervisor step → the submitter's direct supervisor only;
+  - the Supervisor step → the submitter's direct supervisor, or every active Manager of the
+    request's regions when he cannot act on it;
   - the Accountant step → active Accountants whose regions overlap the request;
   - the Finance Manager and GM steps → every active holder of the role.
 - Who is told at the final approval (`services/edits.ts`):
   - an **UPDATE** (enrichment or close shop) → the submitter only;
+  - a **renewed credit paper** (4.18) → the submitter; and every active Steward and the
+    region's active Managers, with an inbox note that it is on file, which opens the
+    customer and is never e-mailed;
   - a **CREATE** (new customer) → the submitter, plus every active Steward ("Ready for
     Temix upload").
 - **When a salesman submits** (F1, 2026-10-05; `lib/notify-hierarchy.ts`, defaults in
   `lib/notify-policy.ts`): update and new-customer requests notify the supervisor as
-  above; a close-shop request notifies his supervisor if that supervisor can act on it,
-  else every active Manager of the branch's region; a reactivation request notifies his
-  supervisor if he is an active Manager of the region, else every active Manager of it
-  (`REACTIVATION_REQUESTED`, linked to `/reactivations`). Every salesman request also
-  tells the region's active Accountant, for information (`REQUEST_FYI`). Never the GM,
-  the Steward, a Viewer or a salesman. Photo uploads notify nobody.
-- A reject → the submitter. An SLA breach → the escalation targets (section 4.15).
-- Bodies carry only the legal name, the customer code and a link. Never a phone or CR
-  number.
+  above; a close-shop request or a renewed credit paper notifies his supervisor if that
+  supervisor can act on it, else every active Manager of the region; a reactivation
+  request notifies his supervisor if he is an active Manager of the region, else every
+  active Manager of it (`REACTIVATION_REQUESTED`, linked to `/reactivations`). Every
+  salesman request also tells the region's active Accountant, for information
+  (`REQUEST_FYI`). Never the GM, the Steward, a Viewer or a salesman. Photo uploads notify
+  nobody. A renewed credit paper that a Manager sends himself tells the region's active
+  Accountants, who approve it.
+- A reject → the submitter, and the people of the step before when it only steps back. An
+  SLA breach → the escalation targets (section 4.15).
+- Bodies carry only the legal name, the customer code, a link and, for a renewed credit
+  paper, which of the four papers it is. Never a phone, CR or document number.
 
 ### 4.15 SLA escalation and the other scheduled jobs
 
@@ -721,7 +741,7 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
 |---|---|---|
 | `/api/cron/sla-escalate` | :15 and :45, 03:00–14:59 | Marks approval steps that broke their working-hours budget. Level 1 at the breach, level 2 at twice the budget. Writes `escalationLevel`, an `ESCALATE` audit row, notifications and an alert. **Never changes workflow state.** |
 | `/api/cron/keep-warm` | every 4 minutes, 03:00–14:59 | Keeps the function and the database pool warm. Each run is also the availability probe for the service levels. |
-| `/api/cron/photo-gc` | 03:00 daily | Deletes for good the files and rows of photos soft-deleted more than 30 days ago (see 4.5). |
+| `/api/cron/photo-gc` | 03:00 daily | Deletes for good the files and rows of photos soft-deleted more than 30 days ago, and the photos of renewed credit papers that were sent back more than 30 days ago and not sent again (see 4.5). |
 | `/api/cron/retention-sweep` | 03:30 daily | Prunes stale rate-limit rows, notifications, cron-run rows and old import payloads, per [`docs/compliance/DATA-RETENTION-SCHEDULE.md`](../compliance/DATA-RETENTION-SCHEDULE.md). Never touches the audit ledgers. |
 | `/api/cron/email-drain` | every 10 minutes, 03:00–14:59 | F1: sends the notification e-mail digests (above). Does nothing until `NOTIFY_EMAIL_ENABLED=on`. Warning-tier heartbeat. |
 
@@ -799,7 +819,8 @@ confirmed ([04-PENDING-WORK](04-PENDING-WORK.md) A6).
   change; the filter bar is the only client component.
 - **Figures.** Six SQL aggregates in one wave (`lib/insights/load.ts`): customers and
   branches in view now, new customers (new-customer requests finalized), customers
-  updated (approved update requests, direct writes apart), closures and reactivations,
+  updated (approved update requests, direct writes apart; a renewed credit paper is not an
+  update here but a kind of request of its own), closures and reactivations,
   requests by state, and GPS cells for the map. Counts only reach the page. A failing
   query shows a notice in its own cards; the rest of the page loads. So does a slow one:
   each statement has a 10 s `statement_timeout`, and the page waits 20 s at most
@@ -814,8 +835,36 @@ confirmed ([04-PENDING-WORK](04-PENDING-WORK.md) A6).
   (`lib/geo/oman.ts`) with counts per grid square. GPS exists only where a salesman
   captured it, so the page shows the coverage beside the map.
 - **Pending approval** for a Manager counts his `/approvals` queue (the Supervisor step
-  in his regions), new-customer requests included. Reactivations, which he decides on
-  `/reactivations`, are shown on a line of their own under it.
+  in his regions), new-customer requests and salesmen's renewed papers included.
+  Reactivations, which he decides on `/reactivations`, are shown on a line of their own
+  under it.
+
+### 4.18 Renewed credit papers
+
+**Files:** `app/(app)/customers/[id]/renew-papers/`, `services/paper-renewals.ts`,
+`lib/renewed-papers.ts`, `lib/renewed-papers-apply.ts`, `lib/returned-work.ts`,
+`lib/photo-gc-returned.ts`. Built on 2026-12-19 on branch `claude/renewed-papers`, from the
+owner's twelve rules of that day
+([`docs/HANDOVER.md` §4](../HANDOVER.md#4-the-owners-recorded-decisions)).
+
+1. The salesman of the route, or a Manager of the region, opens a **credit** customer and
+   sends new photos of one or more of the four credit papers: ID card, membership
+   certificate, VAT certificate, tax card. It is always the whole paper, 1 to 4 pages. A
+   salesman must first have the customer's channel, phone and contact person in place.
+2. Nothing on the customer changes yet. A salesman's request goes to the Supervisor step
+   (the region's Manager), then to the region's Accountant; a Manager's own goes straight to
+   the Accountant. The approver sees the new pages beside the pages on file and decides one
+   request at a time, never in bulk.
+3. At the last approval the new pages go on the customer's file and the old pages of those
+   papers leave it. The old ones are deleted 30 days later.
+4. A paper that is sent back stays on its sender's list until he sends that paper again or
+   clears it. If he does neither, its photos are deleted 30 days after the day it was sent
+   back.
+
+It is one `CustomerEdit` row and needed no database change. A build from before 2026-12-19
+does not know it and would approve it as an update with no changes, so before going back to
+one, read [OPERATIONS §4](../OPERATIONS.md). What the owner was not asked is in
+[04 A10](04-PENDING-WORK.md).
 
 ---
 
@@ -837,7 +886,7 @@ erDiagram
     CustomerEdit ||--o{ EditApproval : "step decisions"
     CustomerEdit ||--o| EditCustomerDraft : "CREATE payload"
     CustomerEdit ||--o{ EditBranchDraft : "CREATE branches"
-    CustomerEdit |o--o{ Attachment : "photos held by a draft (editId)"
+    CustomerEdit |o--o{ Attachment : "photos sent with a request (editId)"
     Branch |o--o| Attachment : "shop and signboard slots (1:1 each)"
     Branch |o--o{ Attachment : "extra photos (branchExtraId)"
     Customer |o--o| Attachment : "CR photo slot"
@@ -854,10 +903,10 @@ erDiagram
 | `User` | Every account, any role. | `username` unique. `ownedRouteId` (salesman, unique), `supervisorId` (hierarchy), `managedRegions`. `mustChangePassword`, `sessionsRevokedAt`. Old hashes in `PasswordHistory`. |
 | `Customer` | The legal entity. | `nmwcCode` unique. Legal name, payment terms (`CASH`/`CREDIT`), CR number (+ normalised), channel/sub-channel, phones (+ normalised), contact, status, completeness score, credit limit and term days. Temix crosswalk: `temixCode` (nullable, **not** unique) and `temixSyncState`. `version` for optimistic locking. `deletedAt` for archive. **No unique index on phone or CR** (legacy duplicates; owner decision). |
 | `Branch` | A shop of a customer. | `branchCode` unique. Address, area, GPS (lat, lng, accuracy, captured at), visit day, opening hours, delivery window, equipment counts and `equipmentConfirmed`, `shopPhotoId` and `signboardPhotoId` slots (each unique), `extraPhotos`, status, `lastStatusChangeAt`, `version`, `deletedAt`. Region must equal its route's region (trigger). |
-| `CustomerEdit` | **Every** change request: update, new customer, close, reactivate. | `process` (`UPDATE`/`CREATE`), `state`, `fieldChanges` (before/after JSON), frozen `approvalChain`, `currentStepIndex`, `pendingRole`, `cycle`, requested credit figures, SLA fields, `submissionId`, `submitGate`. One `SUBMITTED` request per customer and per branch (raw-SQL partial unique indexes). |
+| `CustomerEdit` | **Every** change request: update, new customer, close, reactivate, renewed credit paper (an update with no field change; `attachmentChanges` names its new pages). | `process` (`UPDATE`/`CREATE`), `state`, `fieldChanges` (before/after JSON), frozen `approvalChain`, `currentStepIndex`, `pendingRole`, `cycle`, requested credit figures, SLA fields, `submissionId`, `submitGate`. One `SUBMITTED` request per customer and per branch (raw-SQL partial unique indexes). |
 | `EditApproval` | One row per step decision. | **Append-only** (trigger). Carries the stage snapshot used by the service levels. |
 | `EditCustomerDraft`, `EditBranchDraft` | The proposed customer and branches of a CREATE request. | Turned into real rows at finalize. |
-| `Attachment` | A photo or document in R2. | `kind`, `r2Key` unique, `mimeType`, `bytes`, `capturedById`, `capturedAt`, capture GPS, `deletedAt`. Three ways it is linked: the 1:1 slots `Customer.crPhotoId`, `Branch.shopPhotoId` and `Branch.signboardPhotoId` point at it; `branchExtraId` is the one-to-many relation for a branch's extra (`FREE`) photos (`Branch.extraPhotos`); `editId` holds a draft's photos. `customerId` and `branchId` are plain indexed id columns, not relations. |
+| `Attachment` | A photo or document in R2. | `kind`, `r2Key` unique, `mimeType`, `bytes`, `capturedById`, `capturedAt`, capture GPS, `deletedAt`. Three ways it is linked: the 1:1 slots `Customer.crPhotoId`, `Branch.shopPhotoId` and `Branch.signboardPhotoId` point at it; `branchExtraId` is the one-to-many relation for a branch's extra (`FREE`) photos (`Branch.extraPhotos`); `editId` is the request a photo was sent with (a new customer's photos, the pages of a renewed credit paper), kept once the photo is in place. `customerId` and `branchId` are plain indexed id columns, not relations. |
 | `AuditLog` | The forensic record. | `actorId`, `action` (`AuditAction` enum), `entityType`, `entityId`, `before`/`after` JSON, `reason`, ip, user agent. **Append-only** (trigger). Also stores duplicate dismissals and operator-script ledgers. |
 | `ImportBatch`, `ImportRow` | One upload and its rows. | `kind` `CUSTOMER` or `ACCOUNT`; promote lease fields. Rows keep `state` (`ImportRowState`, default `PENDING`), `raw`, `parsed`, `issues`, `corrections`, exclusion fields. |
 | `TemixSyncBatch` | One outbound Temix batch. | `customerIds` is a **JSON snapshot**, not a relation. `markedLoadedAt` when the Steward confirms. |
@@ -878,12 +927,12 @@ from `lib/compliance/pii-classification.ts`.
 
 | Path | What lives there |
 |---|---|
-| `app/(app)/` | The signed-in pages: `home` (redirects to the role's landing page), `today`, `customers` (list, detail, edit, new), `approvals`, `reactivations`, `work`, `rejected`, `team`, `dashboard`, `users`, `routes`, `import`, `export`, `temix`, `duplicates`, `audit`, `status`, `notifications`, `profile`. `layout.tsx` redirects signed-out users to `/login`. |
+| `app/(app)/` | The signed-in pages: `home` (redirects to the role's landing page), `today`, `customers` (list, detail, edit, new, history, renew-papers), `approvals`, `reactivations`, `work`, `rejected`, `team`, `dashboard`, `users`, `routes`, `import`, `export`, `temix`, `temix-daily`, `duplicates`, `audit`, `status`, `notifications`, `profile`. `layout.tsx` redirects signed-out users to `/login`. |
 | `app/(auth)/`, `app/actions/auth.ts` | The sign-in page and the login and logout server actions. |
 | `app/api/` | Route handlers: `auth`, `forms/[form]`, `photos/*`, `exports/*`, `health`, `cron/*`, `ops/backup-report`, `perf-probe`. |
 | `components/nmwc/` | Shared UI components (photo slot, GPS button, sidebar, cards, modals). |
 | `lib/` | Domain and infrastructure: `access`, `permissions`, `session`, `auth`, `audit`, `csp`, `rate-limit`, `approval-chains`, `escalation`, `working-hours`, `submission*`, `excel`, `temix`, `r2`, `heartbeat`, `health`, `logger`, `scrub`. Sub-folders: `validation/` (zod schemas), `ops/` (go-live account and route lists, and `required-secrets.ts`), `compliance/` (PII classification). |
-| `services/` | The server actions (`'use server'`): `edits`, `creates`, `photos`, `reactivations`, `imports`, `import-fixes`, `exports`, `customer-export`, `duplicates`, `temix`, `users`, `routes`, `customers`, `password`, `saved-views`, `notifications-actions`. |
+| `services/` | The server actions (`'use server'`): `edits`, `creates`, `signed-form`, `paper-renewals`, `photos`, `prints`, `reactivations`, `imports`, `import-fixes`, `import-review`, `temix-daily*`, `exports`, `customer-export`, `duplicates`, `temix`, `users`, `routes`, `customers`, `password`, `saved-views`, `notifications-actions`. |
 | `prisma/` | `schema.prisma`, `migrations/`, the seeds (which write as soon as they run) and `inspect-pending-edit.ts`. The historical `test-*.ts` and `inject-test-edits.ts` were deleted on 2026-10-11 (owner decision; git history keeps them). Every script here refuses production unless `--expect-host` names it ([OPERATIONS §5j](../OPERATIONS.md)). Read [AUDITOR-BRIEF §2](../../AUDITOR-BRIEF.md#2-ground-rules-for-you-the-auditor) before running anything here. |
 | `scripts/ops/` | Operator tools: `smoke.ts`, `verify-load.ts`, `app-role.ts`, `restore-verify.ts`, R2 checks (`r2-photos-versioning.ts`), and one-off production fixes (for example `requeue-untracked.ts`, `zero-credit-limits.ts`, `rescore-completeness.ts`, `visitdays-from-sheets.ts`) that take `--expect-host` and write only with `--apply` (`visitdays-from-sheets.ts` also with `--reverse <runId> --confirm`, which undoes one of its own runs). Owner-run; see [`docs/HANDOVER.md` §5](../HANDOVER.md#5-production-how-to-read-and-write-safely). |
 | `scripts/golive/` | `build-masters.ts` (builds the go-live master files from the business sources), `bootstrap-accounts.ts`, `audit-accounts.ts`, `verify-credentials.ts`. They read or write `golive-data/`, which is gitignored and private. |

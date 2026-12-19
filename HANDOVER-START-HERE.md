@@ -22,11 +22,14 @@ The NMWC Customer Master (package `nmwc-cm`) is a web app for National Mineral W
 Company, Oman. Field salesmen open the customers on their route and fill in what the master
 data is missing: phone, contact, address, GPS, photos, channel and visit day. Field values
 wait for approval. Photos do not. A CR, shop or signboard photo taken in the edit form goes
-live at once, and approval re-checks the mandatory fields against the live record. Managers
-and the Data Steward can also write directly, and those writes are audited. New customers go
-through an approval chain. A cash customer goes through the Supervisor step, then the
-Accountant. A credit customer goes through the Supervisor step, the Finance Manager, the GM
-and then the Accountant. Approved data is queued for the company ERP, **Temix** (spelled
+live at once, and approval re-checks the mandatory fields against the live record. One kind
+of photo does wait: the pages of a renewed credit paper (since 2026-12-19). They go on file
+once the region's Accountant has approved them; a salesman's are checked by the region's
+Manager first. Managers and the Data Steward can also write other changes directly, and
+those writes are audited. New customers go through an approval chain. A cash customer goes
+through the Supervisor step, then the Accountant. A credit customer goes through the
+Supervisor step, the Finance Manager, the GM and then the Accountant. Approved data is
+queued for the company ERP, **Temix** (spelled
 "Timix" in some files), which stays the system of record. A Data Steward uploads the data
 to Temix as Excel batches. There is no live API. The stack is Next.js 15 (App Router) with React 19,
 Prisma 6 on Neon Postgres (production plus a separate UAT branch), Auth.js credentials

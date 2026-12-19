@@ -567,6 +567,13 @@ be decided. That build ships the flag off; the enable commit comes after it has 
 production. To undo the object form, revert only the enable commit, never the reader
 ([OPERATIONS §4](../OPERATIONS.md#4-deploy), "The approval chain's stored form").
 
+**Once renewed credit papers are in production (`claude/renewed-papers`, 2026-12-19), have
+the waiting ones decided before you go back to a build that does not have them.** They need
+no migration, so the check above prints nothing for them. An older build shows such a
+request as an update with no changes: approving it there writes nothing and tells the sender
+that his changes are live. The read-only query that lists them and the steps are in
+[OPERATIONS §4](../OPERATIONS.md#4-deploy), "Renewed credit papers".
+
 **Redeploying without a laptop:** Vercel → Deployments → the current production deployment
 → **Redeploy** ([CREDENTIAL-ROTATION.md](../CREDENTIAL-ROTATION.md) step 1.4). A changed
 environment variable reaches only new deployments, so every variable change needs this
@@ -929,7 +936,7 @@ Times are UTC. Oman is UTC+4, so `3-14` means 07:00–18:59 in Oman.
 |---|---|---|---|---|---|
 | `keep-warm` | Keeps the app warm. Its probes are the availability measurement. | `*/4 3-14 * * *` | `keep-warm.yml`, same schedule (a late, sparse backup) | Yes, until retired (not visible from the repository) | warning |
 | `sla-escalate` | Notifies about approvals that are past their SLA. A Supervisor-step breach goes to the Managers of the request's regions. When no active regional Manager covers it, the route sends it to the GM ([`app/api/cron/sla-escalate/route.ts`](../../app/api/cron/sla-escalate/route.ts)); the header comment in [`lib/escalation.ts`](../../lib/escalation.ts), "all active MANAGERs", is stale | `15,45 3-14 * * *` | `sla-escalate.yml`, same schedule | Yes, until retired | **critical** |
-| `photo-gc` | **Deletes for good** the files of photos soft-deleted more than 30 days ago, with their rows (owner decision 2026-12-19). When R2 refuses a delete, the row is kept and the run records a failure. On a database that is not production's but with production's bucket it deletes nothing and records a skipped, healthy run ([`app/api/cron/photo-gc/route.ts`](../../app/api/cron/photo-gc/route.ts); [OPERATIONS §5n](../OPERATIONS.md)). | `0 3 * * *` | — | — | warning |
+| `photo-gc` | **Deletes for good** the files of photos soft-deleted more than 30 days ago, with their rows (owner decision 2026-12-19). So too the photos of a renewed credit paper that was sent back more than 30 days ago and not sent again. When R2 refuses a delete, the row is kept and the run records a failure. On a database that is not production's but with production's bucket it deletes nothing and records a skipped, healthy run ([`app/api/cron/photo-gc/route.ts`](../../app/api/cron/photo-gc/route.ts); [OPERATIONS §5n](../OPERATIONS.md)). | `0 3 * * *` | — | — | warning |
 | `retention-sweep` | The personal-data retention sweep | `30 3 * * *` | — | — | warning |
 | `email-drain` | F1 (2026-10-05, not yet merged): sends the notification e-mail digests; does nothing until `NOTIFY_EMAIL_ENABLED=on` ([OPERATIONS §5i](../OPERATIONS.md)) | `*/10 3-14 * * *` | — | — | warning |
 | `db-backup` | The nightly encrypted dump | — | `db-backup.yml`, `0 2 * * *` | — | **critical**; `stale` after 40 h |

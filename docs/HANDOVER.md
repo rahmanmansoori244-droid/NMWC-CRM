@@ -229,6 +229,47 @@ the server, items 40b and 41).
   salesman can tick **"Counted"** equipment but never untick it, and a Steward or Manager
   can also untick it; existing zero-equipment branches stay **uncounted** (no backfill).
 
+**Renewed credit papers (2026-12-19; built on `claude/renewed-papers`)**
+
+A credit customer has four credit papers: the owner's ID card, the membership certificate,
+the VAT registration certificate and the tax card. The owner's twelve rules for putting a
+renewed one on the file of an **existing** customer (comments in the code use these
+numbers, as in "owner rule 12"):
+
+1. **Who sends it:** the salesman of the customer's route, or the Manager of its region.
+   Nobody else: not the Data Steward, not the Accountant.
+2. **Who approves it:** the region's Manager checks a salesman's request first, then the
+   region's Accountant approves it. A Manager's own request goes straight to the
+   Accountant. Nobody approves his own.
+3. **The old paper** leaves the customer's file when the new one goes on, and is deleted 30
+   days later.
+4. **Which customers:** every credit customer, also one with none of these papers on file.
+   Never a cash customer.
+5. **Who else is told:** when a renewed paper goes on file, the Data Stewards and the
+   region's Managers get an inbox note, besides the usual notes to the people in the
+   approval.
+6. **Always the whole paper:** all its pages are replaced together, by 1 to 4 new pages.
+7. **A salesman first completes the customer's own details:** channel, phone, contact
+   person. The shops are not checked. A Manager is not held to it, as he is not for the
+   changes he makes himself.
+8. **Several papers in one request** are allowed. They are decided together: one bad paper
+   sends the whole request back.
+9. **Photos of a renewed paper that is sent back and not sent again** are deleted 30 days
+   later. Until then the sender can send the good pages again.
+10. **The nightly clean-up really deletes the files,** of every photo, 30 days after it was
+    replaced or removed ("Photo clean-up" under Operations, below).
+11. **The 30 days of rule 9 count from the day the request was sent back,** not from a
+    later step of the clean-up.
+12. **A paper that was sent back stays on its sender's list** until he sends that paper
+    again or clears it himself. Sending a different paper of the same customer does not
+    take it off. For ordinary changes nothing is different: a later change still takes an
+    earlier sent-back one off the list.
+
+Not decided, so not built (ask before building): showing the papers, or pictures of them,
+on the customer page; typing in the date a paper expires; renewing the signed credit
+application or the guarantee this way; a button with which the sender takes a request
+back; PDF files.
+
 **Imports and data (items 16 and 20, 2026-09-25; amended 2026-09-27)**
 - Four row actions on the batch page; credit cells are never editable in the app; a
   Temix-linked customer's fixed row updates the branch only — except that the row's phone
@@ -248,7 +289,9 @@ the server, items 40b and 41).
   `lib/photo-gc.ts`); a file deleted this way cannot be brought back. The job cannot find
   files whose row an earlier version dropped before 14 September 2026; what happens to them
   is open (04-PENDING A2). A second copy of the photos is not part of it and is still open
-  (§6.1, F02).
+  (§6.1, F02). The same job deletes the pages of a renewed credit paper that was sent back
+  30 days ago and not sent again (rules 9 and 11 above; `lib/photo-gc-returned.ts`, on
+  `claude/renewed-papers`).
 - Notification e-mail (F1, 2026-10-05): sent from the **owner's own Gmail** over SMTP
   with an app password (`GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`), the owner's choice.
   Everything else about F1 — who is told, what is e-mailed, the limits — is a default
@@ -261,9 +304,15 @@ the server, items 40b and 41).
   working agreement (§2) gives Codex **no production access, including reads**; production
   work is written up for the owner to have Claude run.
 
-**Kept unchanged without asking the owner** (defaults, not decisions — changing either is a
-product rule, so ask): the visit day cannot be cleared once set; a salesman's own CLOSED or
-SUSPENDED branches still gate his submit. Engineering choices, not owner decisions: a
+**Kept unchanged without asking the owner** (defaults, not decisions — changing any of them
+is a product rule, so ask): the visit day cannot be cleared once set; a salesman's own
+CLOSED or SUSPENDED branches still gate his submit. For a renewed credit paper (2026-12-19)
+the rules of every other request carry over: only one request can be open on a customer;
+the Accountant's refusal goes back to the Manager's step first; the sender cannot take a
+sent request back; the time limits and the escalation are the same; a page is a photo of at
+most 3 MB; a closed or suspended customer's papers can be renewed, as its other details can
+be changed; a Manager or the Data Steward can still remove a paper that is on file, and the
+audit log records it. Engineering choices, not owner decisions: a
 Manager's Service status view counts only the Supervisor step on requests in his own regions
 (after the 2026-09-27 leak; do not widen it without a review).
 
@@ -335,6 +384,7 @@ Decided since the list below was written: **X-AUTH-2** (the owner, 2026-10-04) �
 | Q-sla | Response-time budgets for the Finance Manager, GM, Manager | The owner's numbers |
 | — | May a salesman remove a guarantee or status-evidence photo while its request is pending? | No; he may replace it |
 | F1 defaults | Who is told of a salesman's request, what is e-mailed, the limits (`lib/notify-policy.ts`; 04-PENDING A1.11) | Confirm or change each default before `NOTIFY_EMAIL_ENABLED=on` |
+| Renewed credit papers | What his twelve rules (§4) leave open | Listed in 04-PENDING A10 |
 | X-IMPORTS-4 | Clearing an account's e-mail or phone | A Steward edit on the Users screen, not the import. The e-mail half is built (2026-10-05, F1); the phone half is open |
 
 Also carried: whether an import row with a blank `temix_code` takes the full lane; unkeyed
