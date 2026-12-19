@@ -265,6 +265,7 @@ describe('41 — the approval queue flags it before a bulk approve', () => {
     id: 'q1',
     decisionToken: '{}',
     credit: null,
+    renewedPaper: null,
     ageHours: 2,
     changesCount: 3,
     sla: null,

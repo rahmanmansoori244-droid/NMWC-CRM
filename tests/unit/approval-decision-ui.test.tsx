@@ -542,6 +542,14 @@ describe('the reject form says where rejecting this step sends the request', () 
       expect(earlierReasonsHint({ kind: 'STEP_BACK', toRole: 'FINANCE_MANAGER' }, 5)).toBeNull();
     });
 
+    // Owner decisions 2026-12-19: a renewed credit paper can be a Manager's own.
+    it('to the Manager who sent the request himself: he reads them, as a salesman does', () => {
+      expect(hintIn(open({ kind: 'TO_MANAGER' }, 2))!.textContent).toBe(
+        'He will also see the 2 earlier reasons given in this round.'
+      );
+      expect(earlierReasonsHint({ kind: 'TO_MANAGER' }, 0)).toBeNull();
+    });
+
     it('the line describes the reason box, and stays beside an error', async () => {
       h.reject.mockResolvedValue({
         ok: false,
@@ -586,6 +594,7 @@ describe('the bulk queue', () => {
     needsTemixCode: false,
     paymentTerms: 'CASH',
     credit: null,
+    renewedPaper: null,
     customer: { legalName: `Shop ${id}`, nmwcCode: 'NEW', completenessScore: 0 },
     submittedByFullName: 'Salesman One',
     ...over,
@@ -1049,6 +1058,7 @@ describe('keyboard and screen-reader paths through the decision screens', () => 
       needsTemixCode: false,
       paymentTerms: null,
       credit: null,
+      renewedPaper: null,
       customer: { legalName: 'Shop q1', nmwcCode: 'NMWC-000001', completenessScore: 50 },
       submittedByFullName: 'Salesman One',
     } satisfies ApprovalQueueItem;
@@ -1077,6 +1087,7 @@ describe('keyboard and screen-reader paths through the decision screens', () => 
       needsTemixCode: false,
       paymentTerms: 'CASH',
       credit: null,
+      renewedPaper: null,
       customer: { legalName: 'Shop c2', nmwcCode: 'NEW', completenessScore: 0 },
       submittedByFullName: 'Salesman One',
     } satisfies ApprovalQueueItem;

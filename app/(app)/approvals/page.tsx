@@ -6,12 +6,20 @@ import { PageHeader } from '@/components/nmwc/PageHeader';
 import { EmptyState } from '@/components/nmwc/EmptyState';
 import { NoRegionNotice } from '@/components/nmwc/NoRegionNotice';
 import { loadScope } from '@/lib/access';
+import { accountantQueueWhere } from '@/lib/accountant-queue';
 import { managerQueueWhere } from '@/lib/manager-queue';
 import { formatSlaStatus } from '@/lib/working-hours';
 import { countFieldChanges, hasManualGps } from '@/lib/gps-manual';
 import { decisionBoundWhere, decisionTokenFor, formatRequestedLimit } from '@/lib/decision-token';
 import { draftScores } from '@/lib/create-score';
 import { isFinalStep, parseChainOrNull } from '@/lib/approval-chains';
+import {
+  carriesRenewedPaper,
+  readRenewedPapers,
+  renewedPaperPagesTokenIds,
+  renewedPapersLabel,
+} from '@/lib/renewed-papers';
+import { renewedPaperPagesOf } from '@/lib/renewed-papers-db';
 import { BulkApprovalQueue, type ApprovalQueueItem } from './BulkApprovalQueue';
 
 export const metadata = { title: 'Approvals · NMWC' };
@@ -45,12 +53,14 @@ export default async function ApprovalsPage() {
   //   MANAGER          — pendingRole SUPERVISOR + every branch of the request's
   //                      scope in his regions (RBAC-05-003 fallback approver;
   //                      owner decision 3; fail-closed on empty regions)
-  //   ACCOUNTANT       — pendingRole ACCOUNTANT + region overlap (fail-closed)
+  //   ACCOUNTANT       — pendingRole ACCOUNTANT + a branch of the request's scope
+  //                      in his regions (renewed credit papers, owner decisions
+  //                      2026-12-19; fail-closed on empty regions)
   //   FINANCE_MANAGER  — pendingRole FINANCE_MANAGER (org-wide)
   //   GM               — pendingRole GM (org-wide)
   //   SALES_DIRECTOR   — pendingRole SALES_DIRECTOR (org-wide, like the GM;
   //                      owner decisions 2026-10-11)
-  // Region overlap matches live customer branches (UPDATE) OR draft branches
+  // A request's scope is live customer branches (UPDATE) OR its draft branches
   // (CREATE — customerId is null until finalize).
   // Deploy-gap healing: a row submitted by pre-Phase-1 code AFTER the
   // migration backfill ran has pendingRole NULL. Only such gap rows can be
@@ -85,39 +95,28 @@ export default async function ApprovalsPage() {
       // Owner decision 3 (2026-10-07): lib/manager-queue.ts.
       where = await managerQueueWhere(prisma, scope.managedRegionIds, supervisorStepOr);
     } else {
-      const regionOr: Prisma.CustomerEditWhereInput[] = [
-        {
-          customer: {
-            branches: {
-              some: { regionId: { in: scope.managedRegionIds }, deletedAt: null },
-            },
-          },
-        },
-        {
-          // final-hunt #7/#15: scope on the draft's CURRENT route region (not the
-          // frozen EditBranchDraft.regionId snapshot) so visibility == the approve
-          // gate's authorization even when a route is re-regioned mid-chain.
-          branchDrafts: {
-            some: { route: { regionId: { in: scope.managedRegionIds } } },
-          },
-        },
-      ];
-      where = {
-        state: 'SUBMITTED',
-        AND: [{ pendingRole: Role.ACCOUNTANT }, { OR: regionOr }],
-      };
+      // Owner decisions 2026-12-19: lib/accountant-queue.ts, as the Work page.
+      where = await accountantQueueWhere(prisma, scope.managedRegionIds);
     }
   }
 
   // perf audit #14/#38: SELECT exactly what the queue renders — the old
-  // `include` dragged every CustomerEdit column (attachmentChanges +
-  // approvalChain JSON, decisionReason Text …) for every row, and the query
-  // was unbounded. fieldChanges stays (the card shows a change count).
+  // `include` dragged every CustomerEdit column (decisionReason Text …) for
+  // every row, and the query was unbounded. fieldChanges stays (the card shows a
+  // change count); attachmentChanges is back because it says whether a request is
+  // a renewed paper, and it is empty or a few ids long.
   const items = await prisma.customerEdit.findMany({
     where,
     select: {
       id: true,
       process: true,
+      // Every column lib/renewed-papers.ts reads, and the customer whose pages on
+      // file a renewed paper's card is bound to.
+      target: true,
+      isReactivation: true,
+      branchId: true,
+      customerId: true,
+      attachmentChanges: true,
       fieldChanges: true,
       submittedAt: true,
       slaDueAt: true,
@@ -202,6 +201,18 @@ export default async function ApprovalsPage() {
       guaranteeIdsOf.set(g.editId!, [...(guaranteeIdsOf.get(g.editId!) ?? []), g.id]);
     }
   }
+  // A renewed paper's token binds its new pages and the pages on file
+  // (lib/decision-token.ts), read here in one go for every such card. One that
+  // cannot be read has no pages to bind: its card says so, and no decision on it
+  // is taken, here or on its own page.
+  const paperRequests = items.flatMap((e) => {
+    const read = readRenewedPapers(e);
+    return read.state === 'papers' && e.customerId
+      ? [{ editId: e.id, customerId: e.customerId, papers: read.papers }]
+      : [];
+  });
+  const paperPagesOf = await renewedPaperPagesOf(prisma, paperRequests);
+  const paperLabelOf = new Map(paperRequests.map((r) => [r.editId, renewedPapersLabel(r.papers)]));
 
   // B-11 (Senior-audit 2026-05-10): pre-shape items for the bulk-approval client
   // component and let it own the multi-select + bulk action UI. The per-row
@@ -221,11 +232,15 @@ export default async function ApprovalsPage() {
     // request's own page and its actions refuse it (lib/approval-chains.ts).
     const chain = isCreate ? parseChainOrNull(e.approvalChain) : null;
     const needsTemixCode = !!chain && isFinalStep(chain, e.currentStepIndex);
+    const paperPages = paperPagesOf.get(e.id);
     return {
       sla,
       escalationLevel: e.escalationLevel,
       id: e.id,
-      decisionToken: decisionTokenFor(e, guaranteeIdsOf.get(e.id) ?? []),
+      decisionToken: decisionTokenFor(
+        e,
+        paperPages ? renewedPaperPagesTokenIds(paperPages) : (guaranteeIdsOf.get(e.id) ?? [])
+      ),
       ageHours,
       changesCount,
       manualGps: hasManualGps(e.fieldChanges),
@@ -240,6 +255,9 @@ export default async function ApprovalsPage() {
               termDays: e.requestedPaymentTermDays,
             }
           : null,
+      renewedPaper: carriesRenewedPaper(e.attachmentChanges)
+        ? (paperLabelOf.get(e.id) ?? 'cannot be read')
+        : null,
       customer: e.customer
         ? {
             legalName: e.customer.legalName,

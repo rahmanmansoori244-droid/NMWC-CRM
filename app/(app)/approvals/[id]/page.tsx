@@ -35,6 +35,13 @@ import { requestScopeBranches } from '@/lib/permissions';
 import { parseSubmitGate } from '@/lib/edit-scope';
 import { canPrint } from '@/lib/print';
 import { currentReason, requestReasonOf, roundSendBacks } from '@/lib/request-reasons';
+import {
+  RENEWED_PAPER_UNREADABLE_MESSAGE,
+  readRenewedPapers,
+  renewedPaperPagesTokenIds,
+  renewedPapersLabel,
+} from '@/lib/renewed-papers';
+import { renewedPaperPages } from '@/lib/renewed-papers-db';
 import { AlertTriangle } from 'lucide-react';
 import { approvalPhotoCount, photoModeFor, type PhotoMode } from '@/lib/photo-pacing';
 import { RoutePhoto } from '@/components/nmwc/RoutePhoto';
@@ -185,6 +192,19 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
 
   const chain = parseChain(edit.approvalChain);
   const isPending = edit.state === 'SUBMITTED';
+  // Owner decisions 2026-12-19: a renewed credit paper (lib/renewed-papers.ts) is
+  // an update whose whole content is pages. They are read here once, with the
+  // reader the server uses: the section below shows these pages and the decision
+  // token is made from these pages, so nobody decides on one he was not shown.
+  // A request that says it is a renewed paper and cannot be read as one shows no
+  // page and no button; the server refuses every decision on it too.
+  const paperRead = readRenewedPapers(edit);
+  const paper =
+    paperRead.state === 'papers' && edit.customerId
+      ? { editId: edit.id, customerId: edit.customerId, papers: paperRead.papers }
+      : null;
+  const paperUnreadable = paperRead.state !== 'none' && !paper;
+  const paperPages = paper ? await renewedPaperPages(prisma, paper) : [];
   // F1: whether this viewer can decide the current step, by the same rule and
   // inputs approveEditCore gives canActOnStep. A viewer who cannot (an Accountant
   // told of a request for information, a GM opening a reactivation) gets a
@@ -216,10 +236,16 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
           nextRole: nextStep!.role,
           budget: formatWorkingBudget(Math.round(nextStep!.slaHours * 60)),
         }
-      : { kind: 'ADVANCE', nextRole: nextStep!.role }
+      : { kind: 'ADVANCE', nextRole: nextStep!.role, ...(paper ? { paper: true as const } : {}) }
     : isCreate
       ? { kind: 'CREATE' }
-      : { kind: 'APPLY' };
+      : paper
+        ? {
+            kind: 'FILE_PAPER',
+            papers: renewedPapersLabel(paper.papers),
+            replaces: paperPages.some((p) => p.currentPages.length > 0),
+          }
+        : { kind: 'APPLY' };
   // Where rejecting the current step sends the request, for the reject form's
   // words: the same rule and the same count rejectEditCore uses (this step's
   // earlier rejections in this cycle), read off the decision history loaded above.
@@ -233,7 +259,10 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
   const rejectOutcome: RejectOutcome =
     rejectTarget.kind === 'STEP_BACK'
       ? { kind: 'STEP_BACK', toRole: chain[rejectTarget.toStepIndex]!.role }
-      : { kind: 'TO_SALESMAN' };
+      : // Only a renewed paper waits for approval under a Manager's name.
+        paper && edit.submittedBy.role === Role.MANAGER
+        ? { kind: 'TO_MANAGER' }
+        : { kind: 'TO_SALESMAN' };
   // Finding 18. Three reasons, three sources, never mixed:
   //  - the SALESMAN's own reason for a close or reactivation request (its own
   //    column, frozen once sent) — shown to every approver, pending or decided;
@@ -251,12 +280,14 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
   // an update judges them (lib/edit-approval.ts, the same QA-013 re-check
   // first). Labels only: the server's STALE_BEFORE refusal stays the authority,
   // so Approve stays on, and a clean page can still be refused at the click.
+  // A renewed paper changes no field, so it has none to be stale.
+  const isPaper = paperRead.state !== 'none';
   const staleLabels =
-    isPending && !isCreate && !edit.isReactivation && isFinalStep(chain, edit.currentStepIndex)
+    isPending && !isCreate && !isPaper && !edit.isReactivation && isFinalStep(chain, edit.currentStepIndex)
       ? await staleLabelsForPendingEdit(prisma, edit)
       : [];
   // Ruling 2: sent by the form before patch v2, which sent every field it had loaded.
-  const fromPreviousForm = isPending && sentByPreviousForm(edit, edit.submittedBy.role);
+  const fromPreviousForm = isPending && !isPaper && sentByPreviousForm(edit, edit.submittedBy.role);
   const displayName = isCreate
     ? (edit.customerDraft?.legalName ?? '—')
     : (edit.customer?.legalName ?? '—');
@@ -279,8 +310,9 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
       : 'New customer request'
     : edit.customer?.nmwcCode;
 
-  // UPDATE diff payload (empty for CREATE — its payload is the drafts).
-  const changes = isCreate ? [] : ((edit.fieldChanges as unknown as FieldChange[]) ?? []);
+  // UPDATE diff payload (empty for CREATE — its payload is the drafts — and for a
+  // renewed paper: it has none, and one that cannot be read may hold anything).
+  const changes = isCreate || isPaper ? [] : ((edit.fieldChanges as unknown as FieldChange[]) ?? []);
   const customerChanges = changes.filter((c) => c.field.startsWith('customer.'));
   const branchChangesByBranch = new Map<string, FieldChange[]>();
   for (const c of changes) {
@@ -465,6 +497,18 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
   const phoneMatchesShown = phoneMatches.filter((c) => canSeeCustomer(sessionUser, c, scope));
   const phoneMatchesHidden = phoneMatches.length - phoneMatchesShown.length;
 
+  // A renewed paper, paper by paper, as PaperRow shows it. Once it is approved its
+  // own pages ARE the ones on file, so `onFile` (every other page of that kind on
+  // the customer) is not what they stand beside, and is left out.
+  const paperRows = paperPages.map((p) => ({
+    kind: p.kind,
+    onFile: edit.state === 'APPROVED' ? [] : p.currentPages.map((a) => a.id),
+    sent: p.newPages.map((a) => a.id),
+    gone: (paper?.papers.find((x) => x.kind === p.kind)?.attachmentIds ?? []).filter(
+      (id) => !p.newPages.some((a) => a.id === id)
+    ).length,
+  }));
+
   // Large-customer photos (lib/photo-pacing.ts): the ids of every PhotoRow
   // below, each as that row renders it, under the same conditions. More than
   // 40 load through the tab's paced queue; 40 or fewer render as before. A
@@ -482,6 +526,7 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
         ]
       : !isCreate
         ? [
+            ...paperRows.flatMap((p) => [p.onFile, p.sent]),
             showEvidence && evidenceSent.length > 0 && evidenceInScope ? evidenceStanding : [],
             ...(edit.customer
               ? [
@@ -603,7 +648,7 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
             )}
           </p>
         )}
-        {lane.kind === 'inform' && (
+        {lane.kind === 'inform' && !paperUnreadable && (
           <p
             role="note"
             className="rounded-md bg-sky-50 px-3 py-2 text-sm text-sky-800 ring-1 ring-inset ring-sky-200"
@@ -923,6 +968,36 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
           </Warning>
         )}
 
+        {/* ── Renewed credit paper: the pages on file beside the new ones ── */}
+        {paperUnreadable && (
+          <Warning>
+            {isPending
+              ? RENEWED_PAPER_UNREADABLE_MESSAGE
+              : 'This renewed-paper request cannot be read, so its pages are not shown.'}
+          </Warning>
+        )}
+        {paper && (
+          <DetailSection title={`Renewed paper: ${renewedPapersLabel(paper.papers)}`}>
+            {isPending && paper.papers.length > 1 && (
+              <p className="px-4 py-2.5 text-sm text-slate-600">
+                These {paper.papers.length} papers are approved or sent back together.
+              </p>
+            )}
+            {paperRows.map((p) => (
+              <PaperRow
+                key={p.kind}
+                label={CREDIT_DOCUMENT_LABELS[p.kind]}
+                onFile={p.onFile}
+                sent={p.sent}
+                gone={p.gone}
+                stage={isPending ? 'waiting' : edit.state === 'APPROVED' ? 'filed' : 'closed'}
+                refused={refusedHere}
+                mode={photoMode}
+              />
+            ))}
+          </DetailSection>
+        )}
+
         {/* ── UPDATE edit: before/after diff of the live customer ── */}
         {!isCreate && customerChanges.length > 0 && (
           <DiffSection title="Customer">
@@ -1082,7 +1157,7 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
           </DetailSection>
         )}
 
-        {!isCreate && changes.length === 0 && (
+        {!isCreate && !isPaper && changes.length === 0 && (
           <p className="rounded-md bg-slate-100 px-3 py-2 text-sm text-slate-600">
             No field changes were captured on this edit.
           </p>
@@ -1090,20 +1165,23 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
       </div>
 
       {/* Owner decisions 2026-10-11: no buttons at the signed-application step —
-          nobody can decide it (lib/decision-lane.ts 'signedForm'). */}
-      {isPending && lane.kind !== 'signedForm' && (
+          nobody can decide it (lib/decision-lane.ts 'signedForm'). None either for
+          a renewed paper that cannot be read: no page of it is shown, and the
+          server refuses a rejection too (lib/decision-token.ts). */}
+      {isPending && lane.kind !== 'signedForm' && !paperUnreadable && (
         // No negative margin: this bar is a child of <main>, which has no horizontal
         // padding to cancel, so `-mx-4 sm:-mx-6` made it wider than the screen — a
         // sideways scroll on every phone and a 24px scrollbar on desktop (item 37).
         <div className="sticky bottom-0 mt-4 border-t border-slate-200 bg-white p-4 shadow-[0_-2px_8px_rgba(0,0,0,0.04)] sm:p-6">
           {/* N01: the token is made from the row this page just rendered and the
               decision-bound documents it listed, so a decision is refused if the
-              request has changed since. */}
+              request has changed since. A renewed paper: the pages of PaperRow,
+              the new ones and the ones on file. */}
           <ApproveRejectActions
             editId={edit.id}
             decisionToken={decisionTokenFor(
               edit,
-              boundDocs.map((g) => g.id)
+              paper ? renewedPaperPagesTokenIds(paperPages) : boundDocs.map((g) => g.id)
             )}
             outcome={approveOutcome}
             rejectOutcome={rejectOutcome}
@@ -1209,12 +1287,88 @@ function PhotoRow({
   return (
     <div className={ROW}>
       <div className="font-medium text-slate-600">{label}</div>
-      <div className="flex flex-wrap gap-2">
-        {ids.map((id) => (
-          <a key={id} href={`/api/photos/${id}`} target="_blank" rel="noreferrer">
-            <RoutePhoto id={id} alt={label} className="h-20 w-20 rounded-md object-cover ring-1 ring-slate-200" mode={mode} />
-          </a>
-        ))}
+      <Thumbnails ids={ids} alt={() => label} mode={mode} />
+    </div>
+  );
+}
+
+/** The pictures of one row, each opening the photo whole. */
+function Thumbnails({ ids, alt, mode }: { ids: string[]; alt: (page: number) => string; mode: PhotoMode }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {ids.map((id, i) => (
+        <a key={id} href={`/api/photos/${id}`} target="_blank" rel="noreferrer">
+          <RoutePhoto id={id} alt={alt(i + 1)} className="h-20 w-20 rounded-md object-cover ring-1 ring-slate-200" mode={mode} />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * One paper of a renewed-paper request (owner decisions 2026-12-19): the pages on
+ * the customer's file beside the new ones, in a DiffRow's columns and the same at
+ * every step. `filed` (approved): its own pages are the ones on file and those
+ * they replaced have left it, so there is one side. `closed`: sent back, or
+ * closed without a decision.
+ */
+function PaperRow({
+  label,
+  onFile,
+  sent,
+  gone,
+  stage,
+  refused,
+  mode,
+}: {
+  label: string;
+  /** The pages on the customer's file now. */
+  onFile: string[];
+  /** The request's own pages, as far as they are still there. */
+  sent: string[];
+  /** How many of the pages it was sent with are not. */
+  gone: number;
+  stage: 'waiting' | 'filed' | 'closed';
+  /** Where a missing page fails the request (RemovedPhotosRow). */
+  refused: string;
+  mode: PhotoMode;
+}) {
+  const heading = 'mb-1.5 text-[10px] font-semibold uppercase tracking-wide';
+  const pagesWere = gone === 1 ? '1 page was' : `${gone} pages were`;
+  const pagesAre = gone === 1 ? '1 page is' : `${gone} pages are`;
+  return (
+    <div className="grid grid-cols-2 gap-2 px-4 py-3 text-sm sm:grid-cols-[140px_minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
+      <h3 className="col-span-2 font-medium text-slate-600 sm:col-span-1">{label}</h3>
+      {stage !== 'filed' && (
+        <div className="rounded-md bg-slate-50 px-2 py-1.5 text-slate-700 ring-1 ring-slate-200">
+          {onFile.length === 0 ? (
+            'None on file'
+          ) : (
+            <>
+              <div className={heading}>{`On file now (${onFile.length})`}</div>
+              <Thumbnails ids={onFile} alt={(n) => `${label}, on file now, page ${n}`} mode={mode} />
+            </>
+          )}
+        </div>
+      )}
+      <div className="rounded-md bg-emerald-50 px-2 py-1.5 text-emerald-700 ring-1 ring-emerald-200">
+        <div className={heading}>
+          {`${stage === 'waiting' ? 'New' : stage === 'filed' ? 'Put on file' : 'Sent'} (${sent.length})`}
+        </div>
+        <Thumbnails
+          ids={sent}
+          alt={(n) => `${label}, ${stage === 'waiting' ? 'new' : stage === 'filed' ? 'put on file' : 'sent'}, page ${n}`}
+          mode={mode}
+        />
+        {gone > 0 && (
+          <p className="mt-1.5 font-medium text-red-700">
+            {stage === 'waiting'
+              ? `${pagesWere} removed since the request was sent — ${refused}; reject it and say which page is missing.`
+              : stage === 'filed'
+                ? `${pagesAre} no longer on file: replaced or removed since.`
+                : `${pagesAre} no longer with this request.`}
+          </p>
+        )}
       </div>
     </div>
   );

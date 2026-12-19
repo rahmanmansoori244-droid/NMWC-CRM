@@ -59,11 +59,18 @@ export type ApproveOutcome =
   /**
    * `budget`: owner decisions 2026-10-11 — when the next step is the salesman's
    * signed application, how long he has, from the budget frozen on the request
-   * ("3 working days").
+   * ("3 working days"). `paper`: owner decisions 2026-12-19 — the request is a
+   * renewed credit paper (lib/renewed-papers.ts), which changes the customer's
+   * file, not its details.
    */
-  | { kind: 'ADVANCE'; nextRole: string; budget?: string }
+  | { kind: 'ADVANCE'; nextRole: string; budget?: string; paper?: true }
   | { kind: 'CREATE' }
-  | { kind: 'APPLY' };
+  | { kind: 'APPLY' }
+  /**
+   * The last step of a renewed credit paper: its pages go on the customer's file.
+   * `papers` names them; `replaces`: the file holds pages of at least one now.
+   */
+  | { kind: 'FILE_PAPER'; papers: string; replaces: boolean };
 
 const STEP_LABEL: Record<string, string> = {
   SUPERVISOR: 'Supervisor',
@@ -100,7 +107,9 @@ export function approveConfirmCopy(
       const next = STEP_LABEL[outcome.nextRole] ?? outcome.nextRole.replace(/_/g, ' ');
       return {
         title: `Send on to ${next}?`,
-        message: `You approve this step and the request moves to the ${next} step. Nothing is written to the customer master until the final step approves it.`,
+        message: outcome.paper
+          ? `You approve this step and the new pages go to the ${next}. The pages on the customer’s file do not change until the ${next} approves.`
+          : `You approve this step and the request moves to the ${next} step. Nothing is written to the customer master until the final step approves it.`,
         confirmLabel: 'Approve and send on',
       };
     }
@@ -118,6 +127,19 @@ export function approveConfirmCopy(
         message: 'Changes will go live on the customer immediately. This cannot be undone.',
         confirmLabel: 'Approve',
       };
+    case 'FILE_PAPER':
+      // Owner decisions 2026-12-19: all pages of a paper are replaced together.
+      return outcome.replaces
+        ? {
+            title: 'Replace the pages on file?',
+            message: `This is the final approval. ${outcome.papers}: the new pages go on the customer’s file now, and the pages on file now are replaced. This cannot be undone.`,
+            confirmLabel: 'Approve and replace',
+          }
+        : {
+            title: 'Put the new pages on file?',
+            message: `This is the final approval. ${outcome.papers}: the new pages go on the customer’s file now. There are none on file to replace.`,
+            confirmLabel: 'Approve and put on file',
+          };
   }
 }
 
@@ -125,9 +147,10 @@ export function approveConfirmCopy(
  * Where rejecting THIS step sends the request (lib/approval-chains.ts
  * resolveRejectTarget). The form told every approver the request went back to
  * the salesman, but a rejection at a later step, the first time in a round,
- * only steps it back to the previous approver.
+ * only steps it back to the previous approver. TO_MANAGER: a renewed credit paper
+ * the Manager sent himself (owner decisions 2026-12-19), which goes back to him.
  */
-export type RejectOutcome = { kind: 'STEP_BACK'; toRole: string } | { kind: 'TO_SALESMAN' };
+export type RejectOutcome = { kind: 'STEP_BACK'; toRole: string } | { kind: 'TO_SALESMAN' } | { kind: 'TO_MANAGER' };
 
 export function rejectFormCopy(outcome: RejectOutcome): {
   reasonLabel: string;
@@ -152,6 +175,13 @@ export function rejectFormCopy(outcome: RejectOutcome): {
       submitLabel: `✗ Send back to ${back}`,
     };
   }
+  if (outcome.kind === 'TO_MANAGER') {
+    return {
+      reasonLabel: 'Reason for the Manager *',
+      placeholder: 'Be specific so the Manager knows what to fix.',
+      submitLabel: '✗ Send back to Manager',
+    };
+  }
   return {
     reasonLabel: 'Reason for the salesman *',
     placeholder: 'Be specific so the salesman knows what to fix.',
@@ -164,12 +194,13 @@ export function rejectFormCopy(outcome: RejectOutcome): {
  * (sent back to correct, or back to his signed-application step) and the round
  * already has rejections, he is told those reasons too — so the reviewer need
  * not retype an Accountant's or a GM's reason, and knows his own is not the
- * only one the salesman reads. Null when there is nothing earlier, or when the
- * rejection only steps back to another approver.
+ * only one the salesman reads. The same for a Manager who sent the request
+ * himself. Null when there is nothing earlier, or when the rejection only steps
+ * back to another approver.
  */
 export function earlierReasonsHint(outcome: RejectOutcome, earlierSendBacks: number): string | null {
-  const reachesSalesman = outcome.kind === 'TO_SALESMAN' || outcome.toRole === 'SALESMAN';
-  if (!reachesSalesman || earlierSendBacks <= 0) return null;
+  const reachesSender = outcome.kind !== 'STEP_BACK' || outcome.toRole === 'SALESMAN';
+  if (!reachesSender || earlierSendBacks <= 0) return null;
   return earlierSendBacks === 1
     ? 'He will also see the 1 earlier reason given in this round.'
     : `He will also see the ${earlierSendBacks} earlier reasons given in this round.`;

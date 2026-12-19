@@ -45,8 +45,10 @@ describe('customer profile', () => {
 });
 
 describe('approval detail', () => {
-  // The ten PhotoRow call sites, each a list of the ids it renders.
+  // The ten PhotoRow call sites and a renewed paper's two sides (PaperRow), each a list of the ids it renders.
   const rows = (n: number) => [
+    [], // the pages of a paper on file now
+    [], // the new pages of it
     ['cr'], // CR document of a new-customer request
     [], // guarantees
     [], // a credit document
@@ -61,8 +63,10 @@ describe('approval detail', () => {
     expect(approvalPhotoCount(rows(20))).toBe(41);
     expect(photoModeFor(approvalPhotoCount(rows(20)))).toBe('queued');
   });
-  it('counts every one of the 10 PhotoRow sources', () => {
+  it('counts every one of the 12 sources: 10 of PhotoRow, 2 of PaperRow', () => {
     const sources = [
+      'paperOnFile',
+      'paperSent',
       'createCr',
       'guarantees',
       'creditDocument',
@@ -75,7 +79,7 @@ describe('approval detail', () => {
       'liveOther',
     ];
     const lists = sources.map((s) => [`${s}-1`, `${s}-2`]);
-    expect(approvalPhotoCount(lists)).toBe(20);
+    expect(approvalPhotoCount(lists)).toBe(24);
     for (let i = 0; i < sources.length; i++) {
       const one = sources.map((_, j) => (j === i ? [`x-${j}`] : []));
       expect(approvalPhotoCount(one), sources[i]).toBe(1);

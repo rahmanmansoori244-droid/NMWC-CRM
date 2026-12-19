@@ -20,6 +20,7 @@ import {
   splitBulkFailures,
 } from '@/lib/bulk-run';
 import type { BulkAsked } from '@/lib/bulk-run';
+import { RENEWED_PAPER_BULK_REFUSED_MESSAGE } from '@/lib/renewed-papers';
 
 /**
  * B-11 (Senior-audit 2026-05-10): bulk-approval queue.
@@ -59,6 +60,12 @@ export type ApprovalQueueItem = {
    * are in decisionToken. Null for every other request.
    */
   credit: { limit: string | null; termDays: number | null } | null;
+  /**
+   * Owner decisions 2026-12-19: the papers of a renewed-paper request by name
+   * ("Owner's ID card and Tax card"), approved only on its own page, beside the
+   * pages on file. Null for every other request.
+   */
+  renewedPaper: string | null;
   customer: {
     legalName: string;
     nmwcCode: string;
@@ -125,9 +132,15 @@ export function BulkApprovalQueue({ items }: { items: ApprovalQueueItem[] }) {
   // which needs its Temix code (TEMIX_CODE_BULK_REFUSED_MESSAGE). A credit card
   // there keeps the credit lock: it is both, and either is reason enough.
   const isTemixCard = (i: ApprovalQueueItem) => i.needsTemixCode && !isCreditCard(i);
-  const allOnPage = items.filter((i) => !isCreditCard(i) && !isTemixCard(i)).map((i) => i.id);
+  // Owner decisions 2026-12-19: the same for a renewed credit paper, at every step
+  // (RENEWED_PAPER_BULK_REFUSED_MESSAGE): its pages are seen only on its own page.
+  const isPaperCard = (i: ApprovalQueueItem) => i.renewedPaper !== null;
+  const allOnPage = items
+    .filter((i) => !isCreditCard(i) && !isTemixCard(i) && !isPaperCard(i))
+    .map((i) => i.id);
   const hasCredit = items.some(isCreditCard);
   const hasTemix = items.some(isTemixCard);
+  const hasPaper = items.some(isPaperCard);
   // Select all stops at the bulk limit, taking cards in the order shown (most
   // overdue first). It used to take every card on the page — up to 200 — and the
   // server refuses a list over the limit whole, so on a region-wide queue past
@@ -248,6 +261,12 @@ export function BulkApprovalQueue({ items }: { items: ApprovalQueueItem[] }) {
           lock and enter its Temix code.
         </p>
       )}
+      {hasPaper && (
+        <p className="mx-4 mb-3 text-xs font-medium text-slate-600 sm:mx-6">
+          Renewed papers are approved one at a time: open each card marked with a lock to see the old and
+          the new pages.
+        </p>
+      )}
       {allOnPage.length > 0 && (
         <div className="mx-4 mb-3 flex items-center justify-between sm:mx-6">
           {/* WCAG 2.5.3: named by its visible text ("Select all" / "Deselect all"), so a
@@ -307,6 +326,15 @@ export function BulkApprovalQueue({ items }: { items: ApprovalQueueItem[] }) {
                 >
                   <Lock className="h-4 w-4" aria-hidden="true" />
                 </span>
+              ) : isPaperCard(e) ? (
+                <span
+                  className="mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center text-slate-500"
+                  title={RENEWED_PAPER_BULK_REFUSED_MESSAGE}
+                  aria-label="Renewed paper: open it to decide"
+                  role="img"
+                >
+                  <Lock className="h-4 w-4" aria-hidden="true" />
+                </span>
               ) : (
                 <input
                   type="checkbox"
@@ -336,7 +364,9 @@ export function BulkApprovalQueue({ items }: { items: ApprovalQueueItem[] }) {
                   <p className="text-xs text-slate-500">
                     {e.isCreate
                       ? `New ${e.paymentTerms ?? ''} customer request`.replace('  ', ' ')
-                      : `${e.customer?.nmwcCode} · ${e.changesCount} change${e.changesCount === 1 ? '' : 's'}`}
+                      : e.renewedPaper !== null
+                        ? `${e.customer?.nmwcCode} · Renewed paper: ${e.renewedPaper}`
+                        : `${e.customer?.nmwcCode} · ${e.changesCount} change${e.changesCount === 1 ? '' : 's'}`}
                   </p>
                   {/* X-APPR-1: the figures a credit approval approves, on the card
                       itself — Select all then Approve used to decide them unseen. */}
