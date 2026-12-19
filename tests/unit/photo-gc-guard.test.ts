@@ -9,7 +9,9 @@
  *    prisma/schema.prisma must be read there, or be listed in NOT_SLOTS below with
  *    the reason it shows nobody a photo.
  *  - Its database suite is skipped. tests/integration/photo-gc.test.ts runs only with
- *    RUN_PHOTO_GC=1, and a skipped suite is green.
+ *    RUN_PHOTO_GC=1, and a skipped suite is green. So are the two suites that hold
+ *    what the audit page still says of a deleted photo to Postgres: they waited for
+ *    RUN_AUDIT_SCOPE, which CI never set until 2026-12-19.
  *  - Something else deletes the bucket's files: a rule on the bucket looks at no row
  *    and takes no lock.
  *  - The texts promise more than it does. What they say is what the owner acts on.
@@ -96,17 +98,21 @@ describe('every column that can name a photo is looked at before a photo is dele
   });
 });
 
-describe('its database suite runs in CI', () => {
+describe('its database suites run in CI', () => {
   type Step = { run?: string; env?: Record<string, string>; if?: unknown; 'continue-on-error'?: unknown };
 
-  it('RUN_PHOTO_GC is on for the step that runs tests/integration, in the db-tests job', () => {
-    expect(readFileSync('tests/integration/photo-gc.test.ts', 'utf8')).toContain("process.env.RUN_PHOTO_GC === '1'");
+  it.each([
+    ['RUN_PHOTO_GC', 'photo-gc'],
+    ['RUN_AUDIT_SCOPE', 'audit-customer-filter'],
+    ['RUN_AUDIT_SCOPE', 'audit-manager-scope'],
+  ])('%s is on for the step that runs tests/integration, in the db-tests job: %s', (flag, suite) => {
+    expect(readFileSync(`tests/integration/${suite}.test.ts`, 'utf8')).toContain(`process.env.${flag} === '1'`);
     const ci = load(readFileSync('.github/workflows/ci.yml', 'utf8')) as { jobs: Record<string, { if?: unknown; steps: Step[] }> };
     const job = ci.jobs['db-tests']!;
     expect(job.if).toBeUndefined();
     const step = job.steps.find((s) => /^npx vitest run tests\/integration$/m.test(String(s.run ?? '').trim()));
     expect(step, 'the step that runs the database suites').toBeDefined();
-    expect(step!.env?.RUN_PHOTO_GC).toBe('1');
+    expect(step!.env?.[flag]).toBe('1');
     expect(step!.if).toBeUndefined();
     expect(step!['continue-on-error']).toBeUndefined();
   });
@@ -129,8 +135,12 @@ describe('no script sets a rule on the photo bucket', () => {
 describe('the texts claim no more than the job does', () => {
   // Every one of these was written with this change and was not so (independent check,
   // 2026-12-19): until 2026-09-14 rows were dropped while their files stayed, a photo
-  // removed in the last 30 days is not due, and R2 has no versioning to turn on.
+  // removed in the last 30 days is not due, and R2 has no versioning to turn on. The
+  // first three were so until the row was put before the file, the same day.
   const UNTRUE = [
+    /(?:object|file) first, (?:and )?(?:the )?row second/i,
+    /with the file already gone/,
+    /file went on the first night/,
     /every row was kept/,
     /since go-live is due/,
     /backlog since go-live/,

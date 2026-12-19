@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
   objects: new Set<string>(),
   /** Every command the storage client was sent, in order. */
   commands: [] as Array<{ name: string; input: Record<string, unknown> }>,
-  /** What happened to one photo, in order: lock, slots, delete, purge, commit / rollback. */
+  /** What happened to one photo, in order: lock, slots, purge (the row), delete (the file), commit / rollback. */
   steps: [] as string[],
   /** The options each transaction was opened with. */
   txOptions: [] as Array<{ maxWait?: number; timeout?: number } | undefined>,
@@ -37,6 +37,8 @@ const h = vi.hoisted(() => ({
   r2Throws: new Map<string, Error>(),
   /** Attachment ids whose row delete throws, and what it throws. */
   deleteThrows: new Map<string, Error>(),
+  /** Attachment ids whose row delete finds no row to delete. */
+  deletesNothing: new Set<string>(),
   /** Attachment ids whose transaction fails at COMMIT, after the file went. */
   commitThrows: new Set<string>(),
   /** Attachment ids another transaction holds. */
@@ -76,7 +78,7 @@ async function transaction(fn: (tx: unknown) => Promise<unknown>, options?: { ma
       h.steps.push(`purge ${id}`);
       const err = h.deleteThrows.get(id);
       if (err) throw err;
-      if (!h.rows.some((r) => r.id === id)) return [{ affected: 0, summarised: 0 }];
+      if (h.deletesNothing.has(id)) return [{ affected: 0, summarised: 0 }];
       dropped = id;
       return [{ affected: 1, summarised: 1 }];
     }
@@ -235,6 +237,7 @@ beforeEach(() => {
   h.txOptions = [];
   h.r2Throws.clear();
   h.deleteThrows.clear();
+  h.deletesNothing.clear();
   h.commitThrows.clear();
   h.locked.clear();
   h.slots.clear();
@@ -264,7 +267,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('it deletes the file, then the row', () => {
+describe('it deletes the row, then the file, and only then is it final', () => {
   it('one DeleteObject for the photo, in the photo bucket, and nothing else', async () => {
     given(row(1));
     const { status, body } = await run();
@@ -276,16 +279,17 @@ describe('it deletes the file, then the row', () => {
     expect(recordedOk()).toBe(true);
   });
 
-  it('in this order, in one transaction: lock the row, look for a live slot, delete the file, delete the row', async () => {
+  it('in this order, in one transaction: lock the row, look for a live slot, delete the row, delete the file', async () => {
     given(row(1));
     await run();
     // The slot check must come after the lock: before it, a photo could be put
-    // back on a customer between the two. The row must go after the file: the
-    // other way round, a failure in between loses the key of a file still there.
-    expect(h.steps).toEqual(['lock att0001', 'slots att0001', 'delete att0001', 'purge att0001', 'commit att0001']);
+    // back on a customer between the two. The file must go last, with nothing but the
+    // commit after it: what the database refuses it refuses while the file is still
+    // there, and a file the storage keeps takes the row's delete back.
+    expect(h.steps).toEqual(['lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'commit att0001']);
   });
 
-  it('the file went but the row stayed: the next run finds it gone and finishes', async () => {
+  it('the commit failed after the file went, so the row stayed: the next run finds the file gone and finishes', async () => {
     given(row(1));
     h.commitThrows.add('att0001');
     const first = await run();
@@ -302,7 +306,7 @@ describe('it deletes the file, then the row', () => {
     expect(recordedOk()).toBe(true);
   });
 
-  it('the row lock outlives the storage call, whenever in the run it starts', async () => {
+  it('the transaction outlives the storage call, whenever in the run it starts', async () => {
     given(...Array.from({ length: 45 }, (_, i) => row(i + 1)));
     h.r2Ms = 1000;
     await run();
@@ -496,16 +500,23 @@ describe('whose files are they: UAT and production share one bucket', () => {
 });
 
 describe('N09: a failed database step is a failed run', () => {
-  it('the file goes, the row delete throws: counted, reported, and the heartbeat goes red with an alert', async () => {
+  /** The database kept the row, and the storage was never asked for its file. */
+  function fileNotAskedFor() {
+    expect(h.commands).toEqual([]);
+    expect(h.objects.has(row(1).r2Key)).toBe(true);
+    expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
+  }
+
+  it('the row delete throws: the file stays; counted, reported, and the heartbeat goes red with an alert', async () => {
     given(row(1));
     h.deleteThrows.set('att0001', prismaError('P1001', "Can't reach database server"));
     const { status, body } = await run();
     expect(status).toBe(200);
-    expect(body).toMatchObject({ deleted: 0, r2Errors: 0, dbErrors: 1, alreadyGone: 0, scanned: 1 });
+    expect(body).toEqual(counts({ dbErrors: 1, scanned: 1 }));
     expect(recordedOk()).toBe(false);
     expect(h.alert).toHaveBeenCalledTimes(1);
-    // The row is still there for the next run to retry.
-    expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
+    // The row is still there for the next run to retry, and so is the file.
+    fileNotAskedFor();
     // And the run's own log line carries the count.
     expect(h.info).toHaveBeenCalledWith(expect.objectContaining({ dbErrors: 1 }), 'gc.photo_done');
     expect(h.warn).toHaveBeenCalledWith({ id: 'att0001', code: 'P1001', err: "Can't reach database server" }, 'gc.row_delete_failed');
@@ -522,19 +533,19 @@ describe('N09: a failed database step is a failed run', () => {
     const { body } = await run();
     expect(body).toEqual(counts({ dbErrors: 1, scanned: 1 }));
     expect(recordedOk()).toBe(false);
+    fileNotAskedFor();
     expect(h.warn.mock.calls).toEqual([
       [{ id: 'att0001', code: 'P2010', sqlstate: '23514', rule: 'Branch_gps_in_oman', err: undefined }, 'gc.row_delete_failed'],
     ]);
     expect(JSON.stringify(h.warn.mock.calls)).not.toMatch(/ZZ|Failing|DETAIL/);
   });
 
-  it('object already gone from R2, the row delete throws: the same', async () => {
-    h.rows = [row(1)];
-    h.r2Throws.set(row(1).r2Key, named('NoSuchKey', 'The specified key does not exist.'));
-    h.deleteThrows.set('att0001', prismaError('P2034', 'Transaction failed due to a write conflict'));
-    const { body } = await run();
-    expect(body).toMatchObject({ deleted: 0, r2Errors: 0, dbErrors: 1 });
+  it('the row delete deleted no row: the file stays, and the run is red', async () => {
+    given(row(1));
+    h.deletesNothing.add('att0001');
+    expect((await run()).body).toEqual(counts({ dbErrors: 1, scanned: 1 }));
     expect(recordedOk()).toBe(false);
+    fileNotAskedFor();
   });
 
   it('a mixed batch is counted exactly', async () => {
@@ -551,6 +562,7 @@ describe('N09: a failed database step is a failed run', () => {
     );
     expect(recordedOk()).toBe(false);
     expect(h.rows.map((r) => r.id)).toEqual(['att0003', 'att0004', 'att0005', 'att0006', 'att0007']);
+    expect(h.commands.map((c) => c.input.Key)).toEqual([1, 2, 3].map((i) => row(i).r2Key));
   });
 
   it('a clean run is green', async () => {
@@ -576,7 +588,7 @@ describe('only R2 itself can say an object is gone, and only by its name for tha
     const { status, body } = await run();
     expect(status).toBe(200);
     expect(body).toMatchObject({ deleted: 0, r2Errors: 2, skipped: 2, scanned: 2 });
-    expect(h.steps.filter((s) => s.startsWith('purge'))).toEqual([]);
+    expect(h.steps.filter((s) => s.startsWith('commit'))).toEqual([]);
     expect(h.rows.map((r) => r.id)).toEqual(['att0001', 'att0002']);
     expect(recordedOk()).toBe(false);
     expect(h.alert).toHaveBeenCalledTimes(1);
@@ -599,7 +611,8 @@ describe('only R2 itself can say an object is gone, and only by its name for tha
     h.r2Throws.set(row(1).r2Key, err);
     const { body } = await run();
     expect(body).toMatchObject({ deleted: 0, r2Errors: 1, dbErrors: 0, skipped: 1 });
-    expect(h.steps).toEqual(['lock att0001', 'slots att0001', 'delete att0001', 'rollback att0001']);
+    // Deleted, and put back: never committed while the file may still be there.
+    expect(h.steps).toEqual(['lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'rollback att0001']);
     expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
     expect(recordedOk()).toBe(false);
   });

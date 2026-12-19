@@ -502,7 +502,7 @@ live branch is in his regions, can archive a customer. Archive is a soft delete
   `GUARANTEE` document is for a salesman's new-customer request only.
 - Photos are **served only** through `app/api/photos/[id]`, after a scope check.
 - Removing a photo soft-deletes it. 30 days later the `photo-gc` cron **deletes the file
-  for good**, and then its row (owner decision 2026-12-19). It skips a photo something
+  for good**, and its row with it (owner decision 2026-12-19). It skips a photo something
   live still shows, refuses any key that is not a photo's, and deletes nothing when the
   app is not on production's database but uses production's bucket, as UAT does
   (`lib/photo-gc.ts`; [OPERATIONS §5n](../OPERATIONS.md)).
