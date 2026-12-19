@@ -43,7 +43,8 @@ export function profilePhotoCount(customer: {
  * sites: the CR document, guarantees, each credit document, the signed
  * application and each branch draft of a new-customer request; the evidence,
  * the CR document on file and each live branch's shop, signboard and other
- * photos of an update.
+ * photos of an update. Besides them the two sides of each paper of a renewed
+ * credit paper (PaperRow): its pages on file and the new ones.
  */
 export function approvalPhotoCount(rows: ReadonlyArray<ReadonlyArray<Id>>): number {
   return rows.reduce((n, ids) => n + many(ids), 0);

@@ -709,10 +709,11 @@ async function detachPhotoCore(input: { attachmentId: string }) {
   // X-PHOTO-1: everything above — the checks, the owner, the slots to clear —
   // rests on a read taken before any lock, and for a photo on no slot no lock is
   // taken at all. An attach landing in the gap (the slot's stalled attach, then
-  // Remove) left its slot on a photo removed here, which photo-gc later blanks
-  // with no rescore and no audit row; a merge moving the photo or its branch to
-  // another customer left that customer's slot and score unguarded. So the
-  // photo is read again inside the transaction, and removed only if it still
+  // Remove) left its slot on a photo removed here, and nothing puts that right:
+  // photo-gc keeps a photo that a live slot still names, and counts and logs it
+  // each night (`stillUsed`, lib/photo-gc.ts). A merge moving the photo or its
+  // branch to another customer left that customer's slot and score unguarded. So
+  // the photo is read again inside the transaction, and removed only if it still
   // sits where that read put it. Refused rather than followed: the checks
   // passed on the old wiring, and a lock taken on a second customer here could
   // deadlock. Nothing is written before the refusal.

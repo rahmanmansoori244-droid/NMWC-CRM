@@ -329,10 +329,18 @@ jobs:
           # named by a live slot or an open draft, a seal, another database on
           # production's bucket, a storage error, two runs at once) (photo-gc).
           RUN_PHOTO_GC: '1'
-          # Renewed credit papers: the filters that tell a paper from an update,
-          # returned work of each kind, the pages a decision is bound to (read
-          # without a lock) and their release, the Accountant's queue
-          # (renewed-papers-base).
+          # Renewed credit papers (owner decisions 2026-12-19): one switch, six
+          # suites. The filters that tell a paper from an update, returned work
+          # of each kind, the pages a decision is bound to (read without a lock)
+          # and their release, the Accountant's queue (renewed-papers-base).
+          # Sending one (renewed-papers-submit). Deciding one, also at the same
+          # moment as another decision or a Remove (renewed-papers-decide). What
+          # the approvers see and what the records say afterwards
+          # (renewed-papers-records). A sent-back paper stays on its sender's
+          # list until that paper is sent again or cleared
+          # (renewed-papers-rule12). Its pages are deleted 30 days after it was
+          # sent back, by the real nightly route with R2 as a double
+          # (renewed-papers-30-days).
           RUN_RENEWED_PAPERS: '1'
 
   # GAP-07 (re-benchmark 2026-09-24): the browser suite was invoked ONLY by a

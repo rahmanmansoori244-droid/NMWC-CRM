@@ -61,7 +61,12 @@ const submitGateSchema = z
   .object({ v: z.literal(1), branchIds: z.array(z.string().min(1)) })
   .strict();
 
-/** The value to store on a salesman's SUBMITTED row: his gated branches' ids, each once. */
+/**
+ * The value to store on a salesman's SUBMITTED row: his gated branches' ids, each
+ * once. On a renewed credit paper (services/paper-renewals.ts), a Manager's too: the
+ * branches that make the customer its sender's. No field is re-checked for one; they
+ * only say which region decides it.
+ */
 export function submitGateRecord(branchIds: readonly string[]): SubmitGateRecord {
   return { v: 1, branchIds: [...new Set(branchIds)] };
 }

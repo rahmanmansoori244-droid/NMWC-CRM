@@ -6,9 +6,10 @@
  *
  *   - a new customer's request: its draft route, and that route's region (a
  *     route never changes region, so this is the attribution at the time);
- *   - an update, a close or a reactivation: the submitter's own route when he
- *     sent it (null if he held none — a Steward's or Manager's direct write), and
- *     the regions of the request's scope at that moment, by the rule the approval
+ *   - an update, a close, a reactivation or a renewed credit paper: the
+ *     submitter's own route when he sent it (null if he held none — a Steward's or
+ *     Manager's direct write, and the renewed paper a Manager sends), and the
+ *     regions of the request's scope at that moment, by the rule the approval
  *     queue uses (lib/permissions.ts requestScopeBranches), as EditApproval's
  *     scopeRegionIds and submitterRouteId record it for a decision (gap 11).
  *
@@ -30,7 +31,10 @@ export function createScopeAtSubmit(route: { id: string; regionId: string }): Sc
   return { routeIdAtSubmit: route.id, regionIdsAtSubmit: [route.regionId] };
 }
 
-/** An update, a close or a reactivation: his route, and the regions of the request's scope now. */
+/**
+ * An update, a close, a reactivation or a renewed credit paper: his route, and the
+ * regions of the request's scope now.
+ */
 export function requestScopeAtSubmit(input: {
   branches: ReadonlyArray<{ id: string; regionId: string; routeId: string; deletedAt: Date | null }>;
   fieldChanges: unknown;
