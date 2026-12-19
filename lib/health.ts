@@ -26,6 +26,8 @@ export type JobVerdictInput = {
   state: string;
   alarm: boolean;
   severity: 'critical' | 'warning';
+  /** Counts of a run that a person should look at (lib/heartbeat.ts lookAt). */
+  lookAt?: string[];
 };
 
 export type HealthVerdict = {
@@ -67,6 +69,7 @@ export function evaluateHealth(input: {
   }
   const criticalJobs: string[] = [];
   for (const job of input.jobs ?? []) {
+    warnings.push(...(job.lookAt ?? []).map((name) => `${job.key}:${name}`));
     if (!job.alarm) continue;
     if (job.severity === 'critical') criticalJobs.push(job.key);
     else warnings.push(`${job.key}:${job.state}`);

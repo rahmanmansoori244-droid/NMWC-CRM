@@ -49,6 +49,27 @@ describe('heartbeatReport', () => {
     expect(r.lastError).toBe('boom');
   });
 
+  it('the counts of the last run are reported, numbers and yes/no only: its text can quote a record', () => {
+    const now = at(10);
+    const ran = (key: string, lastDetail: unknown) => heartbeatReport([{ ...row(key, 3, now), lastDetail }], now).find((r) => r.key === key)!;
+    const report = ran('photo-gc', { deleted: 4, behind: true, reason: 'ZZ Shop', rows: [1], more: { n: 1 }, none: null });
+    expect(report).toMatchObject({ state: 'ok', alarm: false, lookAt: [] });
+    expect(report.counts).toEqual({ deleted: 4, behind: true });
+    for (const nothing of [undefined, null, 'text', 7, [1, 2]]) expect(ran('photo-gc', nothing).counts).toEqual({});
+    expect(heartbeatReport([], now)[0]).toMatchObject({ counts: {}, lookAt: [] });
+  });
+
+  it('photos the clean-up keeps every night are named for a person to look at, on a healthy run', () => {
+    const now = at(10);
+    const lookAt = (key: string, lastDetail: unknown) => heartbeatReport([{ ...row(key, 3, now), lastDetail }], now).find((r) => r.key === key)!.lookAt;
+    expect(lookAt('photo-gc', { deleted: 4, stillUsed: 1, notPhotoKeys: 0, behind: true })).toEqual(['stillUsed']);
+    expect(lookAt('photo-gc', { stillUsed: 2, notPhotoKeys: 1 })).toEqual(['stillUsed', 'notPhotoKeys']);
+    expect(lookAt('photo-gc', { deleted: 4, stillUsed: 0, notPhotoKeys: 0 })).toEqual([]);
+    expect(lookAt('photo-gc', undefined)).toEqual([]);
+    // No other job has such counts.
+    expect(lookAt('sla-escalate', { stillUsed: 1 })).toEqual([]);
+  });
+
   it('outside the active window a windowed job is not expected (no alarm) if it ran near the last close', () => {
     const night = at(20); // 20:00 UTC — keep-warm/sla run 03:00–14:59
     expect(state([row('keep-warm', 5 * 60, night)], night, 'keep-warm').state).toBe('outside-window');

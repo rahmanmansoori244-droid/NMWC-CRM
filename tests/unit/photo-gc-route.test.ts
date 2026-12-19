@@ -34,7 +34,7 @@ const h = vi.hoisted(() => ({
   objects: new Set<string>(),
   /** Every command the storage client was sent, in order. */
   commands: [] as Array<{ name: string; input: Record<string, unknown> }>,
-  /** What happened to one photo, in order: lock, slots, purge (the row), delete (the file), commit / rollback. */
+  /** What happened to one photo, in order: wait (the limit on a lock), lock, slots, purge (the row), delete (the file), commit / rollback. */
   steps: [] as string[],
   /** The options each transaction was opened with. */
   txOptions: [] as Array<{ maxWait?: number; timeout?: number } | undefined>,
@@ -115,7 +115,13 @@ async function transaction(fn: (tx: unknown) => Promise<unknown>, options?: { ma
   };
   try {
     // Gap 24: the change context each transaction sets first (lib/change-context.ts).
-    const out = await fn({ $executeRaw: async () => 1, $queryRaw });
+    const $executeRaw = async (text: TemplateStringsArray, ...values: unknown[]) => {
+      if (text.join('?').includes("set_config('lock_timeout', ?, true)")) {
+        h.steps.push(`wait ${String(values[0])}`);
+      }
+      return 1;
+    };
+    const out = await fn({ $executeRaw, $queryRaw });
     if (h.commitThrows.has(current)) throw Object.assign(new Error('Server has closed the connection.'), { code: 'P1017' });
     if (dropped) h.rows = h.rows.filter((r) => r.id !== dropped);
     h.steps.push(`commit ${current}`);
@@ -313,7 +319,7 @@ describe('it deletes the row, then the file, and only then is it final', () => {
     // back on a customer between the two. The file must go last, with nothing but the
     // commit after it: what the database refuses it refuses while the file is still
     // there, and a file the storage keeps takes the row's delete back.
-    expect(h.steps).toEqual(['list papers', 'lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'commit att0001']);
+    expect(h.steps).toEqual(['list papers', 'wait 2s', 'lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'commit att0001']);
   });
 
   it('the commit failed after the file went, so the row stayed: the next run finds the file gone and finishes', async () => {
@@ -414,10 +420,6 @@ describe('what it must NOT delete', () => {
     ['a customer’s CR document', 'crPhotoId'],
     ['a shop-front photo', 'shopPhotoId'],
     ['a signboard photo', 'signboardPhotoId'],
-    ['the CR document of a request still open', 'crPhotoAttachmentId'],
-    ['the shop-front photo of a request still open', 'shopPhotoAttachmentId'],
-    ['the signboard photo of a request still open', 'signboardPhotoAttachmentId'],
-    ['an extra photo of a request still open', 'extraPhotoAttachmentIds'],
   ])('a photo still shown as %s: counted and logged, and the rest of the run goes on', async (_label, column) => {
     given(row(1), row(2));
     h.slots.set('att0001', [column]);
@@ -450,6 +452,30 @@ describe('what it must NOT delete', () => {
     expect((await run()).body).toEqual(counts({ busy: 1, deleted: 1, scanned: 2 }));
     expect(h.commands.map((c) => c.input.Key)).toEqual([row(2).r2Key]);
     expect(recordedOk()).toBe(true);
+  });
+
+  it.each(['crPhotoAttachmentId', 'shopPhotoAttachmentId', 'signboardPhotoAttachmentId', 'extraPhotoAttachmentIds'])(
+    'but the draft of a request is no slot (%s): a photo taken off it goes like any other (owner rule 2026-12-19)',
+    async (column) => {
+      given(row(1));
+      h.slots.set('att0001', [column]);
+      expect((await run()).body).toEqual(counts({ deleted: 1, scanned: 1 }));
+      expect(h.objects.size).toBe(0);
+    }
+  );
+
+  it('a photo an archived record still names while somebody works on that record: no long wait, no failure, another night', async () => {
+    given(row(1), row(2));
+    // As Prisma 6 reports it on Postgres 17.
+    const words = 'ERROR: canceling statement due to lock timeout';
+    const tooLong = prismaError('P2010', `Raw query failed. Code: \`55P03\`. Message: \`${words}\``);
+    h.deleteThrows.set('att0001', Object.assign(tooLong, { meta: { code: '55P03', message: words } }));
+    expect((await run()).body).toEqual(counts({ busy: 1, deleted: 1, scanned: 2 }));
+    expect(h.commands.map((c) => c.input.Key)).toEqual([row(2).r2Key]);
+    expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
+    expect(recordedOk()).toBe(true);
+    // Each photo's transaction sets its own limit, before it asks for anything.
+    expect(h.steps.filter((s) => /^(wait|lock)/.test(s))).toEqual(['wait 2s', 'lock att0001', 'wait 2s', 'lock att0002']);
   });
 
   it('a photo another run has just deleted: done, and the storage is not asked again', async () => {
@@ -677,6 +703,14 @@ describe('N09: a failed database step is a failed run', () => {
     fileNotAskedFor();
   });
 
+  it('a red night says why where the bearer probe shows it', async () => {
+    given(row(1), row(2));
+    h.r2Throws.set(row(1).r2Key, named('AccessDenied', 'Access Denied'));
+    await run();
+    const beat = h.upsert.mock.calls[0]![0] as { update: { lastError: string | null; lastDetail: unknown } };
+    expect(beat.update).toMatchObject({ lastError: 'r2Errors 1', lastDetail: { deleted: 1, r2Errors: 1 } });
+  });
+
   it('a mixed batch is counted exactly', async () => {
     given(...[1, 2, 3, 4, 5, 6, 7].map((i) => row(i)));
     h.r2Throws.set(row(2).r2Key, named('NoSuchKey', 'The specified key does not exist.')); // gone: safe to drop
@@ -741,7 +775,7 @@ describe('only R2 itself can say an object is gone, and only by its name for tha
     const { body } = await run();
     expect(body).toMatchObject({ deleted: 0, r2Errors: 1, dbErrors: 0, skipped: 1 });
     // Deleted, and put back: never committed while the file may still be there.
-    expect(h.steps).toEqual(['list papers', 'lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'rollback att0001']);
+    expect(h.steps).toEqual(['list papers', 'wait 2s', 'lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'rollback att0001']);
     expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
     expect(recordedOk()).toBe(false);
   });

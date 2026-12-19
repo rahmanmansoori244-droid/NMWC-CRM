@@ -21,7 +21,7 @@
 import { Prisma } from '@prisma/client';
 import { systemAuditEnvelope } from './audit';
 import { lockCustomerRow } from './locks';
-import { pastCutoffSql } from './photo-gc';
+import { limitLockWait, pastCutoffSql } from './photo-gc';
 import { readRenewedPapers } from './renewed-papers';
 import { releaseRenewedPaperPages } from './renewed-papers-apply';
 import { isRenewedPaperSql } from './renewed-papers-db';
@@ -32,9 +32,6 @@ export type ReturnedPaper = { id: string; customerId: string };
 
 /** On the audit row of each page. `system:`, because the row names the sender and he did not do it. */
 const REASON = `system: page of a renewed paper that was sent back more than ${RETENTION_RULES['photo-detached-30d'].days} days ago and not sent again`;
-
-/** How long a request waits for a lock before it is left for another night. */
-const LOCK_WAIT = '2s';
 
 /** The CustomerEdit row under `e` is a renewed paper, sent back before the cut-off. */
 const sentBackBeforeSql = (cutoff: Date) => Prisma.sql`
@@ -72,17 +69,13 @@ SELECT e."id", e."customerId"
  * archived customer is locked like any other. The request is read only after that, and
  * only on the customer that is locked: a merge may have moved it to another since, and
  * then it is left for the next night rather than changed under the wrong lock.
- *
- * Each wait for a lock is cut off. Without that a statement waits for as long as the
- * other transaction lives, whatever time this one was given: Prisma ends a transaction
- * that is over its time only between two statements.
  */
 export async function releaseReturnedPaper(
   tx: Prisma.TransactionClient,
   paper: ReturnedPaper,
   cutoff: Date
 ): Promise<number> {
-  await tx.$executeRaw`SELECT set_config('lock_timeout', ${LOCK_WAIT}, true)`;
+  await limitLockWait(tx);
   await lockCustomerRow(tx, paper.customerId);
   const [request] = await tx.$queryRaw<
     Array<{

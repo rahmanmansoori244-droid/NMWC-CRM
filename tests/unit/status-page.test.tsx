@@ -339,12 +339,18 @@ describe('a job’s error text never reaches the page — it stays behind the mo
       lastRunAt: null,
       lastOk: false,
       lastError: 'a scrubbed error',
+      counts: { deleted: 3, stillUsed: 1 },
+      lookAt: ['stillUsed'],
       ageMinutes: null,
       expectedEveryMinutes: 1440,
       runs: 1,
       failures: 1,
     };
     expect(withoutErrorText(job)).not.toHaveProperty('lastError');
+    // And the run's counts, which nothing on the page reads.
+    expect(withoutErrorText(job)).not.toHaveProperty('counts');
+    expect(withoutErrorText(job)).not.toHaveProperty('lookAt');
+    expect(withoutErrorText(job)).toMatchObject({ key: 'photo-gc', state: 'failed', runs: 1, failures: 1 });
   });
 
   it('every job the loader returns goes through it, and nothing reads lastDetail', () => {

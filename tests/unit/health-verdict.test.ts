@@ -33,6 +33,15 @@ describe('what pages and what is only reported', () => {
     expect(v.criticalJobs).toEqual([]);
   });
 
+  it('a healthy run that counted something to look at is a warning that names it, never a page', () => {
+    const jobs = [{ ...job('photo-gc', 'warning', 'ok'), lookAt: ['stillUsed', 'notPhotoKeys'] }, job('keep-warm', 'warning', 'ok')];
+    const v = evaluateHealth({ checks: allOk, jobs, production: true });
+    expect(v).toMatchObject({ status: 'warn', httpStatus: 200, warnings: ['photo-gc:stillUsed', 'photo-gc:notPhotoKeys'], criticalJobs: [] });
+    // Beside its state when the run failed as well.
+    const failed = evaluateHealth({ checks: allOk, jobs: [{ ...job('photo-gc', 'warning', 'failed'), lookAt: ['stillUsed'] }], production: true });
+    expect(failed.warnings).toEqual(['photo-gc:stillUsed', 'photo-gc:failed']);
+  });
+
   it('a critical job that alarms answers 503 and is listed as an alarm', () => {
     const v = evaluateHealth({
       checks: allOk,

@@ -9,6 +9,7 @@
  *   photoGcPermission  the whole run: is this database the one the files belong to?
  *   lockRemovedPhoto   one photo, under its row lock: still removed, past the cut-off?
  *   slotsHolding       one photo, under the same lock: does anything live still show it?
+ *   limitLockWait      how long one transaction may wait for somebody's work
  *
  * The fourth check, that the key is a photo's and not a ledger seal's, is
  * lib/photo-key.ts. Only removed photos are deleted: the pages of a renewed credit paper
@@ -123,6 +124,24 @@ export function photoGcPermission(input: {
 
 type Raw = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
+/** How long a statement of the clean-up waits for somebody else's lock. */
+const LOCK_WAIT = '2s';
+
+/** The database's word (SQLSTATE) for a lock it was told not to wait for any longer. */
+export const LOCK_NOT_AVAILABLE = '55P03';
+
+/**
+ * Cut off each wait for a lock in this transaction. Deleting a photo's row clears the
+ * slot of an archived customer or shop that still names it, and that waits for whoever is
+ * working on the archived record; releasing a sent-back paper waits for whoever is
+ * working on its customer. Without this it waited for as long as their transaction
+ * lived, past every limit of the run: Prisma ends a transaction that is over its time only
+ * between two statements.
+ */
+export async function limitLockWait(tx: Pick<Prisma.TransactionClient, '$executeRaw'>): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${LOCK_WAIT}, true)`;
+}
+
 export type LockedPhoto =
   /** Ours until the transaction ends; `r2Key` is read under the lock. */
   | { state: 'locked'; r2Key: string }
@@ -167,42 +186,33 @@ export async function lockRemovedPhoto(tx: Raw, attachmentId: string, cutoff: Da
 /**
  * The live slots that still show this photo; none for a photo that may go.
  *
- * Every column that can point at a photo: the customer's CR document and the
- * branch's shop-front and signboard photos (foreign keys, ON DELETE SET NULL, so
- * deleting the row used to blank such a slot with no rescore and no audit row),
- * and the photo ids of a new-customer request's draft (plain text, no foreign
- * key). A customer's or a branch's slot is cleared in the transaction that
- * removes its photo, so a hit there is a defect for a person to look at. A draft
- * keeps naming a photo taken off it until the request is sent again or closed, so
- * that photo waits for one of the two.
+ * Every foreign key on a photo: the customer's CR document and the branch's
+ * shop-front and signboard photos (ON DELETE SET NULL, so deleting the row used to
+ * blank such a slot with no rescore and no audit row). Such a slot is cleared in
+ * the transaction that removes its photo, so a hit here is a defect for a person
+ * to look at. "Live" leaves out, on purpose, an archived or merged customer or
+ * branch.
  *
- * "Live" leaves out, on purpose: an archived or merged customer or branch, and
- * the draft of a request already approved or closed — it keeps the ids it was
- * sent with for ever, so counting it would keep every photo a shop was ever
- * created with. A request's attachmentChanges is likewise a record of what was
- * sent, not a slot: no approval can put a removed photo back
- * (lib/photo-attach.ts UNWIRED_LIVE). That holds for the pages of a renewed credit
- * paper too, whose ids are listed only there: what such a request shows, sends again
- * or puts on file is its live pages, and its approval is refused when one it was sent
- * with is gone (lib/renewed-papers-apply.ts).
+ * A request is not a slot. A new-customer request's draft names its photos by id,
+ * and a request's attachmentChanges lists what was sent, the pages of a renewed
+ * credit paper included, but nothing can show, send or approve a removed photo: every
+ * reader asks for a live one (services/creates.ts, lib/create-finalize.ts,
+ * lib/renewed-papers-apply.ts, the review page, lib/print-load.ts; lib/photo-attach.ts
+ * UNWIRED_LIVE), and a photo whose row is gone is answered in the same words. Until
+ * the second check of 2026-12-19 the draft of an open request kept a photo that was
+ * taken off it, and so kept it for ever when the request was never sent again; the
+ * owner's 30 days are for every removed photo.
  *
  * Run it AFTER lockRemovedPhoto, as a statement of its own: under READ COMMITTED
  * only a statement that starts after the lock is held sees every slot committed
  * before it.
  */
 export async function slotsHolding(tx: Raw, attachmentId: string): Promise<string[]> {
-  const openRequest = Prisma.sql`EXISTS (SELECT 1 FROM "CustomerEdit" e WHERE e."id" = d."editId" AND e."state" NOT IN ('APPROVED', 'REJECTED'))`;
   const rows = await tx.$queryRaw<Array<{ slot: string }>>(Prisma.sql`
     SELECT 'customer.cr' AS slot FROM "Customer" c WHERE c."crPhotoId" = ${attachmentId} AND c."deletedAt" IS NULL
     UNION ALL
     SELECT 'branch.shop' FROM "Branch" b WHERE b."shopPhotoId" = ${attachmentId} AND b."deletedAt" IS NULL
     UNION ALL
-    SELECT 'branch.signboard' FROM "Branch" b WHERE b."signboardPhotoId" = ${attachmentId} AND b."deletedAt" IS NULL
-    UNION ALL
-    SELECT 'draft.cr' FROM "EditCustomerDraft" d WHERE d."crPhotoAttachmentId" = ${attachmentId} AND ${openRequest}
-    UNION ALL
-    SELECT 'draft.branch' FROM "EditBranchDraft" d
-     WHERE (d."shopPhotoAttachmentId" = ${attachmentId} OR d."signboardPhotoAttachmentId" = ${attachmentId}
-            OR d."extraPhotoAttachmentIds" @> jsonb_build_array(${attachmentId}::text)) AND ${openRequest}`);
+    SELECT 'branch.signboard' FROM "Branch" b WHERE b."signboardPhotoId" = ${attachmentId} AND b."deletedAt" IS NULL`);
   return rows.map((r) => r.slot);
 }

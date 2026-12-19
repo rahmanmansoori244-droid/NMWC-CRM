@@ -185,9 +185,13 @@ describe('the other photo refusals say which photo and what to do', () => {
     expect(res.fields).toEqual({ 'branch.0.shopPhoto': 'The shop front photo was taken for a different slot. Take it again here.' });
   });
 
-  it('a photo removed since it was taken', async () => {
-    const res = await refusedWith(ids.cr, { deletedAt: new Date() });
-    expect(res.fields).toEqual({ 'customer.crPhoto': 'The CR document photo was removed. Take it again.' });
+  it('a photo removed since it was taken, and one the nightly clean-up has deleted since: the same words', async () => {
+    const removed = { 'customer.crPhoto': 'The CR document photo was removed. Take it again.' };
+    expect((await refusedWith(ids.cr, { deletedAt: new Date() })).fields).toEqual(removed);
+    // Its row is gone 30 days later, and the draft still names it (lib/photo-gc.ts slotsHolding).
+    h.atts = fresh().filter((a) => a.id !== ids.cr);
+    expect(await submitCreateAction(draft())).toMatchObject({ ok: false, fields: removed });
+    expect(h.tx).not.toHaveBeenCalled();
   });
 
   it('the same picture in two slots of one kind (finalize hands both the one free photo)', async () => {

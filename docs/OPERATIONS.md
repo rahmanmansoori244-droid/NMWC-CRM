@@ -285,14 +285,14 @@ Every scheduled job (`sla-escalate`, `keep-warm`, `photo-gc`, `retention-sweep`,
 curl -s -H "Authorization: Bearer $HEALTH_BEARER" https://nmwc-cm.vercel.app/api/health | jq .cron
 ```
 
-States: `ok`, `outside-window` (not expected right now), `failed` (last run reported an error), `stale` (no run for 3 × the schedule interval inside its window), `never` (no run recorded). `failed`, `stale` and `never` are alarms.
+States: `ok`, `outside-window` (not expected right now), `failed` (last run reported an error), `stale` (no run for 3 × the schedule interval inside its window), `never` (no run recorded). `failed`, `stale` and `never` are alarms. Each job's row also holds `counts`, the numbers of its last run, and, when that run failed, `lastError`: the error it stopped on, or the error counts that made it fail (`r2Errors 2`).
 
 **What pages and what does not (item 11, 2026-09-27).** Each job has a tier in `lib/heartbeat.ts`, and `lib/health.ts` turns them into the answer:
 
 | Answer | When | Body |
 |---|---|---|
 | **503** `status: degraded` | a check fails (`db`, `r2`, `heartbeats`), R2 is **unconfigured on production**, or a **critical** job alarms: `sla-escalate` (approvals stop escalating) or `db-backup` (no off-Neon copy) | `cron.alarms` names the critical jobs |
-| **200** `status: warn` | only a **warning** job alarms: `keep-warm` (speed only), `photo-gc`, `retention-sweep` (housekeeping; the next run catches up), `email-drain` (the e-mail copy is late, the in-app row is not; §5i), `integrity-watch` (the nightly data check and seal, §5k; stale after 36 h — whether it should be critical is an open owner question), or R2 unconfigured off production | `warnings: ["keep-warm:failed", …]` |
+| **200** `status: warn` | only a **warning** job alarms: `keep-warm` (speed only), `photo-gc`, `retention-sweep` (housekeeping; the next run catches up), `email-drain` (the e-mail copy is late, the in-app row is not; §5i), `integrity-watch` (the nightly data check and seal, §5k; stale after 36 h — whether it should be critical is an open owner question), or R2 unconfigured off production. Also a healthy `photo-gc` run that **kept** a photo somebody should look at (§5n) | `warnings: ["keep-warm:failed", …]`, `["photo-gc:stillUsed"]` |
 | **200** `status: ok` | nothing to report | |
 
 Point an external uptime monitor at this URL with the bearer header and alert on non-200. It then pages only for the critical row. The warning rows are still visible: in the body, as `warn=[…]` on smoke's dead-man line, and as a `warn` (not `critical`) webhook alert when a warning job's run fails. Before this change any alarm answered 503, so one failed keep-warm ping paged as loudly as a dead SLA sweep. To move a job between tiers, change its `severity` in `HEARTBEAT_EXPECTATIONS`. `tests/unit/health-verdict.test.ts` pins which jobs are critical, so the change has to be deliberate.
@@ -556,21 +556,23 @@ It prints the FIRST mismatch (every one with `--all`) as seq, day, table, kind, 
 - It makes no difference what became of the request since: it still waits on its sender, another of its papers was sent again, or its customer was archived.
 - Each page gets a `SOFT_DELETE` row in the audit log. The row names the sender, who did not do it: its reason begins with `system:`.
 - Left alone: a paper that waits for a decision or is on file, and a page that was sent again. That page is on the newer request; if that one is sent back too, the days are counted from then.
-- A page was removed earlier if the sender cleared the paper, or left the page out when he sent that paper again. It goes 30 days after that, like any removed photo.
+- If the sender cleared the paper, its pages left the request that day, but go on the same night as if he had not: 30 days after it was sent back.
+- A page he left out when he sent that paper again was removed that day, and goes 30 days after it, like any removed photo.
 - The paper stays on the sender's list without its pages, until he sends it with new ones or clears it.
 
-**Files it does not know.** It reads the photos' rows, never the bucket, so it never deletes a file that has no row. There are three kinds:
+**Files it does not know.** It reads the photos' rows, never the bucket, so it never deletes a file that has no row in its own database. There are four kinds:
 
 - an upload that was never finished;
-- a second upload of a picture the same person had already sent and not used yet (the app goes on with the row of the first);
-- the file of a photo whose row the old job dropped before 14 September 2026 ("Photos whose row is already gone", below).
+- a second upload of a picture the same person had already sent and not used yet (the app goes on with the row of the first). New ones keep arising: an upload whose answer is lost is sent again;
+- the file of a photo whose row the old job dropped before 14 September 2026 ("Photos whose row is already gone", below);
+- a photo taken in UAT. UAT keeps its files in the same bucket and may delete nothing there (below), and production has no row for it. So a photo that was removed in UAT stays for good. Do not photograph a real paper in UAT.
 
 An upload that was finished but put on nothing has a row. Nobody removed it, so this job leaves it too. It also leaves the photos of a new-customer request that is never finished: no period has been decided for either ([retention schedule](compliance/DATA-RETENTION-SCHEDULE.md), known gap 5).
 
 **What it never deletes.** Each photo is checked under a lock on its row, immediately before its row and its file go:
 
 - a photo in use, or removed less than 30 days ago, or put back since the run read its list. The 30 days are counted on the server's clock and on the database's, and both must agree;
-- a photo that a live customer (CR document), a live shop (shop front, signboard) or the draft of a new-customer request that is still open (draft, waiting, or sent back) still names. This should not happen for a customer or a shop: it is counted as `stillUsed` and logged as `gc.photo_still_used` with the slot. A photo a salesman took off a request that is still open counts too, and goes once the request is sent again, approved or closed;
+- a photo that a live customer (CR document) or a live shop (shop front, signboard) still names. This should not happen. It is counted as `stillUsed`, logged as `gc.photo_still_used` with the slot, and a warning of the bearer health probe (`photo-gc:stillUsed`, §5d) until somebody takes a new photo for that slot in the app; then the old one goes. A request does not hold a photo: one that a salesman took off a new-customer request goes after its 30 days, whether the request is sent again or not. The request cannot use it any more, and says "was removed. Take it again." before that day and after it;
 - anything whose key is not a whole photo key as the upload makes it, so never a ledger seal (`notPhotoKeys`, `gc.not_a_photo_key`);
 - **anything at all, when the app is not on production's database but uses production's bucket.** UAT shares the bucket and holds copies of production's rows. Such a run is **skipped**: the heartbeat is `ok`, its detail says `{"ran": false, "reason": "not-production"}`, and the log line is `gc.photo_run_skipped`. With a bucket of its own, a UAT app deletes there.
 
@@ -580,16 +582,16 @@ An error from R2 keeps the row; the next night tries again.
 
 **UAT shows missing pictures, and that is normal.** Both use the same files. Where UAT's older rows still show a photo that production has deleted, the picture does not load. There is nothing to repair.
 
-**Reading a run.** The log line `gc.photo_done`, or `CronHeartbeat.lastDetail` for `photo-gc`:
+**Reading a run.** The log line `gc.photo_done`, or `counts` in the `photo-gc` row of `/api/health` with the monitor bearer (§5d):
 
 | Count | Means |
 |---|---|
 | `released` | pages of sent-back papers removed at the start of this run (above). It deletes them next, so they count in `deleted` too, unless R2 failed or the time was up: then the next night does |
 | `deleted` | rows and files deleted. A file that was already missing counts too: R2 answers its delete with success |
-| `r2Errors` (and `skipped`, the same photos) | R2 refused or did not answer; the rows are kept. **The run is red** |
+| `r2Errors` (and `skipped`, the same photos) | R2 refused or did not answer; the rows are kept. **The run is red**, and `lastError` says `r2Errors` with the number |
 | `dbErrors` | the database step failed and the row is kept. So is the file, unless only the final step failed, after the file had gone. **The run is red.** The next run finishes it, unless the database refuses every time (below). Also: the pages of a sent-back paper could not be removed (below) |
-| `alreadyGone`, `busy` | another run had it, it was put back, or the database does not count 30 days yet. `busy` also counts a sent-back paper whose customer somebody was working on at that moment. Normal: the next night does it |
-| `stillUsed`, `notPhotoKeys` | kept on purpose; somebody should look. Not red |
+| `alreadyGone`, `busy` | another run had it, it was put back, or the database does not count 30 days yet. `busy` also counts a photo that an archived customer or shop still names, and a sent-back paper, when somebody was working on that customer or shop at that moment: the run waits 2 seconds for them, not longer. Normal: the next night does it |
+| `stillUsed`, `notPhotoKeys` | kept on purpose; somebody should look. Not red, but a warning of the health probe every night until then (`photo-gc:stillUsed`, `photo-gc:notPhotoKeys`) |
 | `behind: true` | the run stopped at its 40 s budget; the next night carries on from the oldest. Not red |
 
 **Red every night for the same photo: the database refuses (rare).** The log line `gc.row_delete_failed` then holds the photo's id, `sqlstate` `23514` and the name of a `rule`. An archived customer or shop still names the photo. When the photo's row goes, the database clears that link, which saves the archived record again, and it does not save a record that breaks a rule added later (§5l). The row and the file both stay, and no run can delete them until a person corrects the record. The log never holds the record's values. To find the record, read only, on production (§5j), with the id from the log:
@@ -604,14 +606,14 @@ No screen opens an archived record, so the engineer corrects it, with the owner'
 
 **Red every night for the same renewed paper.** The log line `gc.returned_paper_failed` holds the request's id (`editId`). Its pages are kept, and the other papers and the photos are cleaned up all the same. `the request cannot be read as a renewed paper` means that the request does not hold what the app writes for one: an engineer looks at it before anything is deleted. `gc.returned_papers_unread`, without an id, means that the sent-back papers could not be listed at all.
 
-**The first nights.** Until this change the job marked files in a way R2 does not support, so no file was ever deleted. Every photo removed more than 30 days ago whose row is still there is due at once, and runs end with `behind: true` until those are done. The first night cannot be undone, so before it run two counts, read only, on production (§5j). How many photos are due:
+**The first nights.** Until this change the job marked files in a way R2 does not support, so no file was ever deleted. Every photo removed more than 30 days ago whose row is still there is due at once, and runs end with `behind: true` until those are done. The first night cannot be undone, so before it run three counts, read only, on production (§5j). How many photos are due:
 
 ```sql
 SELECT count(*) FROM "Attachment"
  WHERE "deletedAt" < (now() AT TIME ZONE 'UTC') - interval '30 days';
 ```
 
-And how many removed photos a customer or a shop still names:
+How many removed photos a customer or a shop still names:
 
 ```sql
 SELECT s."slot", s."archived", count(*)
@@ -623,6 +625,21 @@ SELECT s."slot", s."archived", count(*)
 ```
 
 No line at all is the good answer. `archived` false: these photos are kept, and counted as `stillUsed` every night; look at those records first. `archived` true: these files will be deleted and the links cleared; where such a record breaks a rule, the refusal above follows instead and the file stays. The nightly check `db-rules-older-rows` (§5k) shows which records break one.
+
+And which papers and photos were removed from a live customer and never replaced, so that the last picture of them goes that night:
+
+```sql
+SELECT a."kind", count(*) AS "photos", count(DISTINCT a."customerId") AS "customers"
+  FROM "Attachment" a
+  JOIN "Customer" c ON c."id" = a."customerId" AND c."deletedAt" IS NULL
+ WHERE a."deletedAt" < (now() AT TIME ZONE 'UTC') - interval '30 days'
+   AND NOT EXISTS (SELECT 1 FROM "Attachment" b
+                    WHERE b."customerId" = a."customerId" AND b."branchId" IS NOT DISTINCT FROM a."branchId"
+                      AND b."kind" = a."kind" AND b."deletedAt" IS NULL)
+ GROUP BY 1 ORDER BY 1;
+```
+
+No line again means nothing to look at. For each line, ask whether the removal was meant: after that night the salesman has to visit the customer for a new photo.
 
 **Photos whose row is already gone.** From 10 May to 14 September 2026 the job dropped a photo's row even when R2 had refused the call. So the file of a photo removed before about 15 August 2026 may still be in the bucket with no row. (Until 29 September a night on which R2's address could not be looked up did the same; no such night is known.) No run will ever delete such a file, and neither does the clean start (§5m). Nobody has counted these files; what to do with them is on the owner's list ([04-PENDING-WORK A2](handover/04-PENDING-WORK.md), "F02, files with no row").
 

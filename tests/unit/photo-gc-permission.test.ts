@@ -175,15 +175,21 @@ describe('photoGcPermission: every combination', () => {
 
 describe('what /api/health says about the run', () => {
   const now = new Date('2026-12-20T04:00:00.000Z');
-  const health = (lastOk: boolean, lastError: string | null) => {
+  const health = (lastOk: boolean, lastError: string | null, lastDetail?: unknown) => {
     const others = ['sla-escalate', 'keep-warm', 'retention-sweep', 'email-drain', 'db-backup', 'integrity-watch'];
     const row = (key: string, ok: boolean) => ({ key, lastRunAt: new Date(now.getTime() - 60_000), lastOk: ok, lastError, runs: 1, failures: ok ? 0 : 1 });
-    const jobs = heartbeatReport([...others.map((k) => row(k, true)), row('photo-gc', lastOk)], now);
+    const jobs = heartbeatReport([...others.map((k) => row(k, true)), { ...row('photo-gc', lastOk), lastDetail }], now);
     return evaluateHealth({ checks: { db: 'ok' }, jobs, production: false });
   };
 
   it('skipped because the database is not production’s: an ordinary finished run, no warning', () => {
     expect(health(true, null)).toMatchObject({ status: 'ok', httpStatus: 200, warnings: [] });
+  });
+
+  it('a photo kept because a live customer or shop still shows it: a warning that names the count, and no page', () => {
+    const kept = { deleted: 12, stillUsed: 1, notPhotoKeys: 0, behind: false };
+    expect(health(true, null, kept)).toMatchObject({ status: 'warn', httpStatus: 200, warnings: ['photo-gc:stillUsed'] });
+    expect(health(true, null, { ...kept, stillUsed: 0 })).toMatchObject({ status: 'ok', warnings: [] });
   });
 
   it('refused because something does not add up: a warning that names the job, and no page', () => {

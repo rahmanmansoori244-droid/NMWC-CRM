@@ -288,27 +288,26 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     );
   });
 
-  it.each(['DRAFT', 'SUBMITTED', 'NEEDS_CORRECTION'] as const)(
-    'leaves every photo the draft of a %s request still names',
+  // Owner rule 2026-12-19: every removed photo. A draft names its photos by id, but a
+  // removed one is lost to it already, and a request that is never sent again would keep
+  // its photo for ever (a second check, the same day).
+  it.each(['DRAFT', 'SUBMITTED', 'NEEDS_CORRECTION', 'APPROVED', 'REJECTED'] as const)(
+    'the draft of a %s request is no slot: a photo taken off it goes, one still on it stays',
     async (state) => {
       const cr = await photo({ kind: 'CR' });
       const shop = await photo();
       const signboard = await photo({ kind: 'SIGNBOARD' });
-      const [e1, e2] = [await photo({ kind: 'GUARANTEE' }), await photo({ kind: 'GUARANTEE' })];
-      await requestWithDraft(state, { cr: cr.id, shop: shop.id, signboard: signboard.id, extra: [e1.id, e2.id] });
-      expect(await run()).toMatchObject({ deleted: 0, stillUsed: 5, scanned: 5 });
-      await kept(cr, shop, signboard, e1, e2);
-      expect(h.commands).toEqual([]);
+      const [gone, stays] = [await photo({ kind: 'FREE' }), await photo({ kind: 'FREE', deletedAt: null })];
+      const id = await requestWithDraft(state, { cr: cr.id, shop: shop.id, signboard: signboard.id, extra: [gone.id, stays.id] });
+      const draft = () => prisma.customerEdit.findUnique({ where: { id }, include: { customerDraft: true, branchDrafts: true } });
+      const asSent = await draft();
+      expect(await run()).toMatchObject({ deleted: 4, stillUsed: 0, scanned: 4, dbErrors: 0 });
+      await deletedForGood(cr, shop, signboard, gone);
+      await kept(stays);
+      // The request itself is the record of what was sent, and is not touched.
+      expect(await draft()).toEqual(asSent);
     }
   );
-
-  it.each(['APPROVED', 'REJECTED'] as const)('the draft of a %s request is a record, not a slot: its replaced photo goes', async (state) => {
-    const shop = await photo();
-    const extra = await photo({ kind: 'GUARANTEE' });
-    await requestWithDraft(state, { shop: shop.id, extra: [extra.id] });
-    expect(await run()).toMatchObject({ deleted: 2, stillUsed: 0, scanned: 2 });
-    await deletedForGood(shop, extra);
-  });
 
   it('an archived customer and shop do not hold a removed photo: it goes, and their slots are cleared', async () => {
     const cr = await photo({ kind: 'CR' });
@@ -520,6 +519,40 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     await kept(cr);
     expect(await run()).toMatchObject({ deleted: 0, stillUsed: 1 });
     await kept(cr);
+  });
+
+  it('somebody is working on the archived customer that names a removed photo: no long wait, the others go, the next night finishes', async () => {
+    const cr = await photo({ kind: 'CR' });
+    const free = await photo();
+    await db.customer.update({ where: { id: w.customer }, data: { crPhotoId: cr.id, deletedAt: OLD } });
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const holding = new Promise<void>((r) => (locked = r));
+    const work = other.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id" = ${w.customer} FOR UPDATE`;
+        locked();
+        await held;
+      },
+      { timeout: 50_000 }
+    );
+    await holding;
+    const from = performance.now();
+    expect(await run()).toMatchObject({ deleted: 1, busy: 1, dbErrors: 0, r2Errors: 0, behind: false });
+    const took = performance.now() - from;
+    expect(h.ok).toBe(true);
+    await kept(cr);
+    await deletedForGood(free);
+    release();
+    await work;
+    // It did wait for it, and gave up after its 2 seconds.
+    expect(took).toBeGreaterThan(1_900);
+    expect(took).toBeLessThan(15_000);
+
+    expect(await run()).toMatchObject({ deleted: 1, busy: 0, dbErrors: 0 });
+    await deletedForGood(cr);
+    expect(await prisma.customer.findUnique({ where: { id: w.customer }, select: { crPhotoId: true } })).toEqual({ crPhotoId: null });
   });
 
   it('while its file is being deleted, a photo cannot be put on a customer', async () => {

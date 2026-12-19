@@ -54,7 +54,14 @@ import { cronAuthorized } from '@/lib/cron-auth';
 import { withHeartbeat } from '@/lib/heartbeat';
 import { RETENTION_RULES, retentionCutoff } from '@/lib/retention-rules';
 import { photoPurgeSql, purgeRunId, runPurge } from '@/lib/purge-summary';
-import { databaseIdentity, lockRemovedPhoto, photoGcPermission, slotsHolding } from '@/lib/photo-gc';
+import {
+  databaseIdentity,
+  limitLockWait,
+  LOCK_NOT_AVAILABLE,
+  lockRemovedPhoto,
+  photoGcPermission,
+  slotsHolding,
+} from '@/lib/photo-gc';
 import { releaseReturnedPaper, returnedPapersDue } from '@/lib/photo-gc-returned';
 import { isPhotoObjectKey } from '@/lib/photo-key';
 import { dbRefusal } from '@/lib/db-errors';
@@ -153,9 +160,6 @@ function dbFailure(err: unknown) {
   };
 }
 
-/** The database's word for a lock it was told not to wait for any longer. */
-const LOCK_NOT_AVAILABLE = '55P03';
-
 /**
  * Remove the pages of the renewed papers that were sent back before the cut-off, one short
  * transaction a request. Nothing here keeps the run from the photos themselves: what fails
@@ -228,10 +232,12 @@ async function handle(req: NextRequest) {
   // Deleted by an overlapping run, or put back, between our read and our lock: done, not a failure.
   let alreadyGone = 0;
   // Held by an overlapping run at that moment: it deletes it, or the next night does. And
-  // a sent-back paper whose customer somebody was working on.
+  // a sent-back paper whose customer somebody was working on, or a photo an archived
+  // record still names while somebody was working on that record.
   let busy = papers.busy;
   // Two anomalies, never deleted, counted and logged each night until somebody
   // looks: a removed photo a live slot still shows, and a row whose key is not a photo's.
+  // Not a failed run, but a warning of the health probe (lib/heartbeat.ts lookAt).
   let stillUsed = 0;
   let notPhotoKeys = 0;
   let skipped = 0;
@@ -268,6 +274,7 @@ async function handle(req: NextRequest) {
           prisma,
           { actorId: null, source: src.cron('photo-gc') },
           async (tx) => {
+            await limitLockWait(tx);
             // The page was read earlier: lock the row and read it again before
             // anything is deleted, then look for a live slot that still shows it.
             const photo = await lockRemovedPhoto(tx, c.id, cutoff);
@@ -308,9 +315,14 @@ async function handle(req: NextRequest) {
           logger.warn({ key: c.r2Key, err: err.message.slice(0, 80) }, 'gc.r2_delete_failed');
           continue;
         }
+        const failure = dbFailure(err);
+        if (failure.sqlstate === LOCK_NOT_AVAILABLE) {
+          busy++;
+          continue;
+        }
         // The row stays soft-deleted, so the next run retries it; this run is a failure.
         dbErrors++;
-        logger.warn({ id: c.id, ...dbFailure(err) }, 'gc.row_delete_failed');
+        logger.warn({ id: c.id, ...failure }, 'gc.row_delete_failed');
       }
     }
     if (behind || page.length < BATCH_SIZE) break;
