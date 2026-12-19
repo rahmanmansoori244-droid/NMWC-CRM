@@ -36,7 +36,9 @@ import {
   UNWIRED_LIVE,
 } from '@/lib/photo-attach';
 import { lockCustomerRow } from '@/lib/locks';
-import { isConfidentialKind, isDecisionBoundKind } from '@/lib/credit-documents';
+import { isConfidentialKind, isCreditDocumentKind, isDecisionBoundKind } from '@/lib/credit-documents';
+import { RENEWED_PAPER_IN_REVIEW_MESSAGE, carriesRenewedPaper } from '@/lib/renewed-papers';
+import { isRenewedPaperSql } from '@/lib/renewed-papers-db';
 
 const customerAttach = z.object({
   attachmentId: z.string().cuid(),
@@ -767,9 +769,23 @@ async function detachPhotoCore(input: { attachmentId: string }) {
     // request's row is locked, as its submit's state write locks it before that
     // submit claims the photos, so a submit cannot land between this and the
     // soft-delete. A draft's or a sent-back request's photo he still removes.
-    if (session.user.role === Role.SALESMAN && now.editId) {
-      const [request] = await tx.$queryRaw<Array<{ state: EditState }>>`SELECT "state" FROM "CustomerEdit" WHERE "id" = ${now.editId} FOR UPDATE`;
-      if (request?.state === EditState.SUBMITTED) throw new ForbiddenError(PHOTO_IN_REVIEW_MESSAGE);
+    //
+    // Owner decisions 2026-12-19: while a renewed paper waits for a decision nobody
+    // removes one of its pages, a Manager or the Steward neither: the pages are all
+    // the request is, and one short it could only be sent back. The same row lock:
+    // an approval claims that row first, so the two come one after the other. For a
+    // Manager or the Steward only a renewed paper's row is read and locked; a
+    // new-customer request's photo and a paper already on file they remove as before.
+    const salesman = session.user.role === Role.SALESMAN;
+    if (now.editId && (salesman || (!now.customerId && isCreditDocumentKind(now.kind)))) {
+      const [request] = await tx.$queryRaw<
+        Array<{ state: EditState; attachmentChanges: unknown }>
+      >`SELECT e."state", e."attachmentChanges" FROM "CustomerEdit" e WHERE e."id" = ${now.editId} AND (${salesman} OR ${isRenewedPaperSql('e')}) FOR UPDATE`;
+      if (request?.state === EditState.SUBMITTED) {
+        throw new ForbiddenError(
+          carriesRenewedPaper(request.attachmentChanges) ? RENEWED_PAPER_IN_REVIEW_MESSAGE : PHOTO_IN_REVIEW_MESSAGE
+        );
+      }
     }
     // UXI-008: real soft-delete column. Keep the r2Key as-is for the GC job
     // to find the object. Gap 15 (lossless paths): the hash is kept too — dedup

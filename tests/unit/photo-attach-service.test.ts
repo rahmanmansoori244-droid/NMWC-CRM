@@ -15,6 +15,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import { readFileSync } from 'node:fs';
 import { stripComments } from '../support/strip-comments';
 
@@ -76,6 +77,8 @@ import {
 import { CR_DOCUMENT_LOCKED_MESSAGE, CREDIT_DOCUMENT_LOCKED_MESSAGE, PHOTO_WRITER_ROLES } from '@/lib/permissions';
 import { DECISION_BOUND_KINDS } from '@/lib/credit-documents';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
+import { RENEWED_PAPER_IN_REVIEW_MESSAGE, renewedPaperEntries } from '@/lib/renewed-papers';
+import { isRenewedPaperSql } from '@/lib/renewed-papers-db';
 
 const HOST = 'nmwc.example';
 async function call(handler: (req: NextRequest) => Promise<Response>, name: string, body: unknown) {
@@ -944,6 +947,75 @@ describe("Remove of a photo on his new-customer request that is with the approve
     db.attachment.findFirst.mockResolvedValue(photo({ editId: EDIT, capturedById: 'u1' }));
     expect(await detach({ attachmentId: ATT })).toEqual({ ok: true });
     expect(requestLocks()).toEqual([]);
+  });
+});
+
+// Owner decisions 2026-12-19: a renewed paper is nothing but its pages, so while the
+// request waits for a decision nobody removes one of them, whatever his role. Who
+// waits for whom, against an approval, is proven on Postgres:
+// tests/integration/renewed-papers-decide.test.ts.
+describe('Remove of a page of a renewed paper', () => {
+  const EDIT = 'ckedit00000000000000000002';
+  const PAPER = renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: [ATT] }]);
+  let request: { state: string; attachmentChanges: unknown } | null = null;
+  beforeEach(() => {
+    request = { state: 'SUBMITTED', attachmentChanges: PAPER };
+    s.scope = { ownedRouteId: 'r1', teamRouteIds: [], managedRegionIds: ['g1'] };
+    db.attachment.findFirst.mockResolvedValue(photo({ kind: 'ID_CARD', editId: EDIT }));
+    // A paper's request has its customer from the start.
+    db.customerEdit.findUnique.mockResolvedValue({ customerId: CUST, branchDrafts: [] });
+    db.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
+      sql.join('?').includes('"CustomerEdit"') && request ? [request] : []
+    );
+  });
+  const requestReads = () =>
+    db.$queryRaw.mock.calls.filter(([sql]) => (sql as TemplateStringsArray).join('?').includes('"CustomerEdit"'));
+
+  it.each(['SALESMAN', 'MANAGER', 'STEWARD'])('a %s: refused while it waits, with what to do', async (role) => {
+    s.user = { id: role === 'SALESMAN' ? 'u1' : 'x2', role, username: 'x' };
+    expect(await detach({ attachmentId: ATT })).toEqual({
+      ok: false,
+      code: 'FORBIDDEN',
+      message: RENEWED_PAPER_IN_REVIEW_MESSAGE,
+    });
+    expect(db.attachment.updateMany).not.toHaveBeenCalled();
+    expect(audit.writeAudit).not.toHaveBeenCalled();
+    // The request's row is read once, locked, as an approval locks it.
+    const reads = requestReads();
+    expect(reads).toHaveLength(1);
+    const [sql, id, anyRequest, isPaper] = reads[0] as [TemplateStringsArray, string, boolean, Prisma.Sql];
+    expect(sql.join('?')).toMatch(/ FOR UPDATE$/);
+    expect(id).toBe(EDIT);
+    // Any request of the salesman's; for a Manager or the Steward only a renewed paper's row is locked.
+    expect(sql.join('?')).toContain('AND (? OR ?)');
+    expect(anyRequest).toBe(role === 'SALESMAN');
+    expect(isPaper.sql).toBe(isRenewedPaperSql('e').sql);
+  });
+
+  it.each(['SALESMAN', 'MANAGER', 'STEWARD'])('a %s: removed once it was sent back, as before', async (role) => {
+    s.user = { id: role === 'SALESMAN' ? 'u1' : 'x2', role, username: 'x' };
+    request!.state = 'NEEDS_CORRECTION';
+    expect(await detach({ attachmentId: ATT })).toEqual({ ok: true });
+    expect(db.attachment.updateMany).toHaveBeenCalledOnce();
+  });
+
+  it.each(['MANAGER', 'STEWARD'])('a %s: the same kind of page on a new-customer request, as before', async (role) => {
+    s.user = { id: 'x2', role, username: 'x2' };
+    // The statement asks for a renewed paper's row, and that request is none.
+    request = null;
+    db.customerEdit.findUnique.mockResolvedValue({
+      customerId: null,
+      branchDrafts: [{ routeId: 'r1', route: { regionId: 'g1' } }],
+    });
+    expect(await detach({ attachmentId: ATT })).toEqual({ ok: true });
+  });
+
+  it.each(['MANAGER', 'STEWARD'])('a %s: a page on file is removed as before, and its request is not read', async (role) => {
+    s.user = { id: 'x2', role, username: 'x2' };
+    db.attachment.findFirst.mockResolvedValue(photo({ kind: 'ID_CARD', editId: EDIT, customerId: CUST }));
+    expect(await detach({ attachmentId: ATT })).toEqual({ ok: true });
+    expect(requestReads()).toEqual([]);
+    expect(customerLocks()).toHaveLength(1);
   });
 });
 

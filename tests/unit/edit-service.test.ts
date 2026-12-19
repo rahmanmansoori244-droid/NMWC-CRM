@@ -56,6 +56,8 @@ const tx = vi.hoisted(() => ({
   },
   branch: { findUniqueOrThrow: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
   customerEdit: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+  // A renewed paper's pages, released by Clear.
+  attachment: { updateManyAndReturn: vi.fn() },
   channel: { findUnique: vi.fn() },
   subChannel: { findUnique: vi.fn() },
 }));
@@ -101,6 +103,7 @@ vi.mock('next/navigation', () => ({ redirect: vi.fn(), notFound: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 import { clearReturnedEditAction, submitEditAction } from '@/services/edits';
+import { renewedPaperEntries } from '@/lib/renewed-papers';
 import { RETURNED_CLEARED_REASON } from '@/lib/returned-work';
 
 // cuids, as the schema requires.
@@ -1132,6 +1135,57 @@ describe('launch fix (review) — he clears a sent-back request he has nothing t
     tx.$queryRaw.mockResolvedValue([]);
     expect(await clear()).toEqual({ ok: true, data: { editId: 'e-returned' } });
     expect(audit.writeAudit).not.toHaveBeenCalled();
+  });
+
+  describe('a renewed paper (owner decisions 2026-12-19)', () => {
+    const paper = () =>
+      sentBack({ attachmentChanges: renewedPaperEntries([{ kind: 'TAX_CARD', attachmentIds: ['p1', 'p2'] }]) });
+    /** The customer's lock, then whether it still waits on him. */
+    const waiting = (ids: string[]) =>
+      tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
+        sql.join('?').includes('FROM "Customer" WHERE') ? [] : ids.map((id) => ({ id }))
+      );
+    beforeEach(() => {
+      tx.attachment.updateManyAndReturn.mockReset().mockResolvedValue(
+        ['p2', 'p1'].map((id) => ({ id, kind: 'TAX_CARD', capturedById: 'u-sales', capturedAt: CAPTURED, hash: `h-${id}` }))
+      );
+    });
+
+    it('its pages go with it, under the customer’s lock, which sending it again takes too', async () => {
+      db.customerEdit.findUnique.mockResolvedValue(paper());
+      waiting(['e-returned']);
+      expect(await clear()).toEqual({ ok: true, data: { editId: 'e-returned' } });
+      const first = sqlOf(tx.$queryRaw.mock.calls[0]!);
+      expect(first.text).toMatch(/FROM "Customer" WHERE "id" = .+ FOR UPDATE/);
+      expect(first.values).toEqual([CUST]);
+      expect(order(tx.$queryRaw)).toBeLessThan(advisoryLock().order);
+      expect(tx.attachment.updateManyAndReturn.mock.calls[0]![0].where).toMatchObject({
+        editId: 'e-returned',
+        deletedAt: null,
+        customerId: null,
+      });
+      expect(audit.writeAudit.mock.calls.map((c) => [c[2].action, c[2].entityId, c[2].reason])).toEqual([
+        ['UPDATE', 'e-returned', RETURNED_CLEARED_REASON],
+        ['SOFT_DELETE', 'p1', 'page of a sent-back renewed paper that its sender cleared'],
+        ['SOFT_DELETE', 'p2', 'page of a sent-back renewed paper that its sender cleared'],
+      ]);
+    });
+
+    it('one he sent again in the meantime keeps them: nothing is written', async () => {
+      db.customerEdit.findUnique.mockResolvedValue(paper());
+      waiting([]);
+      expect(await clear()).toEqual({ ok: true, data: { editId: 'e-returned' } });
+      expect(tx.attachment.updateManyAndReturn).not.toHaveBeenCalled();
+      expect(audit.writeAudit).not.toHaveBeenCalled();
+    });
+
+    it('an update’s Clear touches no photo', async () => {
+      db.customerEdit.findUnique.mockResolvedValue(sentBack({ attachmentChanges: [] }));
+      waiting(['e-returned']);
+      expect((await clear()).ok).toBe(true);
+      expect(tx.attachment.updateManyAndReturn).not.toHaveBeenCalled();
+      expect(audit.writeAudit).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("anyone else's is not found; a new-customer request is withdrawn instead; one not sent back has nothing to clear", async () => {

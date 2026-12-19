@@ -19,6 +19,9 @@
  *   F16 — a sub-channel retired since submit is CHANNEL_PAIR_INVALID; a
  *         channel change stored with no sub-channel (the old form's shape)
  *         is refused in words that name the customer's current sub-channel.
+ *   Owner decisions 2026-12-19 — a renewed credit paper (lib/renewed-papers.ts):
+ *         filed under the customer's lock, told in its own words, never approved
+ *         in bulk; a request that changes nothing is refused, not waved through.
  * Also the approval page's helper (ruling 8), which decides with the same plan.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -54,7 +57,7 @@ const h = vi.hoisted(() => ({
 const tx = vi.hoisted(() => ({
   customerEdit: { updateMany: vi.fn() },
   editApproval: { create: vi.fn() },
-  attachment: { findMany: vi.fn() },
+  attachment: { findMany: vi.fn(), updateMany: vi.fn(), updateManyAndReturn: vi.fn() },
   // findMany: the rescore's read (lib/shop-rescore.ts, finding 27).
   customer: { findUnique: vi.fn(), findUniqueOrThrow: vi.fn(), findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   branch: { findUniqueOrThrow: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
@@ -99,6 +102,15 @@ vi.mock('next/navigation', () => ({ redirect: vi.fn(), notFound: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ logger: log }));
 
 import { approveEditAction, bulkApproveEditsAction, rejectEditAction } from '@/services/edits';
+import { freezeChain, renewedPaperChain } from '@/lib/approval-chains';
+import { resolveStepAudience, resolveStewardAudience } from '@/lib/notifications';
+import {
+  RENEWED_PAPER_BULK_REFUSED_MESSAGE,
+  RENEWED_PAPER_NOT_CREDIT_MESSAGE,
+  RENEWED_PAPER_UNREADABLE_MESSAGE,
+  renewedPaperEntries,
+  renewedPaperTokenIds,
+} from '@/lib/renewed-papers';
 
 type Row = Record<string, unknown>;
 type Change = { field: string; before: unknown; after: unknown };
@@ -183,11 +195,12 @@ function request(fieldChanges: Change[], over: Row = {}): Row {
 /** The customer as the approval reads it under the lock. */
 let now: Row | null = customerRow();
 
-const approve = async () => {
+/** `documents`: the ids the approver's page rendered (a renewed paper's pages). */
+const approve = async (documents: string[] = []) => {
   const loaded = (await db.customerEdit.findUnique()) as DecisionRow;
   const fd = new FormData();
   fd.set('editId', 'e1');
-  fd.set('decisionToken', decisionTokenFor(loaded, []));
+  fd.set('decisionToken', decisionTokenFor(loaded, documents));
   return approveEditAction(fd);
 };
 type Fail = { ok: false; code: string; message: string };
@@ -705,6 +718,154 @@ describe('F16 — the channel pair at approval', () => {
     expect((await approve()).ok).toBe(true);
     expect(tx.subChannel.findUnique).not.toHaveBeenCalled();
     expect(tx.channel.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe('a renewed credit paper (owner decisions 2026-12-19)', () => {
+  const credit = () => customerRow({ paymentTerms: 'CREDIT' });
+  /** A salesman's, passed by the Manager: waiting for the region's Accountant, its last step. */
+  const paper = (over: Row = {}) =>
+    request([], {
+      customer: credit(),
+      attachmentChanges: renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: ['p-new'] }]),
+      approvalChain: freezeChain(renewedPaperChain('SALESMAN')),
+      currentStepIndex: 1,
+      ...over,
+    });
+  const shown = renewedPaperTokenIds(['p-new'], ['p-old']);
+  const bulk = async () => {
+    const loaded = (await db.customerEdit.findUnique()) as DecisionRow;
+    const fd = new FormData();
+    fd.set('decisions', JSON.stringify([{ editId: 'e1', decisionToken: decisionTokenFor(loaded, shown) }]));
+    return bulkApproveEditsAction(fd);
+  };
+
+  beforeEach(() => {
+    h.user = { id: 'u-acc', role: 'ACCOUNTANT', username: 'acc' };
+    h.scope = { ownedRouteId: null, teamRouteIds: [], managedRegionIds: ['g1'] };
+    now = credit();
+    db.customerEdit.findUnique.mockResolvedValue(paper());
+    tx.attachment.findMany.mockResolvedValue([
+      { id: 'p-old', kind: 'ID_CARD', editId: null, customerId: CUST },
+      { id: 'p-new', kind: 'ID_CARD', editId: 'e1', customerId: null },
+    ]);
+    tx.attachment.updateMany.mockResolvedValue({ count: 1 });
+    tx.attachment.updateManyAndReturn.mockResolvedValue([
+      { id: 'p-old', branchId: null, editId: null, capturedById: SALES, capturedAt: sentAt, hash: 'h' },
+    ]);
+  });
+  afterEach(() => {
+    h.scope = { ownedRouteId: null, teamRouteIds: ['r1'], managedRegionIds: [] };
+  });
+
+  it('goes on file at the last step: the customer locked, then read, then its pages locked, then written', async () => {
+    expect(await approve(shown)).toEqual({ ok: true, data: undefined });
+    const locks = tx.$queryRaw.mock.calls.map(([sql]) => (sql as TemplateStringsArray).join('?'));
+    const at = tx.$queryRaw.mock.invocationCallOrder;
+    expect(locks).toHaveLength(2);
+    expect(locks[0]).toMatch(/FROM "Customer" WHERE "id" = \? FOR UPDATE/);
+    expect(locks[1]).toMatch(/FROM "Attachment" WHERE .* FOR UPDATE$/);
+    expect(order(tx.customerEdit.updateMany)).toBeLessThan(at[0]!);
+    expect(at[0]!).toBeLessThan(order(tx.customer.findUnique));
+    expect(order(tx.customer.findUnique)).toBeLessThan(at[1]!);
+    expect(at[1]!).toBeLessThan(order(tx.attachment.updateMany));
+    // Nothing of the customer itself: no column, no rescore, no Temix requeue.
+    expect(masterWrites()).toBe(0);
+    expect(audit.writeAudit).toHaveBeenCalledWith(
+      tx,
+      expect.anything(),
+      expect.objectContaining({
+        action: 'APPROVE',
+        after: expect.objectContaining({ changes: 0, papers: [{ kind: 'ID_CARD', boundIds: ['p-new'], replacedIds: ['p-old'] }] }),
+      })
+    );
+  });
+
+  it('its sender is told it is on file; then the Stewards and the region’s Managers, without him, on a note with no request', async () => {
+    vi.mocked(resolveStewardAudience).mockResolvedValueOnce(['u-stw']);
+    vi.mocked(resolveStepAudience).mockResolvedValueOnce(['u-mgr', SALES]);
+    expect((await approve(shown)).ok).toBe(true);
+    expect(vi.mocked(resolveStepAudience).mock.lastCall).toEqual([
+      tx,
+      { role: 'MANAGER', scope: 'REGION_OVERLAP' },
+      { supervisorId: null },
+      ['g1'],
+    ]);
+    const body = "Al Noor Trading (NMWC-000001): renewed Owner's ID card is now on file.";
+    expect(notify.notifyUsers.mock.calls).toEqual([
+      [tx, [SALES], { kind: 'EDIT_APPROVED_FINAL', title: 'Renewed paper approved', body, editId: 'e1', customerId: CUST }],
+      [tx, ['u-stw', 'u-mgr'], { kind: 'REQUEST_FYI', title: 'Renewed paper on file', body, customerId: CUST }],
+    ]);
+  });
+
+  it('is refused whole when the customer is on cash by then, or a page changed under the lock', async () => {
+    now = customerRow();
+    expect(failed(await approve(shown))).toMatchObject({
+      code: 'RENEWED_PAPER_NOT_CREDIT',
+      message: RENEWED_PAPER_NOT_CREDIT_MESSAGE,
+    });
+    expect(h.rolledBack).toBe(true);
+    now = credit();
+    h.rolledBack = false;
+    // Read once straight after the claim, as shown; then under the lock, without the old page.
+    tx.attachment.findMany.mockResolvedValueOnce(await tx.attachment.findMany()).mockResolvedValue([
+      { id: 'p-new', kind: 'ID_CARD', editId: 'e1', customerId: null },
+    ]);
+    expect(failed(await approve(shown)).code).toBe('STALE_VIEW');
+    expect(h.rolledBack).toBe(true);
+    expect(tx.attachment.updateMany).not.toHaveBeenCalled();
+    expect(audit.writeAudit).not.toHaveBeenCalledWith(tx, expect.anything(), expect.objectContaining({ action: 'APPROVE' }));
+    expect(notify.notifyUsers).not.toHaveBeenCalled();
+  });
+
+  it('is never approved in bulk, at either step; nothing is opened', async () => {
+    const no = { editId: 'e1', code: 'VALIDATION_FAILED', message: RENEWED_PAPER_BULK_REFUSED_MESSAGE };
+    for (const currentStepIndex of [0, 1]) {
+      db.customerEdit.findUnique.mockResolvedValue(paper({ currentStepIndex }));
+      expect(await bulk()).toMatchObject({ ok: true, data: { successes: [], failures: [no] } });
+    }
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('one that cannot be read is refused at either step, on its own page or in bulk', async () => {
+    const entry = renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: ['p-new'] }])[0]!;
+    for (const bad of [
+      { attachmentChanges: [{ ...entry, v: 2 }] },
+      { attachmentChanges: [entry, { kind: 'FREE', attachmentId: PHOTO, action: 'EVIDENCE' }] },
+      { fieldChanges: [{ field: 'customer.notes', before: 'Old note', after: 'x' }] },
+      { target: 'BRANCH', branchId: B1 },
+    ]) {
+      db.customerEdit.findUnique.mockResolvedValue(paper(bad));
+      expect(failed(await approve(shown)), JSON.stringify(bad)).toMatchObject({
+        code: 'RENEWED_PAPER_UNREADABLE',
+        message: RENEWED_PAPER_UNREADABLE_MESSAGE,
+      });
+      expect(await bulk()).toMatchObject({ data: { successes: [], failures: [{ code: 'VALIDATION_FAILED' }] } });
+    }
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('an update that changes nothing and is no paper is refused: its approval would write nothing and say it did', async () => {
+    for (const attachmentChanges of [[], null, [{ kind: 'ID_CARD', attachmentId: 'p-new' }]]) {
+      db.customerEdit.findUnique.mockResolvedValue(paper({ attachmentChanges }));
+      const res = failed(await approve());
+      expect(res.code, JSON.stringify(attachmentChanges)).toBe('EMPTY_REQUEST');
+      expect(res.message).toMatch(/Reject it/);
+    }
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('an ordinary update is told once and says nothing of papers', async () => {
+    h.user = { id: SUP, role: 'SUPERVISOR', username: 'sup' };
+    db.customerEdit.findUnique.mockResolvedValue(
+      request([{ field: 'customer.notes', before: 'Old note', after: 'Closed Fridays' }], { customer: credit() })
+    );
+    expect((await approve()).ok).toBe(true);
+    expect(notify.notifyUsers.mock.calls.map((c) => c[2].title)).toEqual(['Edit approved']);
+    const approval = audit.writeAudit.mock.calls.map((c) => c[2]).find((r) => r.action === 'APPROVE');
+    expect(approval.after).not.toHaveProperty('papers');
+    expect(tx.attachment.findMany).not.toHaveBeenCalled();
+    expect(tx.attachment.updateMany).not.toHaveBeenCalled();
   });
 });
 

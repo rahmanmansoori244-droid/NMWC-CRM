@@ -138,6 +138,14 @@ import { normalizeTemixCode, temixCodeProblem, temixCodeRefusal } from '@/lib/te
 import { salesmanSubmitGate } from '@/lib/submit-gate';
 import { PRINT_REQUEST_TITLE } from '@/lib/print';
 import { openReturnedIds, RETURNED_CLEARED_REASON } from '@/lib/returned-work';
+import {
+  RENEWED_PAPER_BULK_REFUSED_MESSAGE,
+  carriesRenewedPaper,
+  readRenewedPapers,
+  renewedPapersLabel,
+  type RenewedPaper,
+} from '@/lib/renewed-papers';
+import { applyRenewedPapersInTx, releaseRenewedPaperPages } from '@/lib/renewed-papers-apply';
 import { earlierInRoundText, needsCorrectionBody, roundSendBacks, type SendBack } from '@/lib/request-reasons';
 
 async function requireUser() {
@@ -203,6 +211,47 @@ async function notifySignedFormRequested(
         : `${input.requestName} — approved by the Sales Director. Print the credit application for the salesman to have signed and stamped.`,
       editId: input.editId,
     }
+  );
+}
+
+/**
+ * Owner decisions 2026-12-19: a renewed paper has just gone on file. Its sender is
+ * told in its own words ("your changes are now live" says nothing about a paper).
+ * The Data Stewards and the active Managers of the request's region get an inbox
+ * note: REQUEST_FYI, with the customer and NO request, so it opens the customer,
+ * rings no red bell and is never e-mailed (lib/notification-links.ts,
+ * lib/email/eligibility.ts). Papers are named by kind only: no number, no date.
+ */
+async function notifyRenewedPaperOnFile(
+  tx: Prisma.TransactionClient,
+  input: {
+    editId: string;
+    customer: { id: string; legalName: string; nmwcCode: string };
+    papers: readonly RenewedPaper[];
+    submittedById: string;
+    regionIds: string[];
+  }
+): Promise<void> {
+  const { customer, papers, submittedById } = input;
+  const body = `${customer.legalName} (${customer.nmwcCode}): renewed ${renewedPapersLabel(papers)} ${papers.length > 1 ? 'are' : 'is'} now on file.`;
+  await notifyUsers(tx, [submittedById], {
+    kind: 'EDIT_APPROVED_FINAL',
+    title: 'Renewed paper approved',
+    body,
+    editId: input.editId,
+    customerId: customer.id,
+  });
+  const stewards = await resolveStewardAudience(tx);
+  const managers = await resolveStepAudience(
+    tx,
+    { role: Role.MANAGER, scope: 'REGION_OVERLAP' },
+    { supervisorId: null },
+    input.regionIds
+  );
+  await notifyUsers(
+    tx,
+    [...stewards, ...managers].filter((id) => id !== submittedById),
+    { kind: 'REQUEST_FYI', title: 'Renewed paper on file', body, customerId: customer.id }
   );
 }
 
@@ -1047,13 +1096,14 @@ async function submitEditOnce(
           action: 'UPDATE',
           entityType: 'Customer',
           entityId: customer.id,
-          // SEC-03/09 (3): name the path. (UPDATE, Customer) is written by no other
-          // code path in the app -- an approved change writes (APPROVE, CustomerEdit)
-          // at finalize -- so these rows were already isolable by query. What was
-          // missing is human-readable: a Manager reading /audit saw an empty reason
-          // cell and no hint that no approver had ever seen this change, while every
-          // other deliberate override in this codebase carries one. me.role is the
-          // role held AT THE TIME of the write, which a later join to User cannot
+          // SEC-03/09 (3): name the path. An approved change writes (APPROVE,
+          // CustomerEdit) at finalize, not this row, and the other writers of
+          // (UPDATE, Customer) -- an import, a CR photo attached, a renewed paper put
+          // on file (lib/renewed-papers-apply.ts) -- give a reason of their own. What
+          // was missing is human-readable: a Manager reading /audit saw an empty
+          // reason cell and no hint that no approver had ever seen this change, while
+          // every other deliberate override in this codebase carries one. me.role is
+          // the role held AT THE TIME of the write, which a later join to User cannot
           // recover. The prefix is a stable `reason LIKE 'direct-write:%'` anchor.
           reason: `direct-write: applied by ${me.role} with no approval chain`,
           before: customerBefore as unknown as Prisma.InputJsonValue,
@@ -1314,6 +1364,10 @@ async function saveUpdateDraft(
  * withdraws that from its page (services/creates.ts withdrawCreateAction), which
  * also frees its CR and shop. Serialized per request, so a double tap writes one
  * row; one already answered or cleared answers ok and writes nothing.
+ *
+ * A renewed paper (owner decisions 2026-12-19), a Manager's own too, also gives up
+ * its pages here, in the same transaction: they were kept so that he could send
+ * them again, and now he will not.
  */
 export async function clearReturnedEditAction(input: { editId: string }): SafeAction<{ editId: string }> {
   return runAction(() => clearReturnedEditCore(input));
@@ -1329,7 +1383,14 @@ async function clearReturnedEditCore(input: { editId: string }): Promise<{ editI
   }
   const edit = await prisma.customerEdit.findUnique({
     where: { id: editId },
-    select: { id: true, process: true, state: true, submittedById: true, customerId: true },
+    select: {
+      id: true,
+      process: true,
+      state: true,
+      submittedById: true,
+      customerId: true,
+      attachmentChanges: true,
+    },
   });
   // His own: anyone else's reads as not found.
   if (!edit || edit.submittedById !== me.id) throw new NotFoundError('Request not found.');
@@ -1350,7 +1411,12 @@ async function clearReturnedEditCore(input: { editId: string }): Promise<{ editI
 
   const env = await getAuditEnvelope(me.id);
   const cause = { actorId: me.id, source: src.edit(editId) };
+  const isPaper = carriesRenewedPaper(edit.attachmentChanges);
   const cleared = await withChangeContext(prisma, cause, async (tx) => {
+    // Sending a paper again takes this lock before it moves the pages it keeps to
+    // the new request (services/paper-renewals.ts): whichever is first, the other
+    // sees what it did, and no page is both sent and released.
+    if (isPaper && edit.customerId) await lockCustomerRow(tx, edit.customerId);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`nmwc:returned-clear:${editId}`}, 42))`;
     // Answered since, cleared by a tap a moment ago, or its customer archived:
     // it no longer waits on him, and that is the answer.
@@ -1363,6 +1429,13 @@ async function clearReturnedEditCore(input: { editId: string }): Promise<{ editI
       reason: RETURNED_CLEARED_REASON,
       after: { state: EditState.NEEDS_CORRECTION, cleared: true } as Prisma.InputJsonValue,
     });
+    if (isPaper) {
+      await releaseRenewedPaperPages(tx, env, {
+        editId,
+        now: new Date(),
+        reason: 'page of a sent-back renewed paper that its sender cleared',
+      });
+    }
     return true;
   });
 
@@ -1559,6 +1632,10 @@ export async function approveEditAndGoAction(formData: FormData): SafeAction<voi
   return res;
 }
 
+/** An update of a customer with no change, no evidence and no renewed paper in it. */
+const EMPTY_REQUEST_MESSAGE =
+  'This request changes nothing on the customer, so there is nothing to approve. Reject it, so that it can be sent again.';
+
 async function approveEditCore(formData: FormData) {
   const session = await requireUser();
   const editId = String(formData.get('editId') ?? '');
@@ -1690,6 +1767,14 @@ async function approveEditCore(formData: FormData) {
   ) {
     throw new ValidationError({ decisions: CREDIT_BULK_REFUSED_MESSAGE }, CREDIT_BULK_REFUSED_MESSAGE);
   }
+  // Owner decisions 2026-12-19: nor is a renewed paper, at either step. The approver
+  // compares its new pages with the ones on file, which only its own page shows.
+  if (formData.get(BULK_RUN_FIELD) === '1' && carriesRenewedPaper(edit.attachmentChanges)) {
+    throw new ValidationError(
+      { decisions: RENEWED_PAPER_BULK_REFUSED_MESSAGE },
+      RENEWED_PAPER_BULK_REFUSED_MESSAGE
+    );
+  }
   // Owner decision 2026-10-08: the last step of a new-customer request needs the
   // Temix code the Accountant typed for it, which a bulk approve does not carry.
   if (
@@ -1764,6 +1849,22 @@ async function approveEditCore(formData: FormData) {
   // decide the request means it came back to a step he can decide — "This
   // request changed since you opened it" is the true answer then.)
   assertDecisionView(expected, edit, lostOnEdit(session.id, editId, 'edit.approve'));
+  // Owner decisions 2026-12-19: a renewed paper is an update with no field changes
+  // (lib/renewed-papers.ts); its pages go on file at the last step, below. One that
+  // cannot be read was refused just above. Any OTHER update of a customer that
+  // carries nothing is refused here: its approval would succeed and write nothing,
+  // which is how a paper nobody recognised would be lost. No form sends one, and
+  // Reject still works on it.
+  const paper = readRenewedPapers(edit);
+  if (
+    !isCreate &&
+    edit.target === EditTarget.CUSTOMER &&
+    paper.state !== 'papers' &&
+    storedFieldChanges(edit.fieldChanges).length === 0 &&
+    evidenceIds(edit.attachmentChanges).length === 0
+  ) {
+    throw new ConflictError('EMPTY_REQUEST', EMPTY_REQUEST_MESSAGE);
+  }
 
   // DG-06: one audit envelope for the whole action, captured here — after the
   // authorization gate and outside every transaction below. `session.id` (from
@@ -2205,6 +2306,20 @@ async function approveEditCore(formData: FormData) {
       if (!now || now.deletedAt) {
         throw new NotFoundError('Customer no longer exists (may have been merged or deleted).');
       }
+      // Owner decisions 2026-12-19: a renewed paper goes on file here, under the
+      // customer's lock, or the approval rolls back (lib/renewed-papers-apply.ts).
+      // Everything below decides on field changes, and it has none.
+      const filed =
+        paper.state === 'papers'
+          ? await applyRenewedPapersInTx(tx, {
+              edit,
+              customer: now,
+              papers: paper.papers,
+              expected,
+              env,
+              lost: lostOnEdit(session.id, editId, 'edit.approve'),
+            })
+          : null;
       // Each stored change against that row (lib/edit-approval.ts). One whose
       // field has changed since it was sent — to anything but its own new value
       // — refuses the whole approval: writing it would put an older value back
@@ -2339,21 +2454,33 @@ async function approveEditCore(formData: FormData) {
             converged: classified.converged,
             gateBranchIds: gateBranches && !isStatusOnlyEdit ? gateBranches.map((b) => b.id) : null,
           }),
+          // A renewed paper: per paper, the pages this put on file and the pages they replaced.
+          ...(filed ? { papers: filed } : {}),
         } as unknown as Prisma.InputJsonValue,
       });
       await settleRequestAlerts(tx, { editId, submittedById: edit.submittedById });
-      // A close-shop request (the only BRANCH-target request decided here) is told
-      // in its own words: "your changes are live" does not say the shop is closed.
-      const isCloseRequest = edit.target === EditTarget.BRANCH;
-      await notifyUsers(tx, [edit.submittedById], {
-        kind: 'EDIT_APPROVED_FINAL',
-        title: isCloseRequest ? 'Close-shop request approved' : 'Edit approved',
-        body: isCloseRequest
-          ? `${requestName} — your close-shop request was approved; the branch is now closed.`
-          : `${requestName} — your changes were approved and are now live.`,
-        editId,
-        customerId: edit.customerId ?? undefined,
-      });
+      if (paper.state === 'papers') {
+        await notifyRenewedPaperOnFile(tx, {
+          editId,
+          customer: now,
+          papers: paper.papers,
+          submittedById: edit.submittedById,
+          regionIds: scopeRegionIds,
+        });
+      } else {
+        // A close-shop request (the only BRANCH-target request decided here) is told
+        // in its own words: "your changes are live" does not say the shop is closed.
+        const isCloseRequest = edit.target === EditTarget.BRANCH;
+        await notifyUsers(tx, [edit.submittedById], {
+          kind: 'EDIT_APPROVED_FINAL',
+          title: isCloseRequest ? 'Close-shop request approved' : 'Edit approved',
+          body: isCloseRequest
+            ? `${requestName} — your close-shop request was approved; the branch is now closed.`
+            : `${requestName} — your changes were approved and are now live.`,
+          editId,
+          customerId: edit.customerId ?? undefined,
+        });
+      }
       // Match the CREATE finalize timeout (final-hunt #32): an UPDATE apply can
       // touch up to 10 branches + notifications over a remote DB, and the default
       // 5s interactive-transaction limit was tripping legitimately-sized approvals

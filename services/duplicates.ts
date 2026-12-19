@@ -26,6 +26,8 @@ import { getAuditEnvelope, writeAudit } from '@/lib/audit';
 import { followBranchStatus, NO_STATUS_EVENTS, statusEvents } from '@/lib/customer-status';
 import { notifyUsers, settleRequestAlerts } from '@/lib/notifications';
 import { mergeClosedReason } from '@/lib/request-reasons';
+import { carriesRenewedPaper } from '@/lib/renewed-papers';
+import { releaseRenewedPaperPages } from '@/lib/renewed-papers-apply';
 import {
   pairCandidates,
   parseDismissals,
@@ -358,7 +360,7 @@ async function mergeCustomersCore(formData: FormData): Promise<{ winnerId: strin
       // by this claim's own stamp, so a decision racing it is never counted here.
       const autoClosed = await tx.customerEdit.findMany({
         where: { customerId: loser.id, state: EditState.REJECTED, reviewedAt: mergedAt, reviewedById: session.id },
-        select: { id: true, submittedById: true },
+        select: { id: true, submittedById: true, attachmentChanges: true },
       });
       for (const e of autoClosed) {
         // Gap 8: each request the merge closed has its own REJECT row, as any
@@ -375,6 +377,15 @@ async function mergeCustomersCore(formData: FormData): Promise<{ winnerId: strin
             winnerId: winner.id,
           } as Prisma.InputJsonValue,
         });
+        // Owner decisions 2026-12-19: the new pages of a renewed paper closed here will
+        // never go on file. They are on no customer, so nothing below moves them.
+        if (carriesRenewedPaper(e.attachmentChanges)) {
+          await releaseRenewedPaperPages(tx, env, {
+            editId: e.id,
+            now: mergedAt,
+            reason: `page of a renewed paper closed by a merge: ${loser.nmwcCode} into ${winner.nmwcCode}`,
+          });
+        }
         await settleRequestAlerts(tx, { editId: e.id, submittedById: e.submittedById });
         await notifyUsers(tx, [e.submittedById], {
           kind: 'EDIT_NEEDS_CORRECTION',

@@ -57,6 +57,10 @@ export const BULK_DECISION_LIMIT_MESSAGE = `At most ${BULK_DECISION_LIMIT} reque
  * approved or rejected on its own page; the server also refuses it inside a bulk
  * approve (approveEditCore, BULK_RUN_FIELD). The server does not refuse it inside
  * a bulk REJECT: a rejection grants nothing.
+ *
+ * A renewed paper is kept out of bulk approval the same way, at every step, and may
+ * be rejected in bulk (owner decisions 2026-12-19). Its message is with the rest of
+ * its words: lib/renewed-papers.ts RENEWED_PAPER_BULK_REFUSED_MESSAGE.
  */
 export const CREDIT_BULK_REFUSED_MESSAGE =
   'Credit applications are approved one at a time: open it, check the documents and the figures, then approve it there.';
