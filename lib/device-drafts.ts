@@ -1,10 +1,12 @@
 /**
  * The form copies kept in this browser's localStorage, per user (UXI-002): the
  * enrichment form's `nmwc:draft:<userId>:<customerId>` (EnrichmentForm), the
- * new-customer form's `nmwc:create:<userId>:<editId|new>` (CreateCustomerForm)
- * and the signed-application pages' `nmwc:create:<userId>:signed:<editId>`
- * (SignedFormUpload). Each key names the user and the form it belongs to, so one
- * salesman's copy, or one customer's, is never shown in another's form.
+ * new-customer form's `nmwc:create:<userId>:<editId|new>` (CreateCustomerForm),
+ * the signed-application pages' `nmwc:create:<userId>:signed:<editId>`
+ * (SignedFormUpload) and the renewed credit papers'
+ * `nmwc:create:<userId>:papers:<customerId>:<editId|new>` (RenewPapersForm). Each key
+ * names the user and the form it belongs to, so one salesman's copy, or one
+ * customer's, is never shown in another's form.
  *
  * Launch review (a shared or lost phone): they hold customer names, phones,
  * contacts and addresses, and nothing removed them at Sign out. The next person
@@ -72,6 +74,19 @@ export function signedFormDraftKey(userId: string, editId: string): string {
   return `nmwc:create:${userId}:signed:${editId}`;
 }
 
+/**
+ * The renewed-papers form's key: per customer, and per sent-back request he corrects,
+ * so what he takes on one form is never put into another. Under the new-customer prefix
+ * too: Sign out counts it and clears it.
+ */
+export function paperPagesDraftKey(
+  userId: string,
+  customerId: string,
+  returnedEditId: string | null
+): string {
+  return `nmwc:create:${userId}:papers:${customerId}:${returnedEditId ?? 'new'}`;
+}
+
 function ownKeys(userId: string): string[] {
   if (!userId) return [];
   const mine = DEVICE_DRAFT_PREFIXES.map((p) => `${p}${userId}:`);
@@ -105,7 +120,8 @@ function holdsUnsentWork(key: string): boolean {
       const changed = draftChangedPaths(copy);
       return changed === null || changed.length > 0;
     }
-    // The new-customer form, and the signed-application pages.
+    // The new-customer form, the signed-application pages and the renewed papers: the
+    // last two keep a copy only while something on it is unsent.
     const slot = key.split(':').slice(3).join(':');
     return createCopyHoldsWork(slot, window.localStorage.getItem(key));
   } catch {

@@ -14,6 +14,7 @@ import {
   deviceDraftExpired,
   draftAgeText,
   onRequestClosed,
+  paperPagesDraftKey,
   signedFormDraftKey,
   sweepExpiredDeviceDrafts,
 } from '@/lib/device-drafts';
@@ -217,8 +218,22 @@ describe('the keys: each names the user and the form it belongs to', () => {
     expect(signedFormDraftKey('u1', 'ckedit2')).not.toBe(signedFormDraftKey('u1', 'ckedit1'));
   });
 
+  it('renewed credit papers: per customer, and per sent-back request he corrects', () => {
+    expect(paperPagesDraftKey('u1', 'c1', null)).toBe('nmwc:create:u1:papers:c1:new');
+    expect(paperPagesDraftKey('u1', 'c1', 'ckedit1')).toBe('nmwc:create:u1:papers:c1:ckedit1');
+    expect(paperPagesDraftKey('u1', 'c2', null)).not.toBe(paperPagesDraftKey('u1', 'c1', null));
+    // Never the new-customer form's one slot: a list of pages is no form of his.
+    expect(paperPagesDraftKey('u1', 'c1', null)).not.toBe(createDraftKey('u1', null));
+  });
+
   it('all under the prefixes Sign out clears', () => {
-    for (const k of [createDraftKey('u1', null), createDraftKey('u1', 'e'), signedFormDraftKey('u1', 'e')]) {
+    for (const k of [
+      createDraftKey('u1', null),
+      createDraftKey('u1', 'e'),
+      signedFormDraftKey('u1', 'e'),
+      paperPagesDraftKey('u1', 'c1', null),
+      paperPagesDraftKey('u1', 'c1', 'e'),
+    ]) {
       expect(DEVICE_DRAFT_PREFIXES.some((p) => k.startsWith(`${p}u1:`)), k).toBe(true);
     }
   });

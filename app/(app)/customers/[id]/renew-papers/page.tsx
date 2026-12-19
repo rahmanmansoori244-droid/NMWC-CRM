@@ -25,9 +25,10 @@ import { collectMissingMandatory } from '@/lib/mandatory-gate';
 import {
   RENEWED_PAPER_NOT_CREDIT_MESSAGE,
   readRenewedPapers,
+  renewedPaperIds,
   type RenewedPaper,
 } from '@/lib/renewed-papers';
-import { renewedPaperPages } from '@/lib/renewed-papers-db';
+import { renewedPaperPages, renewedPaperWhere } from '@/lib/renewed-papers-db';
 import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
 import { RETENTION_RULES, retentionCutoff } from '@/lib/retention-rules';
 import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
@@ -52,6 +53,31 @@ const BANNER_LINK =
 
 /** Owner rule 9: how long the pages of a request that was sent back are kept for him. */
 const PAGES_KEPT = RETENTION_RULES['photo-detached-30d'];
+
+/**
+ * Every page of a renewed paper he has ever sent for this customer, whatever became of
+ * it, from the requests themselves: the form does not put one back as unsent work from
+ * what his phone still lists. The ones he sent, and not the ones he has yet to send:
+ * Back shows this page as it was first loaded, and a list of unsent pages from then
+ * would miss every one he took since.
+ */
+async function pagesSent(userId: string, customerId: string): Promise<string[]> {
+  const requests = await prisma.customerEdit.findMany({
+    where: { customerId, submittedById: userId, ...renewedPaperWhere },
+    select: {
+      process: true,
+      target: true,
+      branchId: true,
+      isReactivation: true,
+      fieldChanges: true,
+      attachmentChanges: true,
+    },
+  });
+  return requests.flatMap((e) => {
+    const read = readRenewedPapers(e);
+    return read.state === 'papers' ? renewedPaperIds(read.papers) : [];
+  });
+}
 
 const pageCount = (papers: readonly RenewedPaper[]) =>
   papers.reduce((n, p) => n + p.attachmentIds.length, 0);
@@ -337,9 +363,11 @@ export default async function RenewPapersPage({
         <RenewPapersForm
           // A new form when he goes between the pages he sent and an empty one.
           key={fillIn ? `returned:${returned.id}` : 'new'}
+          sessionUserId={userId}
           customerId={customer.id}
           onFile={CREDIT_DOCUMENT_KINDS.filter((kind) => filed.some((a) => a.kind === kind))}
           byManager={!isSalesman}
+          sentPages={await pagesSent(userId, customer.id)}
           returned={fillIn ? { id: returned.id, papers: kept } : undefined}
         />
       ) : (

@@ -19,6 +19,7 @@
 import { useState, useTransition } from 'react';
 import { clearReturnedEditAction } from '@/services/edits';
 import { ConfirmModal } from '@/components/nmwc/ConfirmModal';
+import { announceRequestClosed } from '@/lib/device-drafts';
 import { hardReplace } from '@/lib/navigate';
 
 export function ClearReturned({ editId, then, paper = false }: { editId: string; then: string; paper?: boolean }) {
@@ -36,6 +37,8 @@ export function ClearReturned({ editId, then, paper = false }: { editId: string;
           setError(res.message);
           return;
         }
+        // The form beside it, where there is one (renew-papers), drops what it kept of it on the phone.
+        announceRequestClosed(editId);
         // A document load: Today, Work and this list must not come from the router cache.
         hardReplace(then);
       } catch {

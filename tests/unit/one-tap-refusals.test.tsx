@@ -8,7 +8,7 @@
  * The real components, with their server actions mocked to what runAction returns.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({ withdraw: vi.fn(), clear: vi.fn(), archive: vi.fn(), replace: vi.fn() }));
 vi.mock('@/services/creates', () => ({ withdrawCreateAction: h.withdraw }));
@@ -20,6 +20,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: h.replace, refr
 import { WithdrawRequest } from '@/app/(app)/customers/new/WithdrawRequest';
 import { ClearReturned } from '@/app/(app)/rejected/ClearReturned';
 import { ArchiveCustomerButton } from '@/app/(app)/customers/[id]/ArchiveCustomerButton';
+import { onRequestClosed } from '@/lib/device-drafts';
+import { hardReplace } from '@/lib/navigate';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -55,6 +57,28 @@ describe('a refused one-tap decision is read out', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
     confirm();
     expect((await screen.findByRole('alert')).textContent).toBe('This request is no longer waiting on you.');
+  });
+
+  // A renewed credit paper is cleared beside the form that corrects it, which keeps a
+  // list of its pages on the phone until this says the request is closed.
+  it('a cleared one is announced before the page leaves; a refused one is not', async () => {
+    const closed: string[] = [];
+    const off = onRequestClosed('e1', () => closed.push(`e1, ${vi.mocked(hardReplace).mock.calls.length} loads`));
+    const clearIt = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+      confirm();
+    };
+    h.clear.mockResolvedValue({ ok: false, code: 'STATE_CHANGED', message: 'This request is no longer waiting on you.' });
+    const view = render(<ClearReturned editId="e1" then="/customers/c1" paper />);
+    clearIt();
+    await screen.findByRole('alert');
+    expect(closed).toEqual([]);
+    h.clear.mockResolvedValue({ ok: true, data: { editId: 'e1' } });
+    clearIt();
+    await waitFor(() => expect(hardReplace).toHaveBeenCalledWith('/customers/c1'));
+    expect(closed).toEqual(['e1, 0 loads']);
+    view.unmount();
+    off();
   });
 
   it('Archive', async () => {

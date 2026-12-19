@@ -61,6 +61,7 @@ export function CreditDocumentSlots({
   locked,
   error,
   onBusyChange,
+  onUnsentChange,
 }: {
   /** The caption's id: it names the group, and `${id}-error` describes it. */
   id: string;
@@ -80,6 +81,8 @@ export function CreditDocumentSlots({
   locked: boolean;
   error?: string;
   onBusyChange: (busy: boolean) => void;
+  /** A page's photo that did not get on, and the way to leave it out (PhotoCaptureSlot). */
+  onUnsentChange?: (unsent: boolean) => void;
 }) {
   return (
     <div {...groupNamedBy(id, error)}>
@@ -103,6 +106,7 @@ export function CreditDocumentSlots({
               onPagesChange((g) => replacePage(g, pid, p?.attachmentId ?? null));
             }}
             onBusyChange={onBusyChange}
+            onUnsentChange={onUnsentChange}
           />
         ))}
         {!readOnly && allowNew && pages.ids.length < max && (
@@ -115,6 +119,7 @@ export function CreditDocumentSlots({
               if (next) onPagesChange((g) => addPage(g, next));
             }}
             onBusyChange={onBusyChange}
+            onUnsentChange={onUnsentChange}
             disabled={locked}
           />
         )}

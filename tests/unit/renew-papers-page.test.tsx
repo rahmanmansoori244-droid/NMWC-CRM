@@ -269,6 +269,7 @@ const theForm = () => screen.queryByRole('button', { name: /Submit for approval/
 const link = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
 
 beforeEach(() => {
+  window.localStorage.clear();
   asSalesman();
   h.customers = [customer()];
   h.edits = [];
@@ -755,6 +756,65 @@ describe('a paper that was sent back', () => {
     expect(screen.getByText(/^Sent back to you by Manager Muna/)).toBeTruthy();
     expect(screen.getByText(RENEWED_PAPER_NOT_CREDIT_MESSAGE)).toBeTruthy();
     expect(h.cleared).toHaveLength(1);
+  });
+});
+
+describe('the pages his phone kept', () => {
+  const keep = (key: string, papers: unknown[]) =>
+    window.localStorage.setItem(key, JSON.stringify({ v: 1, savedAt: Date.now(), papers }));
+  const slots = () => screen.queryAllByTestId('slot').map((s) => s.textContent);
+  const NEW = 'nmwc:create:u-sales:papers:c1:new';
+
+  it('are put back on his form for this customer, and only the ones he has not sent for it', async () => {
+    h.edits = [
+      // Approved since: i1 and i2 went with it.
+      request({
+        id: 'e-old',
+        state: 'APPROVED',
+        submittedById: 'u-sales',
+        attachmentChanges: renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: ['i1', 'i2'] }]),
+      }),
+      // An ordinary change of his, and another salesman's paper: neither names a page of his.
+      request({ id: 'e-plain', state: 'APPROVED', submittedById: 'u-sales', attachmentChanges: [] }),
+      request({
+        id: 'e-theirs',
+        state: 'APPROVED',
+        attachmentChanges: renewedPaperEntries([{ kind: 'TAX_CARD', attachmentIds: ['t9'] }]),
+      }),
+    ];
+    keep(NEW, [
+      { kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2', 'i3'] },
+      { kind: 'TAX_CARD', chosen: true, ids: ['t1'] },
+    ]);
+    await open();
+    expect(slots()).toEqual(['i3', 'empty', 't1', 'empty']);
+    expect(screen.getByText(/^Restored 2 pages .* 2 more were sent since and are not here\./)).toBeTruthy();
+  });
+
+  it('for the request he corrects: its own pages while it holds them, and what he added', async () => {
+    h.edits = [sentBack()];
+    h.files = itsPages().filter((f) => f.id !== 'i2');
+    h.returnedIds = ['e-back'];
+    h.toSend = { 'e-back': ['ID_CARD', 'TAX_CARD'] };
+    keep('nmwc:create:u-sales:papers:c1:e-back', [
+      { kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2', 'i3'] },
+      { kind: 'TAX_CARD', chosen: true, ids: ['t1'] },
+    ]);
+    await open('e-back');
+    // i2 was removed from the request since, so it cannot be sent.
+    expect(slots()).toEqual(['i1', 'i3', 'empty', 't1', 'empty']);
+    cleanup();
+    // The empty form is another one: what he added there is not mixed in.
+    await open();
+    expect(slots()).toEqual([]);
+  });
+
+  it('are his: another user of the phone does not get them', async () => {
+    keep(NEW, [{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    asManager();
+    await open();
+    expect(slots()).toEqual([]);
+    expect(window.localStorage.getItem(NEW)).not.toBeNull();
   });
 });
 
