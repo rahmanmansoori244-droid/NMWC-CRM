@@ -7,8 +7,10 @@ import { PageHeader } from '@/components/nmwc/PageHeader';
 import { EmptyState } from '@/components/nmwc/EmptyState';
 import Link from 'next/link';
 import { inIdOrder, openReturnedIds } from '@/lib/returned-work';
+import { carriesRenewedPaper } from '@/lib/renewed-papers';
 import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
 import { EarlierSendBacks, atStepText } from '@/components/nmwc/SendBackTrail';
+import { papersOf } from '../customers/[id]/renew-papers/words';
 import { ClearReturned } from './ClearReturned';
 
 export const metadata = { title: 'Needs correction · NMWC' };
@@ -38,8 +40,13 @@ export default async function RejectedPage() {
           },
         });
   // Each row stands sent back (lib/returned-work.ts reads only those): its
-  // latest send-back, and the ones before it in the same round.
-  const items = inIdOrder(ids, rows).map((e) => ({ e, ...sentBackTrail(e, e.steps) }));
+  // latest send-back, and the ones before it in the same round. A renewed credit
+  // paper (owner decisions 2026-12-19) is named, and is sent again on its own form.
+  const items = inIdOrder(ids, rows).map((e) => ({
+    e,
+    isPaper: carriesRenewedPaper(e.attachmentChanges),
+    ...sentBackTrail(e, e.steps),
+  }));
 
   return (
     <main>
@@ -55,7 +62,7 @@ export default async function RejectedPage() {
         ) : (
           // grid-cols-1: one column no wider than the phone, whatever a card holds.
           <ul className="grid grid-cols-1 gap-3">
-            {items.map(({ e, latest, earlier }) => (
+            {items.map(({ e, isPaper, latest, earlier }) => (
               <li key={e.id} className="rounded-lg bg-white shadow-sm ring-1 ring-slate-200 hover:shadow-md">
                 <Link
                   // A sent-back update opens on the edit form, with the reason and
@@ -63,9 +70,11 @@ export default async function RejectedPage() {
                   href={
                     e.process === 'CREATE'
                       ? `/customers/new?edit=${e.id}`
-                      : e.target === 'CUSTOMER' && !e.isReactivation
-                        ? `/customers/${e.customerId}/edit?returned=${e.id}`
-                        : `/customers/${e.customerId}`
+                      : isPaper
+                        ? `/customers/${e.customerId}/renew-papers?returned=${e.id}`
+                        : e.target === 'CUSTOMER' && !e.isReactivation
+                          ? `/customers/${e.customerId}/edit?returned=${e.id}`
+                          : `/customers/${e.customerId}`
                   }
                   className="block p-4"
                 >
@@ -75,6 +84,7 @@ export default async function RejectedPage() {
                   <p className="text-xs text-slate-500">
                     {e.process === 'CREATE' ? 'New customer request' : e.customer?.nmwcCode}
                   </p>
+                  {isPaper && <p className="text-xs text-slate-500">Renewed paper: {papersOf(e)}</p>}
                   <p className="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 ring-1 ring-amber-200 [overflow-wrap:anywhere]">
                     {latest.reason ?? 'Needs correction'}
                   </p>
@@ -96,7 +106,7 @@ export default async function RejectedPage() {
                     new-customer request is withdrawn from its own page instead. */}
                 {e.process !== 'CREATE' && (
                   <div className="px-4 pb-3">
-                    <ClearReturned editId={e.id} then="/rejected" />
+                    <ClearReturned paper={isPaper} editId={e.id} then="/rejected" />
                   </div>
                 )}
               </li>

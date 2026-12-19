@@ -14,7 +14,7 @@ import { BranchStatusActions } from '@/components/nmwc/BranchStatusActions';
 import { LocationLinks, PhoneLink } from '@/components/nmwc/ContactLinks';
 import { activityLine } from './activity';
 import { openReturnedIds } from '@/lib/returned-work';
-import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
+import { DECISION_TRAIL, sentBackTrail, type SendBack } from '@/lib/request-reasons';
 import { atStepText } from '@/components/nmwc/SendBackTrail';
 import { omanWhen } from '@/lib/submission';
 import { ArchiveCustomerButton } from './ArchiveCustomerButton';
@@ -142,27 +142,37 @@ export default async function CustomerProfilePage({
     session.user.role === Role.STEWARD ||
     session.user.role === Role.MANAGER;
 
+  // Owner decisions 2026-12-19: the route's salesman or a Manager of the region
+  // sends renewed credit papers, of a customer on credit only. The scope is the one
+  // checked above; the form checks it all again (./renew-papers).
+  const sendsPapers = session.user.role === Role.SALESMAN || session.user.role === Role.MANAGER;
+
   // Launch fix: his update of this customer that was sent back and still waits
   // on him. His "Correction" notification opens this page, which said nothing
-  // of why; the reason and the way to fix it are on the edit form.
-  const [returnedId] =
-    session.user.role === Role.SALESMAN
-      ? await openReturnedIds(prisma, session.user.id, { customerId: customer.id, updatesOnly: true, take: 1 })
-      : [];
-  const returned = returnedId
-    ? await prisma.customerEdit.findUnique({
-        where: { id: returnedId },
-        select: {
-          cycle: true,
-          decisionReason: true,
-          reviewedAt: true,
-          reviewedBy: { select: { fullName: true } },
-          // Finding 18: who, at which step and why, from the decision row.
-          steps: DECISION_TRAIL,
-        },
-      })
-    : null;
-  const sentBack = returned ? sentBackTrail(returned, returned.steps).latest : null;
+  // of why; the reason and the way to fix it are on the edit form. A renewed
+  // paper that was sent back, a Manager's own too, is told the same way and is
+  // fixed on its own form.
+  const sentBackOf = async (only: { updatesOnly: true } | { papersOnly: true }) => {
+    const [editId] = await openReturnedIds(prisma, session.user.id, { customerId: customer.id, ...only, take: 1 });
+    const edit = editId
+      ? await prisma.customerEdit.findUnique({
+          where: { id: editId },
+          select: {
+            cycle: true,
+            decisionReason: true,
+            reviewedAt: true,
+            reviewedBy: { select: { fullName: true } },
+            // Finding 18: who, at which step and why, from the decision row.
+            steps: DECISION_TRAIL,
+          },
+        })
+      : null;
+    return editId && edit ? { editId, sentBack: sentBackTrail(edit, edit.steps).latest } : null;
+  };
+  const [returnedUpdate, returnedPaper] = await Promise.all([
+    session.user.role === Role.SALESMAN ? sentBackOf({ updatesOnly: true }) : null,
+    sendsPapers ? sentBackOf({ papersOnly: true }) : null,
+  ]);
 
   // Large-customer photos (lib/photo-pacing.ts): more than 40 photos on the
   // page load through the tab's paced queue; 40 or fewer render as before.
@@ -224,24 +234,25 @@ export default async function CustomerProfilePage({
         }
       />
 
-      {returnedId && sentBack && (
-        <div className="mx-4 mt-4 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200 [overflow-wrap:anywhere] sm:mx-6">
-          <p>
-            <strong className="font-semibold">
-              Your changes were sent back
-              {sentBack.by ? ` by ${sentBack.by}` : ''}
-              {sentBack.at ? `, ${omanWhen(sentBack.at)}` : ''}:
-            </strong>{' '}
-            {sentBack.reason ?? 'Needs correction.'}
-          </p>
-          {atStepText(sentBack) && <p className="mt-1">{atStepText(sentBack)}.</p>}
+      {returnedUpdate && (
+        <SentBackBanner what="Your changes were" sentBack={returnedUpdate.sentBack}>
           <Link
-            href={`/customers/${customer.id}/edit?returned=${returnedId}`}
+            href={`/customers/${customer.id}/edit?returned=${returnedUpdate.editId}`}
             className="mt-1 inline-flex min-h-11 items-center font-medium underline underline-offset-2"
           >
             Open the form to fix it
           </Link>
-        </div>
+        </SentBackBanner>
+      )}
+      {returnedPaper && (
+        <SentBackBanner what="Your renewed paper was" sentBack={returnedPaper.sentBack}>
+          <Link
+            href={`/customers/${customer.id}/renew-papers?returned=${returnedPaper.editId}`}
+            className="mt-1 inline-flex min-h-11 items-center font-medium underline underline-offset-2"
+          >
+            Open the form to fix it
+          </Link>
+        </SentBackBanner>
       )}
 
       <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-2">
@@ -262,6 +273,22 @@ export default async function CustomerProfilePage({
             mono={!!customer.temixCode}
           />
           <Row label="Payment terms" value={customer.paymentTerms} />
+          {/* The way to the form and nothing about the papers: showing them, or
+              their dates, here is not decided. */}
+          {sendsPapers && customer.paymentTerms === 'CREDIT' && (
+            <Row
+              label="Credit papers"
+              value={
+                <Link
+                  href={`/customers/${customer.id}/renew-papers`}
+                  // 44px to tap, in a row no taller than its neighbours.
+                  className="-my-2.5 inline-flex min-h-11 items-center font-medium text-brand-700 underline underline-offset-2 hover:text-brand-800"
+                >
+                  Renew credit papers
+                </Link>
+              }
+            />
+          )}
           <Row label="CR number" value={customer.crNumber ?? '—'} mono />
           <Row label="Notes" value={customer.notes ?? '—'} />
           <PhotoRow label="CR document" photo={customer.crPhoto} mode={photoMode} />
@@ -394,6 +421,32 @@ export default async function CustomerProfilePage({
         )}
       </div>
     </main>
+  );
+}
+
+/** Why a request of his came back, and the way to the form that sends it again. */
+function SentBackBanner({
+  what,
+  sentBack,
+  children,
+}: {
+  what: string;
+  sentBack: SendBack;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mx-4 mt-4 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200 [overflow-wrap:anywhere] sm:mx-6">
+      <p>
+        <strong className="font-semibold">
+          {what} sent back
+          {sentBack.by ? ` by ${sentBack.by}` : ''}
+          {sentBack.at ? `, ${omanWhen(sentBack.at)}` : ''}:
+        </strong>{' '}
+        {sentBack.reason ?? 'Needs correction.'}
+      </p>
+      {atStepText(sentBack) && <p className="mt-1">{atStepText(sentBack)}.</p>}
+      {children}
+    </div>
   );
 }
 

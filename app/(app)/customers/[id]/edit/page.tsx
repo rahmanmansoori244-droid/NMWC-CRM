@@ -270,6 +270,12 @@ export default async function EditCustomerPage({
           {pendingIsMine ? (
             // Names what is waiting: his pending close is not "your changes".
             ownPendingBanner(pending)
+          ) : requestKindOf(pending) === 'paper' ? (
+            // Owner decisions 2026-12-19: not the supervisor's to decide, and no change to look for.
+            <>
+              A renewed credit paper of this customer, sent by {pending.submittedBy.fullName}, is
+              waiting for approval. You can save drafts but cannot submit until it is decided.
+            </>
           ) : (
             <>
               A submission is already pending review (by {pending.submittedBy.fullName}). You can

@@ -48,7 +48,11 @@ vi.mock('next/link', () => ({
 }));
 vi.mock('@/lib/returned-work', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/returned-work')>()),
-  openReturnedIds: vi.fn(async () => h.openIds),
+  // Every request here is a change of the customer: a renewed paper's list is its
+  // own (owner decisions 2026-12-19; renewed-papers-sender-pages.test.tsx).
+  openReturnedIds: vi.fn(async (_db: unknown, _userId: string, opts?: { papersOnly?: boolean }) =>
+    opts?.papersOnly ? [] : h.openIds
+  ),
 }));
 vi.mock('@/lib/access', () => ({
   loadScope: async () => ({ ownedRouteId: 'r1', teamRouteIds: [], managedRegionIds: [] }),

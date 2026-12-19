@@ -79,6 +79,8 @@ vi.mock('@/lib/db', () => ({
     customer: { findFirst: async () => db.customer },
     customerEdit: { findUnique: async () => db.edit },
     branch: { findMany: async () => db.branches },
+    // lib/returned-work.ts openReturnedIds: no renewed paper of his was sent back.
+    $queryRaw: async () => [],
     attachment: { findMany: async () => [] },
     channel: { findMany: async () => [] },
     subChannel: { findMany: async () => [] },

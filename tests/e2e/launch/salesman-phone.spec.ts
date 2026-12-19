@@ -803,7 +803,7 @@ test.describe('salesman phone: no route, a switched-off route, 201 visits (SM-TO
       page
         .locator('main')
         .getByText(
-          'Your route is inactive — ask your supervisor. Until it is active again, you cannot submit an enrichment, add or remove photos, mark a shop closed, request a reactivation or register a new customer. An enrichment you start stays saved on this phone.',
+          'Your route is inactive — ask your supervisor. Until it is active again, you cannot submit an enrichment, add or remove photos, send a renewed credit paper, mark a shop closed, request a reactivation or register a new customer. An enrichment you start stays saved on this phone.',
           { exact: true }
         )
     ).toBeVisible();

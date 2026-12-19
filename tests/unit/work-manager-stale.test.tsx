@@ -6,6 +6,9 @@
  * request about another region's branch of a shared customer, and requests at
  * the Accountant's or the GM's step, which he cannot decide.
  * The queue's rows against Postgres: tests/integration/scope-gate.test.ts.
+ *
+ * The renewed credit papers he sent himself are read beside it, whatever his
+ * regions (owner decisions 2026-12-19): renewed-papers-sender-pages.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
@@ -19,6 +22,8 @@ const h = vi.hoisted(() => ({
   printRows: [] as Array<Record<string, unknown>>,
   role: 'MANAGER',
   findManyArgs: [] as Array<{ where: Record<string, unknown> }>,
+  /** The reads of his own requests: the renewed papers he sent. */
+  ownArgs: [] as Array<{ where: Record<string, unknown> }>,
   printArgs: [] as Array<{ where: Record<string, unknown> }>,
   queueCalls: [] as unknown[][],
 }));
@@ -56,6 +61,10 @@ vi.mock('@/lib/db', () => ({
           h.printArgs.push(args);
           return h.printRows;
         }
+        if (h.role === 'MANAGER' && args.where.submittedById) {
+          h.ownArgs.push(args);
+          return [];
+        }
         h.findManyArgs.push(args);
         return h.rows;
       },
@@ -87,6 +96,7 @@ beforeEach(() => {
   h.printRows = [];
   h.role = 'MANAGER';
   h.findManyArgs = [];
+  h.ownArgs = [];
   h.printArgs = [];
   h.queueCalls = [];
 });
@@ -117,12 +127,14 @@ describe('Work, for a Manager: stale approvals', () => {
     expect(screen.getByText('Bahja Stores').closest('a')!.getAttribute('href')).toBe('/reactivations');
   });
 
-  it('no regions: nothing is read and nothing listed (fail-closed)', async () => {
+  it('no regions: nothing of anybody else is read and nothing listed (fail-closed)', async () => {
     h.regions = [];
     await renderWork();
     expect(h.queueCalls).toEqual([]);
     expect(h.findManyArgs).toEqual([]);
     expect(h.printArgs).toEqual([]);
+    // Only what he sent himself.
+    expect(h.ownArgs.map((a) => a.where.submittedById)).toEqual(['u-mgr']);
     expect(screen.getByText('All clear')).toBeTruthy();
   });
 });

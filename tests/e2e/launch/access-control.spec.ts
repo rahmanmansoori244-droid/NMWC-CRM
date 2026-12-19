@@ -316,6 +316,7 @@ async function buildMatrixWorld(tag: string): Promise<MatrixFixture> {
 function matrixPages(fx: MatrixFixture): MatrixPage[] {
   const full = fx.world.customer('FULL');
   const profile = `/customers/${full.id}`;
+  const onCredit = fx.world.customer('CRED');
   const admin: Role[] = ['MANAGER', 'STEWARD'];
   const approvers: Role[] = ['SUPERVISOR', 'MANAGER', 'ACCOUNTANT', 'FINANCE_MANAGER', 'GM', 'SALES_DIRECTOR'];
   const people = [fx.world.user('ACC2').username];
@@ -333,6 +334,14 @@ function matrixPages(fx: MatrixFixture): MatrixPage[] {
       allow: ['SALESMAN', 'MANAGER', 'STEWARD'],
       heading: full.legalName,
       refusedTo: { path: profile, heading: full.legalName },
+    },
+    {
+      // Owner decisions 2026-12-19: a credit customer's renewed papers come from its route's salesman
+      // or a Manager of the region, and from nobody else, not even the Steward.
+      path: `/customers/${onCredit.id}/renew-papers`,
+      allow: ['SALESMAN', 'MANAGER'],
+      heading: onCredit.legalName,
+      refusedTo: { path: `/customers/${onCredit.id}`, heading: onCredit.legalName },
     },
     { path: '/work', allow: 'all', heading: 'Work items' },
     { path: '/rejected', allow: ['SALESMAN'], heading: 'Needs correction', refusedTo: { path: '/work', heading: 'Work items' } },

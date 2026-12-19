@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { omanDate } from '@/lib/tz';
-import { Role } from '@prisma/client';
+import { Role, type Prisma } from '@prisma/client';
 import { OPEN_PROBLEM_ROW, WORK_BATCH_ROWS } from '@/lib/import-rows-view';
 import { batchAgeText, stagedBatchExpired, stagedLoadExpired } from '@/lib/import-batch-guard';
 import { batchLoadHistory } from '@/lib/import-master-lookup';
@@ -13,11 +13,16 @@ import Link from 'next/link';
 import { StatusBadge } from '@/components/nmwc/StatusBadge';
 import { inIdOrder, openReturnedIds } from '@/lib/returned-work';
 import { managerQueueWhere, SUPERVISOR_STEP_OR } from '@/lib/manager-queue';
+import { accountantQueueWhere } from '@/lib/accountant-queue';
+import { carriesRenewedPaper, type RenewedPaperEdit } from '@/lib/renewed-papers';
+import { renewedPaperWhere } from '@/lib/renewed-papers-db';
 import { stepName } from '@/lib/approval-chains';
 import { omanDateTime } from '@/lib/tz';
 import { DECISION_TRAIL, earlierCountText, sentBackTrail } from '@/lib/request-reasons';
 import { stalledDailyLoadItem, stalledDailyLoadWhere } from '@/lib/temix-daily-apply';
 import { loadPilotWaiting } from '@/lib/temix-daily-check-load';
+import { paperWaitsFor, papersOf } from '../customers/[id]/renew-papers/words';
+import { ClearReturned } from '../rejected/ClearReturned';
 
 export const metadata = { title: 'Work items · NMWC' };
 
@@ -26,6 +31,7 @@ type WorkHref = Route<
   | `/approvals/${string}`
   | `/customers/${string}`
   | `/customers/${string}/edit`
+  | `/customers/${string}/renew-papers`
   | `/import/${string}`
   | `/temix-daily/${string}`
 >;
@@ -35,7 +41,7 @@ type WorkHref = Route<
  * (pendingRole SALESMAN — held there only), within `where`: the credit
  * application is printed for the salesman to have signed and stamped.
  */
-async function creditApplicationsToPrint(where: import('@prisma/client').Prisma.CustomerEditWhereInput) {
+async function creditApplicationsToPrint(where: Prisma.CustomerEditWhereInput) {
   return prisma.customerEdit.findMany({
     where: { ...where, state: 'SUBMITTED', process: 'CREATE', pendingRole: Role.SALESMAN },
     select: {
@@ -62,6 +68,68 @@ function printItems(rows: Awaited<ReturnType<typeof creditApplicationsToPrint>>)
   }));
 }
 
+/** What a row for one of his own requests is read with. */
+const OWN_REQUEST = {
+  customer: { select: { id: true, legalName: true, nmwcCode: true } },
+  customerDraft: { select: { legalName: true } },
+} as const satisfies Prisma.CustomerEditInclude;
+type OwnRequest = Prisma.CustomerEditGetPayload<{ include: typeof OWN_REQUEST }>;
+type ReturnedRequest = Prisma.CustomerEditGetPayload<{
+  include: typeof OWN_REQUEST & { steps: typeof DECISION_TRAIL };
+}>;
+
+const ownTitle = (e: Pick<OwnRequest, 'customer' | 'customerDraft'>) =>
+  e.customer?.legalName ?? e.customerDraft?.legalName ?? '—';
+
+/**
+ * Finding 18: with each one's decisions, so the row says the LATEST reason of its
+ * round and how many came before it (the full list is on /rejected, and on a
+ * renewed paper's form).
+ */
+const whyReturned = (e: ReturnedRequest) => {
+  const { latest, earlier } = sentBackTrail(e, e.steps);
+  return [latest.reason ?? 'Needs correction', earlierCountText(earlier.length)].filter(Boolean).join(' · ');
+};
+
+/** His sent-back requests still waiting on him, latest first (lib/returned-work.ts). */
+async function returnedRequests(ids: string[]): Promise<ReturnedRequest[]> {
+  if (ids.length === 0) return [];
+  const rows = await prisma.customerEdit.findMany({
+    where: { id: { in: ids } },
+    include: { ...OWN_REQUEST, steps: DECISION_TRAIL },
+  });
+  return inIdOrder(ids, rows);
+}
+
+/**
+ * Owner decisions 2026-12-19: renewed credit papers have their own words on every
+ * lane, with the papers named. For the one who sent it, a salesman or a Manager,
+ * a row opens the paper's own form, which says where it stands. Never "Submitted
+ * to your supervisor": the Accountant decides it last, and a Manager's own at once.
+ */
+const isPaper = (e: Pick<RenewedPaperEdit, 'attachmentChanges'>) => carriesRenewedPaper(e.attachmentChanges);
+const returnedPaperItem = (e: ReturnedRequest) => ({
+  id: e.id,
+  category: 'Renewed paper — needs correction',
+  title: ownTitle(e),
+  subtitle: `${papersOf(e)} · ${whyReturned(e)}`,
+  href: `/customers/${e.customerId}/renew-papers?returned=${e.id}` as WorkHref,
+  state: e.state,
+  when: e.reviewedAt,
+});
+const waitingPaperItem = (e: OwnRequest) => ({
+  id: e.id,
+  category: 'Renewed paper — in approval',
+  title: ownTitle(e),
+  subtitle: `${papersOf(e)} — waiting for ${paperWaitsFor(e.pendingRole)}`,
+  href: `/customers/${e.customerId}/renew-papers` as WorkHref,
+  state: e.state,
+  when: e.submittedAt,
+});
+/** For the one who is to decide it: whose request it is, after which papers it renews. */
+const fromText = (e: RenewedPaperEdit & { submittedBy: { fullName: string } }) =>
+  `${isPaper(e) ? `${papersOf(e)} · ` : ''}From ${e.submittedBy.fullName}`;
+
 export default async function WorkPage() {
   const session = await auth();
   if (!session?.user) redirect('/login');
@@ -81,6 +149,8 @@ export default async function WorkPage() {
     href: WorkHref;
     state?: string;
     when?: Date | null;
+    /** His own sent-back paper: "Nothing to send again" stands beside it. */
+    canClear?: boolean;
   }> = [];
 
   if (role === Role.SALESMAN) {
@@ -101,14 +171,6 @@ export default async function WorkPage() {
       e.process === 'UPDATE' && e.target === 'CUSTOMER' && !e.isReactivation
         ? `/customers/${e.customerId}/edit?returned=${e.id}`
         : editHref(e);
-    const editTitle = (e: {
-      customer: { legalName: string } | null;
-      customerDraft: { legalName: string } | null;
-    }) => e.customer?.legalName ?? e.customerDraft?.legalName ?? '—';
-    const include = {
-      customer: { select: { id: true, legalName: true, nmwcCode: true } },
-      customerDraft: { select: { legalName: true } },
-    } as const;
     // perf audit #11/#39: three independent reads — one parallel wave, not
     // three sequential round trips.
     // Launch fix: only the sent-back requests still waiting on him — one he
@@ -117,42 +179,29 @@ export default async function WorkPage() {
       openReturnedIds(prisma, userId, { take: 50 }),
       prisma.customerEdit.findMany({
         where: { submittedById: userId, state: 'SUBMITTED' },
-        include,
+        include: OWN_REQUEST,
         orderBy: { submittedAt: 'desc' },
         take: 50,
       }),
       prisma.customerEdit.findMany({
         where: { submittedById: userId, state: 'DRAFT', process: 'CREATE' },
-        include,
+        include: OWN_REQUEST,
         orderBy: { updatedAt: 'desc' },
         take: 50,
       }),
     ]);
-    // Finding 18: with each one's decisions, so the row says the LATEST reason of
-    // its round and how many came before it (the full list is on /rejected).
-    const rejected = inIdOrder(
-      returnedIds,
-      returnedIds.length > 0
-        ? await prisma.customerEdit.findMany({
-            where: { id: { in: returnedIds } },
-            include: { ...include, steps: DECISION_TRAIL },
-          })
-        : []
-    );
-    const whyReturned = (e: (typeof rejected)[number]) => {
-      const { latest, earlier } = sentBackTrail(e, e.steps);
-      return [latest.reason ?? 'Needs correction', earlierCountText(earlier.length)].filter(Boolean).join(' · ');
-    };
+    const rejected = await returnedRequests(returnedIds);
     returnedCount = rejected.length;
     items = [
       ...rejected.map((e) => ({
         id: e.id,
         category: e.process === 'CREATE' ? 'New customer — needs correction' : 'Needs correction',
-        title: editTitle(e),
+        title: ownTitle(e),
         subtitle: whyReturned(e),
         href: returnedHref(e),
         state: e.state,
         when: e.reviewedAt,
+        ...(isPaper(e) ? returnedPaperItem(e) : {}),
       })),
       ...pending.map((e) => ({
         id: e.id,
@@ -164,7 +213,7 @@ export default async function WorkPage() {
             : e.process === 'CREATE'
               ? 'New customer — in approval'
               : 'Awaiting approval',
-        title: editTitle(e),
+        title: ownTitle(e),
         subtitle:
           e.process === 'CREATE' && e.pendingRole === Role.SALESMAN
             ? `Have it signed and stamped, then upload it${e.slaDueAt ? ` · due ${omanDateTime(e.slaDueAt)}` : ''}`
@@ -177,11 +226,12 @@ export default async function WorkPage() {
         href: editHref(e),
         state: e.state,
         when: e.submittedAt,
+        ...(isPaper(e) ? waitingPaperItem(e) : {}),
       })),
       ...createDrafts.map((e) => ({
         id: e.id,
         category: 'New customer — draft',
-        title: editTitle(e),
+        title: ownTitle(e),
         subtitle: 'Unfinished create request — tap to continue',
         href: editHref(e),
         state: e.state,
@@ -208,9 +258,10 @@ export default async function WorkPage() {
     });
     items = queue.map((e) => ({
       id: e.id,
-      category: e.process === 'CREATE' ? 'New customer to review' : 'Pending approval',
+      category:
+        e.process === 'CREATE' ? 'New customer to review' : isPaper(e) ? 'Renewed paper to review' : 'Pending approval',
       title: e.customer?.legalName ?? e.customerDraft?.legalName ?? '—',
-      subtitle: `From ${e.submittedBy.fullName}`,
+      subtitle: fromText(e),
       href: `/approvals/${e.id}`,
       state: e.state,
       when: e.submittedAt,
@@ -225,33 +276,14 @@ export default async function WorkPage() {
     role === Role.SALES_DIRECTOR
   ) {
     // Phase 1 approver queues. Accountant is region-scoped (fail-closed, same
-    // managedRegions mechanism as Manager) and matches CREATE requests via
-    // draft-branch regions; FM/GM/SD are org-wide (the Sales Director mirrors
-    // the GM, owner decisions 2026-10-11).
+    // managedRegions mechanism as Manager): the requests he may decide, the very
+    // ones /approvals lists (lib/accountant-queue.ts, one `where`). FM/GM/SD are
+    // org-wide (the Sales Director mirrors the GM, owner decisions 2026-10-11).
     const { loadScope } = await import('@/lib/access');
-    let where: import('@prisma/client').Prisma.CustomerEditWhereInput;
-    if (role === Role.ACCOUNTANT) {
-      const scope = await loadScope(userId);
-      where =
-        scope.managedRegionIds.length === 0
-          ? { state: 'SUBMITTED', id: '__none__' }
-          : {
-              state: 'SUBMITTED',
-              pendingRole: Role.ACCOUNTANT,
-              OR: [
-                {
-                  customer: {
-                    branches: {
-                      some: { regionId: { in: scope.managedRegionIds }, deletedAt: null },
-                    },
-                  },
-                },
-                { branchDrafts: { some: { route: { regionId: { in: scope.managedRegionIds } } } } }, // final-hunt #7/#15: current route region
-              ],
-            };
-    } else {
-      where = { state: 'SUBMITTED', pendingRole: role };
-    }
+    const where: Prisma.CustomerEditWhereInput =
+      role === Role.ACCOUNTANT
+        ? await accountantQueueWhere(prisma, (await loadScope(userId)).managedRegionIds)
+        : { state: 'SUBMITTED', pendingRole: role };
     const queue = await prisma.customerEdit.findMany({
       where,
       include: {
@@ -267,9 +299,11 @@ export default async function WorkPage() {
       category:
         e.process === 'CREATE'
           ? `New ${e.customerDraft?.paymentTerms ?? ''} customer to review`.replace('  ', ' ')
-          : 'Pending approval',
+          : isPaper(e)
+            ? 'Renewed paper to review'
+            : 'Pending approval',
       title: e.customer?.legalName ?? e.customerDraft?.legalName ?? '—',
-      subtitle: `From ${e.submittedBy.fullName}`,
+      subtitle: fromText(e),
       href: `/approvals/${e.id}`,
       state: e.state,
       when: e.submittedAt,
@@ -284,6 +318,19 @@ export default async function WorkPage() {
     // waiting at another role's step.
     const { loadScope } = await import('@/lib/access');
     const scope = await loadScope(userId);
+    // Owner decisions 2026-12-19: and the renewed papers he sent himself, whatever
+    // his regions are now: the ones sent back to him, and the ones still waiting.
+    // They are the only requests of his own that wait for anybody (his other
+    // changes are written at once).
+    const [returnedPapers, waitingPapers] = await Promise.all([
+      openReturnedIds(prisma, userId, { papersOnly: true, take: 50 }).then(returnedRequests),
+      prisma.customerEdit.findMany({
+        where: { submittedById: userId, state: 'SUBMITTED', ...renewedPaperWhere },
+        include: OWN_REQUEST,
+        orderBy: { submittedAt: 'desc' },
+        take: 50,
+      }),
+    ]);
     const stale =
       scope.managedRegionIds.length === 0
         ? []
@@ -301,14 +348,18 @@ export default async function WorkPage() {
             },
             take: 50,
           });
-    items = stale.map((e) => ({
-      id: e.id,
-      category: 'Stale approval (>3 days)',
-      title: e.customer?.legalName ?? e.customerDraft?.legalName ?? '—',
-      href: e.isReactivation ? '/reactivations' : `/approvals/${e.id}`,
-      state: e.state,
-      when: e.submittedAt,
-    }));
+    items = [
+      ...returnedPapers.map((e) => ({ ...returnedPaperItem(e), canClear: true })),
+      ...stale.map((e) => ({
+        id: e.id,
+        category: 'Stale approval (>3 days)',
+        title: e.customer?.legalName ?? e.customerDraft?.legalName ?? '—',
+        subtitle: isPaper(e) ? `Renewed paper: ${papersOf(e)}` : undefined,
+        href: (e.isReactivation ? '/reactivations' : `/approvals/${e.id}`) as WorkHref,
+        state: e.state,
+        when: e.submittedAt,
+      })),
+    ];
     // Owner decisions 2026-10-11: in NMWC the class Manager does the
     // Supervisor's step, so he prints the credit applications of requests from
     // his regions (the draft route's region, as /approvals/[id] scopes them).
@@ -321,6 +372,9 @@ export default async function WorkPage() {
         )
       );
     }
+    // Last: his own that still wait ask nothing of him. Keyed apart: one he sent
+    // as a salesman, before he was a Manager, can stand among the approvals too.
+    items.push(...waitingPapers.map((e) => ({ ...waitingPaperItem(e), id: `own-${e.id}` })));
   } else if (role === Role.STEWARD) {
     // RK-3: promote is sliced, so a load can now be left half-finished (tab closed,
     // timeout, network drop) — it sits in PROMOTING with no live lease. That needs
@@ -440,6 +494,13 @@ export default async function WorkPage() {
                     </div>
                   </div>
                 </Link>
+                {/* A Manager has no Needs correction page, and the customer may have
+                    left his regions since: without this he could never clear it. */}
+                {it.canClear && (
+                  <div className="mt-2">
+                    <ClearReturned paper editId={it.id} then="/work" />
+                  </div>
+                )}
               </li>
             ))}
           </ul>
