@@ -814,7 +814,7 @@ the part about agents.
 | Where a closed PR's code went | `git log --grep "cherry picked from"`; the closing comments on #21 and #23 | Yes |
 | The outside auditor's findings, one by one | `AUDITOR-BRIEF.md` Appendix B | Yes |
 | Phase 2 design: designs, spec, critique, rulings | [`docs/design/phase2-edit-semantics/`](../design/phase2-edit-semantics/README.md) | Yes |
-| `docs/CHANGELOG.md` and the root `CHANGELOG.md` | `docs/` and the repository root | Yes, but neither has an entry after 2026-05-11 (v1.0.1 in `docs/CHANGELOG.md`; HANDOVER §6.3) |
+| What changed since 11 October 2026 | The root `CHANGELOG.md` (`docs/CHANGELOG.md` stops at v1.0.1, 2026-05-11; HANDOVER §6.3) | Yes |
 
 Read the transcripts when you need the reason behind a decision that the repository
 records only as a result.
