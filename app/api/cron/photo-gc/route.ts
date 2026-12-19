@@ -5,8 +5,8 @@
  * replacement and detach.
  *
  * IT DELETES THE FILES FOR GOOD (owner decision 2026-12-19): 30 days after a
- * photo was replaced or removed, its object is deleted from R2 and then its row
- * from the database. There is no copy and no way back. From 2026-05-10 (B-02) it
+ * photo was replaced or removed, its object is deleted from R2 and its row from
+ * the database. There is no copy and no way back. From 2026-05-10 (B-02) it
  * tagged the object instead and left the deleting to a bucket rule; Cloudflare R2
  * does not implement object tagging, so every call failed and no file was ever
  * deleted (F02). Until 2026-09-14 (C20) the ROW was deleted all the same: the file
@@ -14,14 +14,20 @@
  * never find it (docs/handover/04-PENDING-WORK.md A2). What may be deleted is
  * decided in lib/photo-gc.ts and lib/photo-key.ts, and every doubt keeps the file.
  *
- * Object first, row second, both inside one transaction that holds the row's
- * lock. If the row's delete fails after the file went, the row stays a candidate,
- * the next run finds the object gone and finishes. The other order would lose the
- * key of a file that is still there. One failure does not pass by itself: deleting
- * the row makes the database clear the slot of an archived customer or shop that
- * still names the photo, and it refuses when that record breaks a rule added after
- * it was written (lib/db-rules.ts, NOT VALID). Every run is then red, and its log
- * line names the rule, until a person corrects the record (docs/OPERATIONS.md 5n).
+ * The row, then the object, then the commit, all in one transaction that holds the
+ * row's lock: nothing but the commit itself comes after the one step that cannot be
+ * undone. When the database refuses the row, the file is never asked for. When R2
+ * fails, the row's delete is rolled back with its summary, its history and any slot
+ * it cleared: a row is never gone while its file may still be there. When the
+ * commit fails after the file went, the row is back without its file, a candidate
+ * still, and the next run finds the object gone and finishes.
+ *
+ * One refusal does not pass by itself: deleting the row makes the database clear
+ * the slot of an archived customer or shop that still names the photo, and it
+ * refuses when that record breaks a rule added after it was written
+ * (lib/db-rules.ts, NOT VALID). Every run is then red and its log line names the
+ * rule; the file and the row both stay until a person corrects the record
+ * (docs/OPERATIONS.md 5n).
  *
  * Triggered by `vercel.json` cron at 03:00 UTC (07:00 Oman) — outside
  * working hours. Authenticates by `Authorization: Bearer ${CRON_SECRET}`
@@ -76,19 +82,20 @@ const TIME_BUDGET_MS = 40_000;
  *
  * So every R2 call is aborted at this deadline, counted from the same start as the
  * budget. The 15 s left before the limit hold the cold start before the clock
- * starts, the one row delete after the last call, the heartbeat's two writes and
- * the failure alert (lib/alert.ts stops that at 5 s). A call started just inside
+ * starts, the commit after the last call, the heartbeat's two writes and the
+ * failure alert (lib/alert.ts stops that at 5 s). A call started just inside
  * the budget still has 5 s, where a delete takes well under one; a call cut off
  * here is a slow R2 and counts as an R2 error, so the run goes red and alerts.
  */
 const R2_DEADLINE_MS = 45_000;
 /**
- * The row's lock is held across the one R2 call, so the transaction must outlive
- * that call's deadline whenever it starts: were it to expire first, the lock would
- * go while the file was still being deleted. It is given what is left until the
- * deadline plus this, and at most this to get a connection. One candidate at a
- * time, so the run never uses more than one connection of the pool, and nothing
- * in the transaction asks the pool for a second one.
+ * The row's delete waits for the one R2 call before it counts, so the transaction
+ * must outlive that call's deadline whenever it starts: were it to expire first,
+ * the row would be back, and free to be used, while its file was still being
+ * deleted. It is given what is left until the deadline plus this, and at most this
+ * to get a connection. One candidate at a time, so the run never uses more than one
+ * connection of the pool, and nothing in the transaction asks the pool for a
+ * second one.
  */
 const TX_SLACK_MS = 5_000;
 
@@ -212,15 +219,17 @@ async function handle(req: NextRequest) {
               logger.warn({ id: c.id, slots }, 'gc.photo_still_used');
               return 'still-used' as const;
             }
-            // final-hunt #11 (C20): the row may be dropped ONLY once the object is
-            // gone. Dropping it on a TRANSIENT failure (throttle, network,
-            // permissions) permanently ORPHANS the file: no row names it, so
-            // nothing would ever delete it. This throws then, and the row stays.
-            await deleteObject(photo.r2Key, started);
             // Gap 25: one statement deletes the row, still detached past the
-            // cut-off, and writes its summary.
+            // cut-off, and writes its summary. It comes before the file, so that
+            // whatever the database refuses, it refuses while the file is still there.
             const removed = await runPurge(tx, 'photo-detached-30d', photoPurgeSql(c.id, startedAt, run));
             if (removed !== 1) throw new Error(`the locked row was not deleted (${removed})`);
+            // The file last: the one step no rollback brings back. final-hunt #11
+            // (C20): the row may be gone ONLY with its object. Losing it on a
+            // TRANSIENT failure (throttle, network, permissions) permanently ORPHANS
+            // the file: no row names it, so nothing would ever delete it. This throws
+            // then, and everything above is undone.
+            await deleteObject(photo.r2Key, started);
             return 'deleted' as const;
           },
           { maxWait: TX_SLACK_MS, timeout: Math.max(0, R2_DEADLINE_MS - (Date.now() - started)) + TX_SLACK_MS }

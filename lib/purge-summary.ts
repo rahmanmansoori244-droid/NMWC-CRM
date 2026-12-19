@@ -342,11 +342,13 @@ export function cronRunPurgeSql(cutoff: Date, limit: number, run: PurgeRun): Pri
 }
 
 /**
- * photo-detached-30d: ONE detached photo's row, once its file is deleted from R2
- * (app/api/cron/photo-gc, which holds the row's lock across both and has checked
- * that no live slot shows the photo). The row is deleted only if it is still
- * detached past the cut-off; its AttachmentHistory DELETE row and any slot the
- * foreign keys clear are written by the database in the same statement.
+ * photo-detached-30d: ONE detached photo's row, just before its file is deleted
+ * from R2 in the same transaction (app/api/cron/photo-gc, which holds the row's
+ * lock across both and has checked that no live slot shows the photo). The row is
+ * deleted only if it is still detached past the cut-off; its AttachmentHistory
+ * DELETE row and any slot the foreign keys clear are written by the database in the
+ * same statement. All of it counts only if the file went too: an error from R2
+ * rolls it back, this summary included.
  */
 export function photoPurgeSql(attachmentId: string, now: Date, run: PurgeRun): Prisma.Sql {
   const rule = RETENTION_RULES['photo-detached-30d'];

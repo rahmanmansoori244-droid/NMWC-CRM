@@ -303,6 +303,12 @@ jobs:
           # the same rows again) and the drill-down's Reviewed marks
           # (temix-daily-finalize). Names are hashed with the AUTH_SECRET above.
           RUN_TEMIX_DAILY_FINALIZE: '1'
+          # What the audit page shows to whom: a Manager only his regions' events,
+          # and the Data Steward's customer filter every view of a customer's
+          # documents and every print of its printouts. Both suites waited for
+          # this switch, which was never here, so until 2026-12-19 they were
+          # skipped on every run (audit-manager-scope, audit-customer-filter).
+          RUN_AUDIT_SCOPE: '1'
           # Owner decision 2026-12-19: the nightly photo clean-up deletes files
           # for good. The real route on Postgres with R2 as a double: what it
           # deletes, and above all what it must not (in use, recent, put back,

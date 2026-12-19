@@ -137,10 +137,11 @@ export type LockedPhoto =
  * days on its own: a photo goes only when both agree. On the first alone, a server
  * whose clock ran ahead deleted photos removed yesterday.
  *
- * The lock is held until the file and the row are gone. It is what makes
- * slotsHolding's answer last: putting a photo on a customer or a branch takes a
- * key-share lock on the photo's row (the foreign key), which waits for this one.
- * SKIP LOCKED: a run never waits for another run's storage call; the row it
+ * The lock is held to the end of the transaction that deletes the row and the
+ * file. It is what makes slotsHolding's answer last: putting a photo on a customer
+ * or a branch takes a key-share lock on the photo's row (the foreign key), which
+ * waits for this one.
+ * SKIP LOCKED: a run never waits here for another run's storage call; the row it
  * skips is either deleted by that run or found again the next night.
  */
 export async function lockRemovedPhoto(tx: Raw, attachmentId: string, cutoff: Date): Promise<LockedPhoto> {

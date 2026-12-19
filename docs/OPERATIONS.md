@@ -512,7 +512,13 @@ It prints the FIRST mismatch (every one with `--all`) as seq, day, table, kind, 
 
 ## 5n. The nightly photo clean-up: it deletes files for good (owner decision 2026-12-19)
 
-**What runs.** `/api/cron/photo-gc`, daily from `vercel.json` at **03:00 UTC (07:00 Oman)**. For every photo that was replaced or removed **more than 30 days ago** it deletes the file from R2, then the photo's row, and writes one `PurgeSummary` row; the photo's history keeps a DELETE row (who took it, where it was, its fingerprint), and by it the audit page still finds whose photo it was. **A file deleted this way cannot be brought back**: no version, no second copy.
+**What runs.** `/api/cron/photo-gc`, daily from `vercel.json` at **03:00 UTC (07:00 Oman)**. For every photo that was replaced or removed **more than 30 days ago** it deletes the photo's row and its file in R2, and writes one `PurgeSummary` row; the photo's history keeps a DELETE row (who took it, where it was, its fingerprint), and by it the audit page still finds whose photo it was. **A file deleted this way cannot be brought back**: no version, no second copy.
+
+**The order, for one photo.** One database transaction deletes the row first, then asks R2 to delete the file, and only then makes it final. So nothing that can still go wrong is left for after the file, except the final step itself:
+
+- the database refuses the row: the file is never asked for, and both stay;
+- R2 refuses or does not answer: the row, its summary, its history and any link it cleared are put back as they were;
+- the connection to the database breaks after the file went: the row is back without its file, and the next night finishes it.
 
 **Files it does not know.** It reads the photos' rows, never the bucket, so it never deletes a file that has no row. There are three kinds:
 
@@ -522,7 +528,7 @@ It prints the FIRST mismatch (every one with `--all`) as seq, day, table, kind, 
 
 An upload that was finished but put on nothing has a row. Nobody removed it, so this job leaves it too.
 
-**What it never deletes.** Each photo is checked under a lock on its row, immediately before its file goes:
+**What it never deletes.** Each photo is checked under a lock on its row, immediately before its row and its file go:
 
 - a photo in use, or removed less than 30 days ago, or put back since the run read its list. The 30 days are counted on the server's clock and on the database's, and both must agree;
 - a photo that a live customer (CR document), a live shop (shop front, signboard) or the draft of a new-customer request that is still open (draft, waiting, or sent back) still names. This should not happen for a customer or a shop: it is counted as `stillUsed` and logged as `gc.photo_still_used` with the slot. A photo a salesman took off a request that is still open counts too, and goes once the request is sent again, approved or closed;
@@ -539,14 +545,14 @@ An error from R2 keeps the row; the next night tries again.
 
 | Count | Means |
 |---|---|
-| `deleted` | files and rows deleted. A file that was already missing counts too: R2 answers its delete with success |
+| `deleted` | rows and files deleted. A file that was already missing counts too: R2 answers its delete with success |
 | `r2Errors` (and `skipped`, the same photos) | R2 refused or did not answer; the rows are kept. **The run is red** |
-| `dbErrors` | the file is gone, or was never asked for, and the database step failed; the row is kept. **The run is red.** The next run finishes it, unless the database refuses every time (below) |
+| `dbErrors` | the database step failed and the row is kept. So is the file, unless only the final step failed, after the file had gone. **The run is red.** The next run finishes it, unless the database refuses every time (below) |
 | `alreadyGone`, `busy` | another run had it, it was put back, or the database does not count 30 days yet. Normal |
 | `stillUsed`, `notPhotoKeys` | kept on purpose; somebody should look. Not red |
 | `behind: true` | the run stopped at its 40 s budget; the next night carries on from the oldest. Not red |
 
-**Red every night for the same photo: the database refuses (rare).** The log line `gc.row_delete_failed` then holds the photo's id, `sqlstate` `23514` and the name of a `rule`. An archived customer or shop still names the photo. When the photo's row goes, the database clears that link, which saves the archived record again, and it does not save a record that breaks a rule added later (§5l). The file went on the first night; no later run can finish the row until a person corrects the record. The log never holds the record's values. To find the record, read only, on production (§5j), with the id from the log:
+**Red every night for the same photo: the database refuses (rare).** The log line `gc.row_delete_failed` then holds the photo's id, `sqlstate` `23514` and the name of a `rule`. An archived customer or shop still names the photo. When the photo's row goes, the database clears that link, which saves the archived record again, and it does not save a record that breaks a rule added later (§5l). The row and the file both stay, and no run can delete them until a person corrects the record. The log never holds the record's values. To find the record, read only, on production (§5j), with the id from the log:
 
 ```sql
 SELECT 'customer' AS record, "id" FROM "Customer" WHERE "crPhotoId" = '<photo id>'
@@ -554,7 +560,7 @@ UNION ALL
 SELECT 'shop', "id" FROM "Branch" WHERE '<photo id>' IN ("shopPhotoId", "signboardPhotoId");
 ```
 
-No screen opens an archived record, so the engineer corrects it, with the owner's OK: only the field the rule names, so that the record keeps the rule (§5l, "Correcting the rows"), and never by switching the rule off. The next run then deletes the row.
+No screen opens an archived record, so the engineer corrects it, with the owner's OK: only the field the rule names, so that the record keeps the rule (§5l, "Correcting the rows"), and never by switching the rule off. The next run then deletes the row and the file.
 
 **The first nights.** Until this change the job marked files in a way R2 does not support, so no file was ever deleted. Every photo removed more than 30 days ago whose row is still there is due at once, and runs end with `behind: true` until those are done. The first night cannot be undone, so before it run two counts, read only, on production (§5j). How many photos are due:
 
@@ -574,7 +580,7 @@ SELECT s."slot", s."archived", count(*)
  GROUP BY 1, 2;
 ```
 
-No line at all is the good answer. `archived` false: these photos are kept, and counted as `stillUsed` every night; look at those records first. `archived` true: these files will be deleted and the links cleared, and where such a record breaks a rule, the refusal above follows. The nightly check `db-rules-older-rows` (§5k) shows which records break one.
+No line at all is the good answer. `archived` false: these photos are kept, and counted as `stillUsed` every night; look at those records first. `archived` true: these files will be deleted and the links cleared; where such a record breaks a rule, the refusal above follows instead and the file stays. The nightly check `db-rules-older-rows` (§5k) shows which records break one.
 
 **Photos whose row is already gone.** From 10 May to 14 September 2026 the job dropped a photo's row even when R2 had refused the call. So the file of a photo removed before about 15 August 2026 may still be in the bucket with no row. (Until 29 September a night on which R2's address could not be looked up did the same; no such night is known.) No run will ever delete such a file, and neither does the clean start (§5m). Nobody has counted these files; what to do with them is on the owner's list ([04-PENDING-WORK A2](handover/04-PENDING-WORK.md), "F02, files with no row").
 

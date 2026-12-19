@@ -320,7 +320,9 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     expect(await prisma.customer.findUnique({ where: { id: w.customer }, select: { crPhotoId: true } })).toEqual({ crPhotoId: null });
   });
 
-  it('an archived shop whose own record breaks a later rule holds the row, not the file: red, the rule is logged, and once the record is corrected it finishes', async () => {
+  // The row goes first, then the file, then the commit (2026-12-19). What the database
+  // refuses, it refuses while the file is still there.
+  it('an archived shop whose own record breaks a later rule holds the row and the file: the storage is never asked, red, the rule is logged, and once the record is corrected both go', async () => {
     const RULE = 'Branch_gps_in_oman';
     const shop = await photo();
     // The shop as an older row can be: written before the rule, which is set aside and
@@ -339,8 +341,8 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
       h.warn.mockClear();
       expect(await run(), `night ${night}`).toMatchObject({ deleted: 0, dbErrors: 1, r2Errors: 0, scanned: 1 });
       expect(h.ok).toBe(false);
-      expect(h.objects.has(shop.r2Key)).toBe(false);
-      expect(await rowsLeft([shop])).toEqual(ids(shop));
+      await kept(shop);
+      expect(h.commands).toEqual([]);
       // What the log says: the photo, the SQLSTATE and the rule, and no value of the shop's record.
       expect(h.warn.mock.calls).toEqual([
         [{ id: shop.id, code: 'P2010', sqlstate: '23514', rule: RULE, err: undefined }, 'gc.row_delete_failed'],
@@ -352,7 +354,7 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     await db.branch.update({ where: { id: w.branch }, data: { gpsLat: null, gpsLng: null } });
     expect(await run()).toMatchObject({ deleted: 1, dbErrors: 0 });
     expect(h.ok).toBe(true);
-    expect(await rowsLeft([shop])).toEqual([]);
+    await deletedForGood(shop);
     expect(await prisma.branch.findUnique({ where: { id: w.branch }, select: { shopPhotoId: true } })).toEqual({ shopPhotoId: null });
   });
 
@@ -434,19 +436,67 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     expect(h.ok).toBe(true);
   });
 
-  it('an error from the storage keeps the row and writes no summary; the next night finishes', async () => {
+  /** Everything the database holds about one photo, the archived shop that names it included. */
+  async function recordOf(p: Row) {
+    return {
+      row: await prisma.attachment.findUnique({ where: { id: p.id } }),
+      history: await prisma.attachmentHistory.findMany({ where: { attachmentId: p.id }, orderBy: { id: 'asc' } }),
+      shop: await prisma.branch.findUnique({ where: { id: w.branch } }),
+      shopHistory: await prisma.branchHistory.count({ where: { branchId: w.branch } }),
+      summaries: await summaries(),
+    };
+  }
+  /** Finished: the file and the row gone, one summary and one DELETE row in the history, whatever the nights before. */
+  async function finishedOnce(p: Row) {
+    expect(h.objects.has(p.r2Key)).toBe(false);
+    const after = await recordOf(p);
+    expect(after.row).toBeNull();
+    expect(after.history.map((x) => x.changeKind)).toEqual(['CREATE', 'DELETE']);
+    expect(after.shop?.shopPhotoId).toBeNull();
+    expect(after.summaries.map((s) => s.rows)).toEqual([1]);
+  }
+
+  it('an error from the storage: the row, its summary, its history and the slot it cleared are as before; the next night finishes', async () => {
     const removed = await photo();
+    await db.branch.update({ where: { id: w.branch }, data: { shopPhotoId: removed.id, deletedAt: OLD } });
+    const before = await recordOf(removed);
     h.fail = Object.assign(new Error('Access Denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } });
     expect(await run()).toMatchObject({ deleted: 0, r2Errors: 1, dbErrors: 0, skipped: 1 });
-    expect(await rowsLeft([removed])).toEqual(ids(removed));
+    expect(h.commands).toHaveLength(1);
     expect(h.objects.has(removed.r2Key)).toBe(true);
-    expect(await summaries()).toEqual([]);
+    expect(await recordOf(removed)).toEqual(before);
+    expect(before).toMatchObject({ row: { id: removed.id }, shop: { shopPhotoId: removed.id }, summaries: [] });
     expect(h.ok).toBe(false);
 
     h.fail = null;
     h.commands = [];
     expect(await run()).toMatchObject({ deleted: 1, r2Errors: 0 });
     await deletedForGood(removed);
+    await finishedOnce(removed);
+  });
+
+  it('the connection to the database breaks while the file is going: the row is back as it was, the run is red, and the next night finishes', async () => {
+    const removed = await photo();
+    await db.branch.update({ where: { id: w.branch }, data: { shopPhotoId: removed.id, deletedAt: OLD } });
+    const before = await recordOf(removed);
+    h.during = async () => {
+      // Another session sees nothing of it yet: the row goes only with the commit.
+      expect(await other.attachment.count({ where: { id: removed.id } })).toBe(1);
+      const ended = await other.$queryRaw<Array<{ ended: boolean }>>`
+        SELECT pg_terminate_backend(pid) AS ended FROM pg_locks
+         WHERE relation = '"Attachment"'::regclass AND mode = 'RowExclusiveLock' AND pid <> pg_backend_pid()
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+      expect(ended).toEqual([{ ended: true }]);
+    };
+    expect(await run()).toMatchObject({ deleted: 0, r2Errors: 0, dbErrors: 1 });
+    expect(h.ok).toBe(false);
+    expect(h.objects.has(removed.r2Key)).toBe(false);
+    expect(await recordOf(removed)).toEqual(before);
+
+    // The file is not there any more, which the storage answers as a success.
+    expect(await run()).toMatchObject({ deleted: 1, r2Errors: 0, dbErrors: 0 });
+    expect(h.ok).toBe(true);
+    await finishedOnce(removed);
   });
 
   it('a photo being put on a customer at that moment is left for another night', async () => {
