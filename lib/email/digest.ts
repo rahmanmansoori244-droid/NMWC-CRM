@@ -24,7 +24,7 @@ import { hrefFor } from '../notification-links';
 import { headerSafe } from './header';
 
 /** The request a line is about, as the app's own records type it. */
-export type RequestType = 'CREATE' | 'UPDATE' | 'CLOSE' | 'REACTIVATION';
+export type RequestType = 'CREATE' | 'UPDATE' | 'PAPER' | 'CLOSE' | 'REACTIVATION';
 
 export type DigestItem = {
   kind: 'EDIT_SUBMITTED' | 'EDIT_STAGE_ADVANCED' | 'REACTIVATION_REQUESTED' | 'REQUEST_FYI' | 'SLA_BREACH';
@@ -42,6 +42,8 @@ export const DIGEST_HEADERS: Readonly<Record<string, string>> = {
 const REQUEST_WORDS: Record<RequestType, string> = {
   CREATE: 'a new-customer request',
   UPDATE: 'a customer update request',
+  // Owner decisions 2026-12-19: never which paper; the request's page says it.
+  PAPER: 'a renewed-paper request',
   CLOSE: 'a close-shop request',
   REACTIVATION: 'a shop reactivation request',
 };

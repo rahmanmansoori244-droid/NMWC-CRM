@@ -5,11 +5,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import { EditProcess, PaymentTerms, Role } from '@prisma/client';
-import { resolveChain } from '@/lib/approval-chains';
+import { freezeChain, renewedPaperChain, resolveChain } from '@/lib/approval-chains';
 import { canActOnStep } from '@/lib/permissions';
 import {
   escalationReaches,
   planRun,
+  requestTypeOf,
   rowVerdict,
   waitsOn,
   type OutboxRow,
@@ -50,6 +51,7 @@ const req = (over: Partial<RequestNow> = {}): RequestNow => ({
   process: 'UPDATE',
   target: 'CUSTOMER',
   isReactivation: false,
+  renewedPaper: false,
   approvalChain: resolveChain(EditProcess.UPDATE, PaymentTerms.CASH),
   currentStepIndex: 0,
   pendingRole: null,
@@ -317,6 +319,42 @@ describe('rowVerdict, in order', () => {
   it('an FYI row is sent while its request exists, decided or not', () => {
     const v = rowVerdict(row({ kind: 'REQUEST_FYI' }), who(Role.ACCOUNTANT), req({ state: 'APPROVED' }), NOW);
     expect(v).toEqual({ send: true, item: { kind: 'REQUEST_FYI', editId: 'e1', requestType: 'UPDATE' } });
+  });
+});
+
+describe('owner decisions 2026-12-19: a renewed credit paper', () => {
+  const paper = (over: Partial<RequestNow> = {}) =>
+    req({ renewedPaper: true, approvalChain: freezeChain(renewedPaperChain('SALESMAN')), pendingRole: Role.SUPERVISOR, ...over });
+  const atAccountant = { currentStepIndex: 1, pendingRole: Role.ACCOUNTANT };
+  const accountant = who(Role.ACCOUNTANT);
+
+  it('is a kind of request of its own, not a customer update; the other kinds keep theirs', () => {
+    expect(requestTypeOf(paper())).toBe('PAPER');
+    expect(requestTypeOf(req())).toBe('UPDATE');
+    expect(requestTypeOf(req({ process: 'CREATE' }))).toBe('CREATE');
+    expect(requestTypeOf(req({ target: 'BRANCH' }))).toBe('CLOSE');
+    expect(requestTypeOf(req({ target: 'BRANCH', isReactivation: true }))).toBe('REACTIVATION');
+  });
+
+  it('goes to the region’s Manager first, then to the region’s Accountant, each at his own step', () => {
+    const item = (kind: string) => ({ send: true, item: { kind, editId: 'e1', requestType: 'PAPER' } });
+    const advanced = row({ kind: 'EDIT_STAGE_ADVANCED' });
+    const resolved = { send: false, status: 'SKIPPED_RESOLVED' };
+    expect(rowVerdict(row(), who(Role.MANAGER), paper(), NOW)).toEqual(item('EDIT_SUBMITTED'));
+    expect(rowVerdict(advanced, accountant, paper(), NOW)).toEqual(resolved);
+    expect(rowVerdict(advanced, accountant, paper(atAccountant), NOW)).toEqual(item('EDIT_STAGE_ADVANCED'));
+    expect(rowVerdict(row(), who(Role.MANAGER), paper(atAccountant), NOW)).toEqual(resolved);
+    // Not an Accountant of another region of the customer.
+    expect(rowVerdict(advanced, who(Role.ACCOUNTANT, { managedRegionIds: [OTHER] }), paper(atAccountant), NOW)).toEqual(resolved);
+  });
+
+  it('a Manager’s own goes straight to the Accountant, and never back to him', () => {
+    const own = paper({ approvalChain: freezeChain(renewedPaperChain('MANAGER')), pendingRole: Role.ACCOUNTANT, submittedById: 'm1' });
+    expect(rowVerdict(row(), accountant, own, NOW)).toEqual({
+      send: true,
+      item: { kind: 'EDIT_SUBMITTED', editId: 'e1', requestType: 'PAPER' },
+    });
+    expect(rowVerdict(row({ userId: 'm1' }), who(Role.MANAGER, { id: 'm1' }), own, NOW)).toEqual({ send: false, status: 'SKIPPED_RESOLVED' });
   });
 });
 

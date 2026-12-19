@@ -35,6 +35,27 @@ describe('renderDigest', () => {
     expect(d.text.indexOf('Waiting for your review')).toBeLessThan(d.text.indexOf('For your information'));
   });
 
+  it('names each kind of request; a renewed paper never says which paper (owner decisions 2026-12-19)', () => {
+    const words: Record<DigestItem['requestType'], string> = {
+      CREATE: 'a new-customer request',
+      UPDATE: 'a customer update request',
+      PAPER: 'a renewed-paper request',
+      CLOSE: 'a close-shop request',
+      REACTIVATION: 'a shop reactivation request',
+    };
+    for (const [type, phrase] of Object.entries(words)) {
+      const d = render([item('EDIT_STAGE_ADVANCED', 'e1', type as DigestItem['requestType'])], Role.ACCOUNTANT);
+      expect(d.text, type).toContain(`Now at your approval step: ${phrase}\n${ORIGIN}/approvals/e1`);
+    }
+    const all = (['EDIT_SUBMITTED', 'SLA_BREACH', 'REQUEST_FYI'] as const).map((kind) => render([item(kind, 'e1', 'PAPER')]));
+    expect(all.map((d) => d.text.split('\n')[4])).toEqual([
+      'Waiting for your review: a renewed-paper request',
+      'Overdue: a renewed-paper request',
+      'For your information: a renewed-paper request was submitted',
+    ]);
+    for (const d of all) expect(d.text + d.subject).not.toMatch(/ID card|Membership|VAT|Tax card/i);
+  });
+
   it('links follow the inbox rule for the recipient’s role', () => {
     const fyiReactivation = [item('REQUEST_FYI', 'e9', 'REACTIVATION')];
     expect(render(fyiReactivation, Role.ACCOUNTANT).text).toContain(`${ORIGIN}/approvals/e9`);

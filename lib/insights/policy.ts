@@ -69,7 +69,9 @@ export const NEW_CUSTOMERS = {
  * never Customer.updatedAt, which imports, photo wiring and rescoring move too.
  * Reactivations and close-shop requests are not updates: they have their own card
  * (closures read the branch: Customer.status closes only with its last open
- * branch, owner decision 7, lib/customer-status.ts).
+ * branch, owner decision 7, lib/customer-status.ts). Nor is a renewed credit
+ * paper (owner decisions 2026-12-19), which changes no field of the customer: it
+ * is a kind of its own in Requests by state.
  * A Manager's or Steward's direct write (an APPROVED row its author reviewed) is
  * shown as its own series beside the salesmen's approved requests.
  */

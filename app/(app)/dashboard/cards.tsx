@@ -286,9 +286,9 @@ export function UpdatedCustomersCard({ data, ctx }: { data: Insights; ctx: CardC
       definition={
         <>
           Customers with an approved change {ctx.periodPhrase}: a salesman&apos;s update request once approved, or a
-          Manager&apos;s or Steward&apos;s direct write, dated by the decision. Closures, reactivations, photos and
-          imports are not updates here. A customer changed in two {ctx.period.grain}s counts in both bars, and once in
-          the total.
+          Manager&apos;s or Steward&apos;s direct write, dated by the decision. Closures, reactivations, photos,
+          renewed papers and imports are not updates here. A customer changed in two {ctx.period.grain}s counts in both
+          bars, and once in the total.
         </>
       }
       footer={u ? <>{fmt(u.changes)} approved changes in all, on {fmt(u.customers)} customers.</> : undefined}
@@ -629,6 +629,7 @@ function Figure({ term, value }: { term: string; value: number }) {
 const KIND_LABEL: Record<RequestKind, string> = {
   create: 'New-customer requests',
   update: 'Update requests',
+  paper: 'Renewed-paper requests',
   close: 'Close-shop requests',
   reactivation: 'Reactivation requests',
 };
@@ -642,10 +643,10 @@ export function PipelineCard({ data, ctx }: { data: Insights; ctx: CardContext }
       definition={
         <>
           Requests submitted {ctx.periodPhrase}, by the state each is in now
-          {ctx.scoped ? ' — only requests you can open from your regions' : ''}. A sent-back update stays
-          &quot;sent back&quot; for good (the salesman sends a new one); a refused close-shop or reactivation request
-          is final; a sent-back new-customer request is revised and resubmitted, which re-dates it. Direct writes
-          never queue and are not here. No timings: Service status has those.
+          {ctx.scoped ? ' — only requests you can open from your regions' : ''}. A sent-back update or renewed paper
+          stays &quot;sent back&quot; for good (a new request is sent); a refused close-shop or reactivation request is
+          final; a sent-back new-customer request is revised and resubmitted, which re-dates it. Direct writes never
+          queue and are not here. No timings: Service status has those.
         </>
       }
       footer={

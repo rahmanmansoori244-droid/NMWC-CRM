@@ -101,6 +101,8 @@ export type RequestNow = {
   process: string;
   target: string;
   isReactivation: boolean;
+  /** Owner decisions 2026-12-19: new pages of a credit paper, no field change (lib/renewed-papers.ts). */
+  renewedPaper: boolean;
   approvalChain: unknown;
   currentStepIndex: number;
   /** The role the request waits on, as the request records it (null once decided). */
@@ -117,12 +119,14 @@ export type RequestNow = {
   scopeRegionIds: string[];
 };
 
-export function requestTypeOf(edit: Pick<RequestNow, 'process' | 'target' | 'isReactivation'>): RequestType {
+export function requestTypeOf(
+  edit: Pick<RequestNow, 'process' | 'target' | 'isReactivation' | 'renewedPaper'>
+): RequestType {
   if (edit.process === 'CREATE') return 'CREATE';
   if (edit.isReactivation) return 'REACTIVATION';
   // Only close-shop and reactivation requests target a branch.
   if (edit.target === 'BRANCH') return 'CLOSE';
-  return 'UPDATE';
+  return edit.renewedPaper ? 'PAPER' : 'UPDATE';
 }
 
 /** Does this request wait on this recipient now — and can he act on it? */

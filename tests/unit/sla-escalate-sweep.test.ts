@@ -412,6 +412,7 @@ describe('owner decision 6: the drain e-mails what the sweep wrote, to those who
     process: e.process,
     target: e.isReactivation ? 'BRANCH' : 'CUSTOMER',
     isReactivation: e.isReactivation,
+    renewedPaper: false,
     approvalChain: CREDIT,
     currentStepIndex: Math.max(0, CREDIT.findIndex((s) => s.role === e.pendingRole)),
     pendingRole: e.pendingRole as Role | null,

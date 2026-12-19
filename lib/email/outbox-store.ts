@@ -22,6 +22,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import { isInformationKind, type EmailStatus, type OutboxRow, type RecentSends, type Recipient, type RequestNow, type SkipStatus } from './eligibility';
 import { requestScopeBranches } from '../permissions';
 import { parseSubmitGate } from '../edit-scope';
+import { carriesRenewedPaper } from '../renewed-papers';
 
 export interface OutboxStore {
   /** Rows past the maximum age, never claimed again: SKIPPED_STALE. Bounded per call. */
@@ -153,6 +154,7 @@ export function prismaOutboxStore(db: PrismaClient, scope?: { userIds: string[] 
           process: true,
           target: true,
           isReactivation: true,
+          attachmentChanges: true,
           approvalChain: true,
           currentStepIndex: true,
           pendingRole: true,
@@ -187,6 +189,7 @@ export function prismaOutboxStore(db: PrismaClient, scope?: { userIds: string[] 
         process: e.process,
         target: e.target,
         isReactivation: e.isReactivation,
+        renewedPaper: carriesRenewedPaper(e.attachmentChanges),
         approvalChain: e.approvalChain,
         currentStepIndex: e.currentStepIndex,
         pendingRole: e.pendingRole,

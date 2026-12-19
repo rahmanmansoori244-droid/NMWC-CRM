@@ -401,7 +401,8 @@ export function shapeStatusChanges(rows: StatusRow[], period: Pick<InsightPeriod
 
 // ── 5. Requests: the pipeline by state, and what waits now ──────────────────
 
-export const REQUEST_KINDS = ['create', 'update', 'close', 'reactivation'] as const;
+/** 'paper': a renewed credit paper, an update of no field (owner decisions 2026-12-19). */
+export const REQUEST_KINDS = ['create', 'update', 'paper', 'close', 'reactivation'] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 export const REQUEST_STATES = ['SUBMITTED', 'NEEDS_CORRECTION', 'APPROVED', 'REJECTED'] as const;
 export type RequestState = (typeof REQUEST_STATES)[number];
@@ -424,7 +425,7 @@ export type PipelineData = {
 };
 
 function zeroKinds(): Record<RequestKind, number> {
-  return { create: 0, update: 0, close: 0, reactivation: 0 };
+  return { create: 0, update: 0, paper: 0, close: 0, reactivation: 0 };
 }
 
 export function shapePipeline(rows: RequestRow[]): PipelineData {

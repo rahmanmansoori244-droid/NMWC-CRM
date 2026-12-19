@@ -139,12 +139,13 @@ function fixture(buckets: string[]): Insights {
         submitted: {
           create: { SUBMITTED: 3, NEEDS_CORRECTION: 1, APPROVED: 9, REJECTED: 0 },
           update: { SUBMITTED: 4, NEEDS_CORRECTION: 2, APPROVED: 20, REJECTED: 1 },
+          paper: { SUBMITTED: 0, NEEDS_CORRECTION: 0, APPROVED: 0, REJECTED: 0 },
           close: { SUBMITTED: 2, NEEDS_CORRECTION: 1, APPROVED: 3, REJECTED: 0 },
           reactivation: { SUBMITTED: 1, NEEDS_CORRECTION: 0, APPROVED: 1, REJECTED: 0 },
         },
         // Every step: 12. The Supervisor step: 9.
-        waitingAnyStep: { create: 5, update: 4, close: 2, reactivation: 1 },
-        waitingFirstStep: { create: 3, update: 4, close: 2, reactivation: 0 },
+        waitingAnyStep: { create: 5, update: 4, paper: 0, close: 2, reactivation: 1 },
+        waitingFirstStep: { create: 3, update: 4, paper: 0, close: 2, reactivation: 0 },
       },
     },
     heat: {
@@ -291,6 +292,33 @@ describe('what each role is shown', () => {
     expect(within(tile).getByText('12')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Open the approval queue' })).toBeNull();
     expect(tile.textContent).not.toMatch(/Not counted above/);
+  });
+
+  it('renewed papers are requests of their own kind, waiting with the others, and said not to be updates', async () => {
+    h.load.mockImplementation(async (_scope: unknown, period: InsightPeriod) => {
+      const data = fixture(period.buckets);
+      if (!data.pipeline.ok) throw new Error('the fixture has requests');
+      data.pipeline.data.submitted.paper = { SUBMITTED: 2, NEEDS_CORRECTION: 1, APPROVED: 5, REJECTED: 0 };
+      data.pipeline.data.waitingAnyStep.paper = 3;
+      data.pipeline.data.waitingFirstStep.paper = 2;
+      return data;
+    });
+    await open();
+    const card = screen.getByRole('heading', { name: 'Requests by state' }).closest('section')!;
+    const bar = (label: string) => within(card).getByText(label).closest('.text-xs')!;
+    expect([...bar('Renewed-paper requests').querySelectorAll('li')].map((li) => li.textContent!.trim())).toEqual([
+      'Waiting 2',
+      'Sent back 1',
+      'Approved 5',
+      'Closed by a merge 0',
+    ]);
+    // Beside the updates, which keep their own figures.
+    expect([...bar('Update requests').querySelectorAll('li')].map((li) => li.textContent!.trim())[2]).toBe('Approved 20');
+    // 12 and 9 without them: both totals, and the Pending approval tile, hold them.
+    expect(card.textContent).toContain('15 at any step, 11 of them in your approval queue');
+    expect(within(screen.getByText('Pending approval').parentElement!).getByText('11')).toBeTruthy();
+    const updated = screen.getByRole('heading', { name: 'Customers updated over time' }).closest('section')!;
+    expect(updated.textContent).toMatch(/Closures, reactivations, photos, renewed papers and imports are not updates here/);
   });
 
   it('the comparison with the period before says it runs to the same time of day while today is under way', async () => {

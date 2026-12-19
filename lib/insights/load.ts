@@ -21,7 +21,8 @@
  *     counted as requests, attributed to the draft's route and that route's
  *     current region (the /approvals/[id] gate for a CREATE);
  *   - customers updated: APPROVED UPDATE requests on the customer (target
- *     CUSTOMER, not reactivations), by reviewedAt, salesman requests apart from
+ *     CUSTOMER, not reactivations, and not renewed credit papers, which change no
+ *     field: owner decisions 2026-12-19), by reviewedAt, salesman requests apart from
  *     direct writes (submittedById = reviewedById), attributed to the customer's
  *     live branches in view, by their current route and region; for ranking
  *     ROUTES by their salesmen's work ("byRequestOnRoute") a request counts only
@@ -31,6 +32,8 @@
  *   - "the period before" (every prev count) runs exactly as long as the window
  *     has run so far (lib/insights/period.ts prevTo): like for like;
  *   - closures and reactivations: branch requests on the branch's own region;
+ *   - renewed credit papers: a kind of request of their own in the pipeline
+ *     (lib/renewed-papers-db.ts isRenewedPaperSql), inside its totals;
  *   - the request pipeline and "Pending approval": the /approvals/[id] gate
  *     (lib/service-status.ts countedInRegionsSql), states only, no timings —
  *     /status has those, under its own privacy rules. A Manager's Supervisor
@@ -56,6 +59,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { logger } from '../logger';
 import { managerQueueIds } from '../manager-queue';
+import { isRenewedPaperSql } from '../renewed-papers-db';
 import type { Grain, InsightPeriod } from './period';
 import { MANAGER_PENDING_STEP_ROLES, MAP, NEW_CUSTOMERS, OMAN_OFFSET_HOURS, UPDATED_CUSTOMERS } from './policy';
 import { STATEMENT_TIMEOUT_MS, WAVE_DEADLINE_MS, withinDeadline } from './rollout';
@@ -230,6 +234,7 @@ WITH ed AS (
     FROM "CustomerEdit" e
    WHERE e."process" = 'UPDATE' AND e."target" = 'CUSTOMER' AND e."state" = 'APPROVED'
      AND NOT e."isReactivation" AND e."customerId" IS NOT NULL
+     AND NOT ${isRenewedPaperSql('e')}
      AND e."reviewedAt" >= ${p.prevFrom} AND e."reviewedAt" < ${p.to}
      ${directWrites}
 ), fam AS (
@@ -335,6 +340,7 @@ function requestsSql(scope: ActiveScope, p: InsightPeriod, queueIds: readonly st
 SELECT CASE WHEN e."process" = 'CREATE' THEN 'create'
             WHEN e."isReactivation" THEN 'reactivation'
             WHEN e."target" = 'BRANCH' THEN 'close'
+            WHEN ${isRenewedPaperSql('e')} THEN 'paper'
             ELSE 'update' END AS "kind",
        e."state"::text AS "state",
        count(*) FILTER (WHERE e."submittedAt" >= ${p.from} AND e."submittedAt" < ${p.to})::int AS "submitted",

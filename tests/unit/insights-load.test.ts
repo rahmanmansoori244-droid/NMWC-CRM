@@ -47,8 +47,10 @@ import {
   shapePipeline,
   shapeState,
   shapeUpdated,
+  sumKinds,
   type StateRow,
 } from '@/lib/insights/shape';
+import { isRenewedPaperSql } from '@/lib/renewed-papers-db';
 
 const NOW = new Date('2026-10-05T08:00:00Z');
 const PERIOD = parsePeriod({ period: '7d' }, NOW);
@@ -319,13 +321,17 @@ describe('shaping', () => {
     const p = shapePipeline([
       { kind: 'create', state: 'SUBMITTED', submitted: 2, waiting: 5, waitingFirstStep: 3 },
       { kind: 'update', state: 'NEEDS_CORRECTION', submitted: 4, waiting: 0, waitingFirstStep: 0 },
+      { kind: 'paper', state: 'SUBMITTED', submitted: 1, waiting: 2, waitingFirstStep: 1 },
       { kind: 'mystery', state: 'SUBMITTED', submitted: 9, waiting: 9, waitingFirstStep: 9 },
       { kind: 'close', state: 'DRAFT', submitted: 1, waiting: 0, waitingFirstStep: 0 },
     ]);
     expect(p.submitted.create.SUBMITTED).toBe(2);
     expect(p.submitted.update.NEEDS_CORRECTION).toBe(4);
-    expect(p.waitingAnyStep).toEqual({ create: 5, update: 0, close: 0, reactivation: 0 });
-    expect(p.waitingFirstStep).toEqual({ create: 3, update: 0, close: 0, reactivation: 0 });
+    expect(p.waitingAnyStep).toEqual({ create: 5, update: 0, paper: 2, close: 0, reactivation: 0 });
+    expect(p.waitingFirstStep).toEqual({ create: 3, update: 0, paper: 1, close: 0, reactivation: 0 });
+    // Owner decisions 2026-12-19: a renewed credit paper is a kind of its own, inside the totals.
+    expect(p.submitted.paper.SUBMITTED).toBe(1);
+    expect([sumKinds(p.waitingAnyStep), sumKinds(p.waitingFirstStep)]).toEqual([7, 4]);
   });
 
   it('heat: cell corners from integer grid indices; totals from their own rows', () => {
@@ -346,6 +352,25 @@ describe('shaping', () => {
     expect(pct(1, 0)).toBeNull();
     expect(changePct(12, 10)).toBe(20);
     expect(changePct(5, 0)).toBeNull();
+  });
+});
+
+describe('owner decisions 2026-12-19: a renewed credit paper is not an update', () => {
+  const IS_PAPER = isRenewedPaperSql('e').sql;
+
+  it('"customers updated" leaves it out, in the one place its requests are picked', () => {
+    const q = __sql.updatedSql(MANAGER, PERIOD);
+    expect(q.sql.split(IS_PAPER)).toHaveLength(2);
+    expect(q.sql).toContain(`AND NOT ${IS_PAPER}`);
+    // Before the change families and the routes are read off the requests.
+    expect(q.sql.indexOf(IS_PAPER)).toBeLessThan(q.sql.indexOf('), fam AS ('));
+  });
+
+  it('"requests by state" names it a kind of its own, and only a request on the customer', () => {
+    const q = __sql.requestsSql(MANAGER, PERIOD, ['e-q1']);
+    const cases = [...q.sql.matchAll(/(?:THEN|ELSE) '(\w+)'/g)].map((m) => m[1]);
+    expect(cases).toEqual(['create', 'reactivation', 'close', 'paper', 'update']);
+    expect(q.sql).toContain(`WHEN ${IS_PAPER} THEN 'paper'`);
   });
 });
 

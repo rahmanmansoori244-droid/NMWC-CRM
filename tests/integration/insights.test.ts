@@ -7,11 +7,13 @@
  *     customers canSeeCustomer admits, the new-customer requests /approvals/[id]
  *     lets a Manager open, and countedInRegionsSql itself for requests — with a
  *     customer whose branches sit in two regions among the fixtures;
- *   - the definitions: direct writes are their own series, close-shop requests
- *     and reactivations are never "updated", and a non-array fieldChanges does
- *     not break the query (a route never changes region — owner, 2026-10-11, gap
- *     16 — so the moved-route case this suite had is gone: the database refuses
- *     the move, tests/integration/route-region-fixed.test.ts);
+ *   - the definitions: direct writes are their own series, close-shop requests,
+ *     reactivations and renewed credit papers (owner decisions 2026-12-19) are
+ *     never "updated", a renewed paper is a kind of request of its own, and a
+ *     non-array fieldChanges does not break the query (a route never changes
+ *     region — owner, 2026-10-11, gap 16 — so the moved-route case this suite had
+ *     is gone: the database refuses the move,
+ *     tests/integration/route-region-fixed.test.ts);
  *   - Oman days: a decision at 21:00 UTC lands on the next Oman day, and the week
  *     bucket Postgres computes is the one lib/insights/period.ts gap-fills;
  *   - a multi-region customer adds no heat cell and no route count from its other
@@ -32,6 +34,7 @@ import { pointsAtProduction } from '../../scripts/lib/assert-not-production';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import type { Role } from '@prisma/client';
 import { purgeCustomerEdits } from '../support/audit';
+import { renewedPaperEntries } from '@/lib/renewed-papers';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -220,6 +223,17 @@ describe.skipIf(!ENABLED)('F2: the insights dashboard queries', () => {
       fieldChanges: [{ field: `branch.${cust.in2!.branchIds[0]}.status`, before: 'CLOSED', after: 'ACTIVE' }],
     });
 
+    // Nor is a renewed credit paper, approved or waiting (it changes no field).
+    const paper = { attachmentChanges: renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: ['synthetic-page'] }]) };
+    await edit('paperOdd', { ...paper, customerId: cust.odd!.id, ...approved('2099-06-24T06:00:00') });
+    await edit('paperMulti', { ...paper, customerId: cust.multi!.id, ...approved('2099-06-24T06:00:00') });
+    await edit('waitPaperOdd', {
+      ...paper, customerId: cust.odd!.id, state: 'SUBMITTED', pendingRole: 'SUPERVISOR', submittedAt: D('2099-06-25T06:00:00'),
+    });
+    await edit('waitPaperImported', {
+      ...paper, customerId: cust.imported!.id, state: 'SUBMITTED', pendingRole: 'ACCOUNTANT', submittedAt: D('2099-06-25T06:00:00'),
+    });
+
     // Waiting now. One open request per customer (CustomerEdit_open_per_customer).
     await edit('waitUpdNogps', {
       customerId: cust.nogps!.id, state: 'SUBMITTED', pendingRole: 'SUPERVISOR', submittedAt: D('2099-06-20T06:00:00'),
@@ -396,7 +410,9 @@ describe.skipIf(!ENABLED)('F2: the insights dashboard queries', () => {
     const inScope = scopeLib.resolveInsightScope('MANAGER', manager([reg.in]), noFilter);
     const waiting = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT e."id" FROM "CustomerEdit" e WHERE e."id" = ANY(${editIds}::text[]) AND e."state" = 'SUBMITTED' AND ${sql.requestInScopeSql(inScope)}`);
-    expect(new Set(waiting.map((r) => r.id))).toEqual(new Set([edits.waitUpdNogps, edits.waitCreateIn, edits.waitCreateAcc]));
+    expect(new Set(waiting.map((r) => r.id))).toEqual(
+      new Set([edits.waitUpdNogps, edits.waitCreateIn, edits.waitCreateAcc, edits.waitPaperOdd, edits.waitPaperImported])
+    );
   });
 
   it('the whole loader, as a Manager of "in": the definitions hold', async () => {
@@ -432,7 +448,8 @@ describe.skipIf(!ENABLED)('F2: the insights dashboard queries', () => {
     expect(c.series.find((b) => b.bucket === '2099-06-10')?.cash).toBe(0);
     expect(c.series).toHaveLength(30);
 
-    // Updated: in (request), in2 (direct write only), multi (request). Not the close, not the reactivation.
+    // Updated: in (request), in2 (direct write only), multi (request). Not the close, not the
+    // reactivation, not the renewed papers: odd had nothing else, multi's adds no change.
     const u = data.updated.data;
     expect(u.customers).toBe(3);
     expect(u.byRequest).toBe(2);
@@ -456,9 +473,11 @@ describe.skipIf(!ENABLED)('F2: the insights dashboard queries', () => {
 
     // Waiting: the Supervisor step holds the update and the new-customer request (now included).
     const pipe = data.pipeline.data;
-    expect(pipe.waitingFirstStep).toEqual({ create: 1, update: 1, close: 0, reactivation: 0 });
-    expect(pipe.waitingAnyStep).toEqual({ create: 2, update: 1, close: 0, reactivation: 0 });
+    expect(pipe.waitingFirstStep).toEqual({ create: 1, update: 1, paper: 1, close: 0, reactivation: 0 });
+    expect(pipe.waitingAnyStep).toEqual({ create: 2, update: 1, paper: 2, close: 0, reactivation: 0 });
     expect(pipe.submitted.create.APPROVED).toBe(2);
+    // The approved updates are updIn and updMulti (a direct write never queues); the papers stand apart.
+    expect([pipe.submitted.update.APPROVED, pipe.submitted.paper.APPROVED, pipe.submitted.paper.SUBMITTED]).toEqual([2, 2, 2]);
 
     // The map: one region in view, so 0.01° cells; never the other region's branch.
     const h = data.heat.data;

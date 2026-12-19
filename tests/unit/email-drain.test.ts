@@ -154,6 +154,7 @@ const update = (id: string, over: Partial<RequestNow> = {}): RequestNow => ({
   process: 'UPDATE',
   target: 'CUSTOMER',
   isReactivation: false,
+  renewedPaper: false,
   approvalChain: resolveChain(EditProcess.UPDATE, PaymentTerms.CASH),
   currentStepIndex: 0,
   pendingRole: null,
