@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { EditProcess, PaymentTerms } from '@prisma/client';
 import { resolveChain } from '@/lib/approval-chains';
 import { CREDIT_DECLARATION, PRINT_DIALOG_HINT, TEMIX_CODE_MIGRATED, TEMIX_CODE_NONE } from '@/lib/print';
+import { renewedPaperEntries, type RenewedPaper } from '@/lib/renewed-papers';
 import { stripComments } from '../support/strip-comments';
 import { LEGACY_CREDIT_CHAIN } from '../support/legacy-chain';
 
@@ -39,6 +40,9 @@ const h = vi.hoisted(() => ({
   customer: null as Record<string, unknown> | null,
   attachments: [] as Att[],
   batch: null as { uploadedAt: Date } | null,
+  /** The requests the documents on file came on, and every read of them. */
+  renewals: [] as Array<Record<string, unknown>>,
+  renewalReads: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -76,6 +80,23 @@ vi.mock('@/lib/db', () => ({
     customerEdit: {
       findUnique: async ({ where }: { where: { id: string } }) => (h.edit && h.edit.id === where.id ? h.edit : null),
       findFirst: async () => h.request,
+      findMany: async (args: {
+        where: { id: { in: string[] }; state: string };
+        select: { steps: { where: { decision: string }; orderBy: { at: 'asc' | 'desc' }; take: number } };
+      }) => {
+        h.renewalReads(args);
+        const { where, orderBy, take } = args.select.steps;
+        const sign = orderBy.at === 'desc' ? -1 : 1;
+        return h.renewals
+          .filter((e) => args.where.id.in.includes(e.id as string) && e.state === args.where.state)
+          .map((e) => ({
+            ...e,
+            steps: (e.steps as Array<{ decision: string; at: Date }>)
+              .filter((s) => s.decision === where.decision)
+              .sort((a, b) => sign * (a.at.getTime() - b.at.getTime()))
+              .slice(0, take),
+          }));
+      },
     },
     customer: {
       findFirst: async ({ where }: { where: { id: string } }) => (h.customer && h.customer.id === where.id ? h.customer : null),
@@ -200,6 +221,8 @@ beforeEach(() => {
   h.customer = null;
   h.attachments = [];
   h.batch = null;
+  h.renewals = [];
+  h.renewalReads.mockClear();
 });
 afterEach(cleanup);
 
@@ -467,6 +490,134 @@ describe('the final customer form', () => {
       '/api/photos/x-b2',
     ]);
     expect(images(container)[2]![1]).toBe('Signed credit application');
+  });
+
+  describe('renewed credit papers (owner decisions 2026-12-19)', () => {
+    const RENEWAL = 'ckpaper0000000000000000001';
+    const onboarding = () => ({
+      id: EDIT,
+      cycle: 1,
+      approvalChain: CREDIT_CHAIN,
+      submittedAt: new Date('2026-10-10T05:00:00Z'),
+      submittedBy: { fullName: 'Salesman One' },
+      steps: steps(CREDIT_CHAIN),
+    });
+    /** A renewed-paper request: sent back once by the Accountant to the Manager's step, then approved. */
+    const renewal = (papers: RenewedPaper[], o: Record<string, unknown> = {}) => ({
+      id: RENEWAL,
+      state: 'APPROVED',
+      process: 'UPDATE',
+      target: 'CUSTOMER',
+      isReactivation: false,
+      branchId: null,
+      fieldChanges: [],
+      attachmentChanges: renewedPaperEntries(papers),
+      submittedBy: { fullName: 'Salesman Two' },
+      steps: [
+        { decision: 'APPROVED', at: new Date('2026-12-17T06:00:00Z'), actor: { fullName: 'Manager Two' } },
+        { decision: 'REJECTED', at: new Date('2026-12-18T06:00:00Z'), actor: { fullName: 'Accountant Nine' } },
+        { decision: 'APPROVED', at: new Date('2026-12-18T07:00:00Z'), actor: { fullName: 'Manager Three' } },
+        // 22:30 in UTC is the next day in Oman.
+        { decision: 'APPROVED', at: new Date('2026-12-18T22:30:00Z'), actor: { fullName: 'Accountant Two' } },
+      ],
+      ...o,
+    });
+    /** The ID card on file was renewed with two pages; the tax card is still the onboarding one. */
+    const onFile = () => [
+      att('o-id', 'ID_CARD', { customerId: CUST, editId: EDIT, deletedAt: new Date() }),
+      att('o-tax', 'TAX_CARD', { customerId: CUST, editId: EDIT }),
+      att('o-form', 'CREDIT_FORM', { customerId: CUST, editId: EDIT }),
+      att('n-id1', 'ID_CARD', { customerId: CUST, editId: RENEWAL }),
+      att('n-id2', 'ID_CARD', { customerId: CUST, editId: RENEWAL }),
+    ];
+    const captions = (container: HTMLElement) => [...container.querySelectorAll('figcaption')].map((c) => c.textContent);
+    const trailOf = () => screen.getByRole('table', { name: 'Approval trail' }).outerHTML;
+    beforeEach(() => {
+      as('GM');
+      h.customer = customer('CREDIT', { crPhotoId: null, branches: [branch('b1', 'g1', { shopPhotoId: null })] });
+      h.request = onboarding();
+    });
+
+    it('each page it put on file says when, who added it and who approved it; nothing else changes', async () => {
+      h.attachments = onFile();
+      h.renewals = [renewal([{ kind: 'ID_CARD', attachmentIds: ['n-id1', 'n-id2'] }])];
+      const { container } = await customerPage();
+      const line = 'Renewed 19/12/2026. Added by Salesman Two, approved by Accountant Two.';
+      expect(images(container)).toEqual([
+        ['/api/photos/n-id1', `Owner's ID card — page 1 of 2. ${line}`],
+        ['/api/photos/n-id2', `Owner's ID card — page 2 of 2. ${line}`],
+        ['/api/photos/o-tax', 'Tax card'],
+        ['/api/photos/o-form', 'Signed credit application'],
+      ]);
+      // On the paper, under the page, not only as the picture's text.
+      expect(captions(container)).toEqual(images(container).map(([, alt]) => alt));
+      // One read, of the one request that is not the onboarding one.
+      expect(h.renewalReads).toHaveBeenCalledTimes(1);
+      expect(h.renewalReads.mock.calls[0]![0].where.id).toEqual({ in: [RENEWAL] });
+      // The approval trail is the onboarding's, as without any renewal.
+      const trail = trailOf();
+      expect(trail).toContain('SUPERVISOR Person');
+      expect(trail).not.toMatch(/Salesman Two|Accountant Two|Manager T/);
+      cleanup();
+      h.attachments = onFile().filter((a) => a.editId === EDIT);
+      await customerPage();
+      expect(trailOf()).toBe(trail);
+    });
+
+    it('two renewals, one of two papers: each page names its own request', async () => {
+      const SECOND = 'ckpaper0000000000000000002';
+      h.attachments = [
+        att('n-id1', 'ID_CARD', { customerId: CUST, editId: RENEWAL }),
+        att('n-tax', 'TAX_CARD', { customerId: CUST, editId: RENEWAL }),
+        att('n-vat', 'VAT_CERT', { customerId: CUST, editId: SECOND }),
+      ];
+      h.renewals = [
+        renewal([
+          { kind: 'ID_CARD', attachmentIds: ['n-id1'] },
+          { kind: 'TAX_CARD', attachmentIds: ['n-tax'] },
+        ]),
+        // A Manager's own: one step, the Accountant's.
+        renewal([{ kind: 'VAT_CERT', attachmentIds: ['n-vat'] }], {
+          id: SECOND,
+          submittedBy: { fullName: 'Manager Two' },
+          steps: [{ decision: 'APPROVED', at: new Date('2026-12-20T06:00:00Z'), actor: { fullName: 'Accountant Nine' } }],
+        }),
+      ];
+      const { container } = await customerPage();
+      const first = 'Renewed 19/12/2026. Added by Salesman Two, approved by Accountant Two.';
+      expect(captions(container)).toEqual([
+        `Owner's ID card. ${first}`,
+        'VAT registration certificate. Renewed 20/12/2026. Added by Manager Two, approved by Accountant Nine.',
+        `Tax card. ${first}`,
+      ]);
+    });
+
+    it('with no renewal the captions are as before, and no request is read for them', async () => {
+      h.attachments = [
+        att('o-id', 'ID_CARD', { customerId: CUST, editId: EDIT }),
+        // Put on file by hand, on no request.
+        att('m-vat', 'VAT_CERT', { customerId: CUST }),
+      ];
+      const { container } = await customerPage();
+      expect(captions(container)).toEqual(["Owner's ID card", 'VAT registration certificate']);
+      expect(h.renewalReads).not.toHaveBeenCalled();
+    });
+
+    it('a request that cannot be read, or is not approved, gives no line; the page is printed all the same', async () => {
+      h.attachments = [att('n-id1', 'ID_CARD', { customerId: CUST, editId: RENEWAL })];
+      const papers: RenewedPaper[] = [{ kind: 'ID_CARD', attachmentIds: ['n-id1'] }];
+      for (const o of [
+        { attachmentChanges: [...renewedPaperEntries(papers), { v: 9 }] },
+        { fieldChanges: [{ field: 'customer.notes', before: null, after: 'x' }] },
+        { state: 'SUBMITTED' },
+        { attachmentChanges: [] },
+      ]) {
+        h.renewals = [renewal(papers, o)];
+        const { container } = await customerPage();
+        expect(captions(container), JSON.stringify(o)).toEqual(["Owner's ID card"]);
+        cleanup();
+      }
+    });
   });
 
   it('a cash customer: Supervisor and Accountant boxes only, and no credit terms', async () => {

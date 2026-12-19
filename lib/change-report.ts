@@ -23,6 +23,8 @@
  * Source of truth for "changed" is CustomerEdit.fieldChanges (the frozen diff
  * the approver saw) — NOT Customer.updatedAt, which also moves on imports,
  * photo wiring and completeness rescoring.
+ * A renewed credit paper (lib/renewed-papers.ts, owner decisions 2026-12-19) is a
+ * CustomerEdit too, but changes no field: it is not an edit of this report.
  *
  * Role scope is the export scope (lib/export-scope.ts): Supervisor = team
  * routes, Manager = managed regions, Steward/Viewer = org-wide.
@@ -40,6 +42,7 @@ import { keysetPages } from './keyset';
 // same Oman day, so both files put a row on one day. Plain arithmetic, no Intl call per cell.
 import { omanDateISO, omanStamp } from './tz';
 import { includeTestRows, viewerIsTest } from './test-records';
+import { carriesRenewedPaper } from './renewed-papers';
 
 export type ChangeReportFilters = {
   /** Window start (inclusive). Defaults to the beginning of time. */
@@ -336,6 +339,7 @@ export async function buildChangeReport(
       customerId: true,
       state: true,
       fieldChanges: true,
+      attachmentChanges: true,
       submittedAt: true,
       reviewedAt: true,
       submittedBy: { select: { id: true, username: true, fullName: true } },
@@ -343,7 +347,9 @@ export async function buildChangeReport(
     },
     orderBy: [{ reviewedAt: 'asc' }, { submittedAt: 'asc' }],
   });
-  const scopedEdits = edits.filter((e) => e.customerId && customerIds.has(e.customerId));
+  const scopedEdits = edits.filter(
+    (e) => e.customerId && customerIds.has(e.customerId) && !carriesRenewedPaper(e.attachmentChanges)
+  );
 
   // Photo captors → usernames (for "by" on photo highlights).
   const captorIds = new Set<string>();

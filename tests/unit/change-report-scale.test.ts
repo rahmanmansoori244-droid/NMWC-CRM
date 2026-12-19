@@ -26,6 +26,7 @@ vi.mock('@/lib/db', () => ({
 
 import { approvalIndex, approvedByFor, buildChangeReport, CHANGE_REPORT_ROW_CEILING } from '@/lib/change-report';
 import { parseWorkbook } from '@/lib/excel';
+import { renewedPaperEntries } from '@/lib/renewed-papers';
 import { matchesWhere } from '../support/where-eval';
 
 describe('approved_by — who approved changes on a row', () => {
@@ -217,6 +218,60 @@ describe('buildChangeReport — a point change (phase-2 review, finding 2)', () 
     } finally {
       h.edits = [];
     }
+  });
+});
+
+describe('buildChangeReport — a renewed credit paper is not an update (owner decisions 2026-12-19)', () => {
+  const branch = reportBranch('0001-01', 'C5');
+  const at = new Date('2026-12-19T08:00:00.000Z');
+  const edit = (id: string, who: string, over: Record<string, unknown>) => ({
+    id,
+    customerId: branch.customerId,
+    state: 'APPROVED',
+    fieldChanges: [],
+    attachmentChanges: [],
+    submittedAt: at,
+    reviewedAt: at,
+    submittedBy: { id: `u-${who}`, username: who, fullName: who },
+    reviewedBy: { username: 'accountant.one', fullName: 'Accountant One' },
+    ...over,
+  });
+  const paper = { attachmentChanges: renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: ['p1', 'p2'] }]) };
+  const phone = { fieldChanges: [{ field: 'customer.primaryPhone', before: '91111111', after: '92222222' }] };
+  const report = async (edits: unknown[], filters: Parameters<typeof buildChangeReport>[1] = {}) => {
+    h.findMany.mockReset().mockResolvedValueOnce([branch]).mockResolvedValue([]);
+    h.count.mockResolvedValueOnce(1);
+    h.edits = edits;
+    try {
+      const out = await buildChangeReport(steward, filters);
+      const sheets = await parseWorkbook(out.bytes);
+      const rows = (name: string) => sheets.find((s) => s.name === name)!.rows;
+      return { out, changes: rows('Changes'), bySalesman: rows('By salesman') };
+    } finally {
+      h.edits = [];
+    }
+  };
+
+  it('approved or waiting, it is no row, no changed customer and no edit of its salesman', async () => {
+    const papers = [
+      edit('e1', 'salesman.paper', paper),
+      edit('e2', 'salesman.paper', { ...paper, state: 'SUBMITTED', reviewedAt: null, reviewedBy: null }),
+    ];
+    const { out, changes, bySalesman } = await report(papers, { includePending: true });
+    expect(changes).toEqual([]);
+    expect(bySalesman).toEqual([]);
+    expect(out.changedRows).toBe(0);
+    // Nothing at all in a file of changed customers only.
+    expect((await report(papers, { includePending: true, onlyChanged: true })).out.rowCount).toBe(0);
+  });
+
+  it('beside a real update of the same salesman, only the update counts', async () => {
+    const { out, changes, bySalesman } = await report([edit('e1', 'salesman.one', paper), edit('e2', 'salesman.one', phone)]);
+    expect(changes.map((r) => r.field)).toEqual(['phone']);
+    expect(bySalesman).toHaveLength(1);
+    expect(Number(bySalesman[0]!.edits_approved)).toBe(1);
+    expect(Number(bySalesman[0]!.fields_changed)).toBe(1);
+    expect(out.changedRows).toBe(1);
   });
 });
 

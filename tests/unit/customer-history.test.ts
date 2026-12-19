@@ -13,6 +13,7 @@ import { Prisma, Role } from '@prisma/client';
 import { canSeeCustomerHistory } from '@/lib/permissions';
 import { PII_CLASSIFICATION } from '@/lib/compliance/pii-classification';
 import { omanDate, omanDateTime } from '@/lib/tz';
+import { renewedPaperEntries } from '@/lib/renewed-papers';
 import {
   BRANCH_VALUE_FIELDS,
   CUSTOMER_VALUE_FIELDS,
@@ -161,11 +162,12 @@ const L: HistoryLookups = buildLookups({
   ],
   batches: [{ id: 'bat1', filename: 'master-oct.xlsx', kind: 'CUSTOMER' }],
   edits: [
-    { id: 'e-create', process: 'CREATE', target: 'CUSTOMER', isReactivation: false, state: 'APPROVED', submittedById: 's1', reviewedById: 'acc', customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
-    { id: 'e-upd', process: 'UPDATE', target: 'CUSTOMER', isReactivation: false, state: 'APPROVED', submittedById: 's1', reviewedById: 'm1', customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
-    { id: 'e-close', process: 'UPDATE', target: 'BRANCH', isReactivation: false, state: 'APPROVED', submittedById: 's1', reviewedById: 'm1', customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
-    { id: 'e-react', process: 'UPDATE', target: 'BRANCH', isReactivation: true, state: 'SUBMITTED', submittedById: 's1', reviewedById: null, customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
-    { id: 'e-direct', process: 'UPDATE', target: 'CUSTOMER', isReactivation: false, state: 'APPROVED', submittedById: 'stw', reviewedById: 'stw', customerId: X, submittedBy: { fullName: 'Aisha Al Hinai' } },
+    { id: 'e-create', process: 'CREATE', target: 'CUSTOMER', isReactivation: false, attachmentChanges: [], state: 'APPROVED', submittedById: 's1', reviewedById: 'acc', customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
+    { id: 'e-upd', process: 'UPDATE', target: 'CUSTOMER', isReactivation: false, attachmentChanges: [], state: 'APPROVED', submittedById: 's1', reviewedById: 'm1', customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
+    { id: 'e-close', process: 'UPDATE', target: 'BRANCH', isReactivation: false, attachmentChanges: [], state: 'APPROVED', submittedById: 's1', reviewedById: 'm1', customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
+    { id: 'e-react', process: 'UPDATE', target: 'BRANCH', isReactivation: true, attachmentChanges: [], state: 'SUBMITTED', submittedById: 's1', reviewedById: null, customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
+    { id: 'e-direct', process: 'UPDATE', target: 'CUSTOMER', isReactivation: false, attachmentChanges: [], state: 'APPROVED', submittedById: 'stw', reviewedById: 'stw', customerId: X, submittedBy: { fullName: 'Aisha Al Hinai' } },
+    { id: 'e-paper', process: 'UPDATE', target: 'CUSTOMER', isReactivation: false, attachmentChanges: renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: ['p1', 'p2'] }]), state: 'APPROVED', submittedById: 's1', reviewedById: 'acc', customerId: X, submittedBy: { fullName: 'Salim Al Balushi' } },
   ],
 });
 
@@ -560,6 +562,7 @@ describe('what caused it', () => {
     ['edit:e-upd', 'Update request sent by Salim Al Balushi', '/audit?entityType=CustomerEdit&q=e-upd'],
     ['edit:e-close', 'Close-shop request sent by Salim Al Balushi', '/audit?entityType=CustomerEdit&q=e-close'],
     ['edit:e-react', 'Reactivation request sent by Salim Al Balushi', '/audit?entityType=CustomerEdit&q=e-react'],
+    ['edit:e-paper', 'Renewed-paper request sent by Salim Al Balushi', '/audit?entityType=CustomerEdit&q=e-paper'],
     ['edit:e-direct', 'Direct change by Aisha Al Hinai, no approval step', `/audit?entityType=Customer&q=${X}`],
     ['edit:e-unknown', 'Request e-unknown', null],
     ['import:bat1:12:full', 'Import master-oct.xlsx, row 12', '/import/bat1'],
@@ -599,7 +602,7 @@ describe('what caused it', () => {
   it('a direct write made before a merge links to the customer it was written on', () => {
     const merged = buildLookups({
       edits: [
-        { id: 'e-old', process: 'UPDATE', target: 'CUSTOMER', isReactivation: false, state: 'APPROVED', submittedById: 'stw', reviewedById: 'stw', customerId: Y, originalCustomerId: X, submittedBy: { fullName: 'Aisha Al Hinai' } },
+        { id: 'e-old', process: 'UPDATE', target: 'CUSTOMER', isReactivation: false, attachmentChanges: [], state: 'APPROVED', submittedById: 'stw', reviewedById: 'stw', customerId: Y, originalCustomerId: X, submittedBy: { fullName: 'Aisha Al Hinai' } },
       ],
     });
     expect(describeSource('edit:e-old', merged).href).toBe(`/audit?entityType=Customer&q=${X}`);

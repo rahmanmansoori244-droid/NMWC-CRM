@@ -25,6 +25,7 @@ import { canSeeCustomer, filterBranchesByScope, loadScope } from './access';
 import type { SessionUser } from './permissions';
 import { canPrint, creditApplicationAvailable, signatureRolesFor } from './print';
 import {
+  DECISION_APPROVED,
   DECISION_FORM_UPLOADED,
   DECISION_REJECTED,
   parseChain,
@@ -38,6 +39,8 @@ import {
   type DecisionBoundKind,
 } from './credit-documents';
 import { formatRequestedLimit } from './decision-token';
+import { readRenewedPapers, renewedPaperIds } from './renewed-papers';
+import { omanDate } from './tz';
 
 /** One label and value of an information grid. `wide` spans both columns (an address, the notes). */
 export type PrintRow = { label: string; value: string | null; mono?: boolean; wide?: boolean };
@@ -163,20 +166,67 @@ function shopRows(b: BranchLike): PrintRow[] {
   ];
 }
 
-/** Each page of each document kind, captioned "Owner's ID card — page 1 of 2". */
-function documentFigures(docs: ReadonlyArray<{ id: string; kind: string }>): PrintFigure[] {
+/**
+ * Each page of each document kind, captioned "Owner's ID card — page 1 of 2",
+ * and after it where a renewed page came from (`renewals`, by page id).
+ */
+function documentFigures(
+  docs: ReadonlyArray<{ id: string; kind: string }>,
+  renewals: ReadonlyMap<string, string> = new Map()
+): PrintFigure[] {
   const out: PrintFigure[] = [];
   for (const kind of DOCUMENT_ORDER) {
     const pages = docs.filter((d) => d.kind === kind);
-    pages.forEach((d, i) =>
-      out.push({
-        id: d.id,
-        caption: pages.length > 1 ? `${CREDIT_DOCUMENT_LABELS[kind]} — page ${i + 1} of ${pages.length}` : CREDIT_DOCUMENT_LABELS[kind],
-        document: true,
-      })
-    );
+    pages.forEach((d, i) => {
+      const name = pages.length > 1 ? `${CREDIT_DOCUMENT_LABELS[kind]} — page ${i + 1} of ${pages.length}` : CREDIT_DOCUMENT_LABELS[kind];
+      const renewal = renewals.get(d.id);
+      out.push({ id: d.id, caption: renewal ? `${name}. ${renewal}` : name, document: true });
+    });
   }
   return out;
+}
+
+/**
+ * Owner decisions 2026-12-19: for each page on file that an approved
+ * renewed-paper request put there, the line printed under it: "Renewed
+ * 19/12/2026. Added by A, approved by B.". A page keeps the id of the request it
+ * came on, so this is read off that request and the row of its final approval
+ * (the date is the day it went on file). Pages of the onboarding request have no
+ * line, and cost no read.
+ */
+async function renewalLines(
+  docs: ReadonlyArray<{ id: string; editId: string | null }>,
+  onboardingId: string | undefined
+): Promise<Map<string, string>> {
+  const editIds = [...new Set(docs.map((d) => d.editId))].filter((id): id is string => !!id && id !== onboardingId);
+  if (editIds.length === 0) return new Map();
+  const requests = await prisma.customerEdit.findMany({
+    where: { id: { in: editIds }, state: 'APPROVED' },
+    select: {
+      process: true,
+      target: true,
+      isReactivation: true,
+      branchId: true,
+      fieldChanges: true,
+      attachmentChanges: true,
+      submittedBy: { select: { fullName: true } },
+      steps: {
+        where: { decision: DECISION_APPROVED },
+        orderBy: { at: 'desc' },
+        take: 1,
+        select: { at: true, actor: { select: { fullName: true } } },
+      },
+    },
+  });
+  return new Map(
+    requests.flatMap((request) => {
+      const read = readRenewedPapers(request);
+      const final = request.steps[0];
+      if (read.state !== 'papers' || !final) return [];
+      const line = `Renewed ${omanDate(final.at)}. Added by ${request.submittedBy.fullName}, approved by ${final.actor.fullName}.`;
+      return renewedPaperIds(read.papers).map((id): [string, string] => [id, line]);
+    })
+  );
 }
 
 const CR_CAPTION = 'CR copy';
@@ -466,7 +516,7 @@ export async function loadCustomerFormPrint(user: SessionUser, customerId: strin
   const [docs, extras, request] = await Promise.all([
     prisma.attachment.findMany({
       where: { customerId: customer.id, deletedAt: null, kind: { in: [...DECISION_BOUND_KINDS] } },
-      select: { id: true, kind: true },
+      select: { id: true, kind: true, editId: true },
       orderBy: { createdAt: 'asc' },
     }),
     branchIds.length > 0
@@ -502,7 +552,7 @@ export async function loadCustomerFormPrint(user: SessionUser, customerId: strin
   const many = branches.length > 1;
   const figures: PrintFigure[] = [
     ...(customer.crPhotoId && live.has(customer.crPhotoId) ? [{ id: customer.crPhotoId, caption: CR_CAPTION, document: true }] : []),
-    ...documentFigures(docs),
+    ...documentFigures(docs, await renewalLines(docs, request?.id)),
     ...branches.flatMap((b) =>
       branchFigures(
         b.branchName,

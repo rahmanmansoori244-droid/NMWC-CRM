@@ -192,6 +192,7 @@ export async function loadCustomerHistory(
             process: true,
             target: true,
             isReactivation: true,
+            attachmentChanges: true,
             state: true,
             submittedById: true,
             reviewedById: true,

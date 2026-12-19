@@ -36,6 +36,7 @@ import type { Route } from 'next';
 import { ROLE_LABELS } from './account-edit';
 import { SOURCE_RE } from './change-context';
 import { CREDIT_DOCUMENT_LABELS, isDecisionBoundKind } from './credit-documents';
+import { carriesRenewedPaper } from './renewed-papers';
 import { omanDate, omanDateTime } from './tz';
 
 // ── Constants ─────────────────────────────────────────────
@@ -232,6 +233,8 @@ export type EditLookup = {
   process: 'CREATE' | 'UPDATE';
   target: 'CUSTOMER' | 'BRANCH';
   isReactivation: boolean;
+  /** Owner decisions 2026-12-19: new pages of a credit paper, no field change. */
+  renewedPaper: boolean;
   submitter: string | null;
   /** A Manager's or Steward's own write: approved by himself in the same transaction. */
   direct: boolean;
@@ -266,6 +269,7 @@ export type LookupRows = {
     process: 'CREATE' | 'UPDATE';
     target: 'CUSTOMER' | 'BRANCH';
     isReactivation: boolean;
+    attachmentChanges: unknown;
     state: string;
     submittedById: string;
     reviewedById: string | null;
@@ -301,6 +305,7 @@ export function buildLookups(rows: LookupRows): HistoryLookups {
           process: e.process,
           target: e.target,
           isReactivation: e.isReactivation,
+          renewedPaper: carriesRenewedPaper(e.attachmentChanges),
           submitter: e.submittedBy?.fullName ?? null,
           // services/edits.ts isDirectWrite: a Manager's or Steward's submit is
           // applied at once, approved by himself. No one else approves his own
@@ -529,6 +534,7 @@ function requestName(e: EditLookup | undefined): string {
   if (!e) return 'Request';
   if (e.process === 'CREATE') return 'New-customer request';
   if (e.target === 'BRANCH') return e.isReactivation ? 'Reactivation request' : 'Close-shop request';
+  if (e.renewedPaper) return 'Renewed-paper request';
   return 'Update request';
 }
 
