@@ -164,8 +164,10 @@ export type ServiceStatus = {
   jobs: JobState[];
 };
 
-/** A job as the page may show it: everything but the error text, plus Vercel's last successful run. */
-export type JobState = Omit<HeartbeatReport, 'lastError'> & { lastVercelRunAt: string | null };
+/** What a job's report keeps for the monitor bearer: the error text and the run's own counts. */
+type BearerOnly = 'lastError' | 'counts' | 'lookAt';
+/** A job as the page may show it: the rest of the report, plus Vercel's last successful run. */
+export type JobState = Omit<HeartbeatReport, BearerOnly> & { lastVercelRunAt: string | null };
 
 /**
  * A failed job's error text is scrubbed, but it is served only to the monitor
@@ -175,7 +177,9 @@ export type JobState = Omit<HeartbeatReport, 'lastError'> & { lastVercelRunAt: s
 export function withoutErrorText(job: HeartbeatReport, lastVercelRunAt: Date | null = null): JobState {
   const rest: Partial<HeartbeatReport> = { ...job };
   delete rest.lastError;
-  return { ...(rest as Omit<HeartbeatReport, 'lastError'>), lastVercelRunAt: lastVercelRunAt?.toISOString() ?? null };
+  delete rest.counts;
+  delete rest.lookAt;
+  return { ...(rest as Omit<HeartbeatReport, BearerOnly>), lastVercelRunAt: lastVercelRunAt?.toISOString() ?? null };
 }
 
 /**

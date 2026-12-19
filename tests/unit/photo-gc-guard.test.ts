@@ -7,7 +7,7 @@
  *    lists the columns it reads by hand; a photo shown only in a column it does not
  *    know would be deleted while somebody still sees it. So every such column of
  *    prisma/schema.prisma must be read there, or be listed in NOT_SLOTS below with
- *    the reason it shows nobody a photo.
+ *    the reason it shows nobody a removed photo.
  *  - Its database suite is skipped. tests/integration/photo-gc.test.ts runs only with
  *    RUN_PHOTO_GC=1, and a skipped suite is green. So are the two suites that hold
  *    what the audit page still says of a deleted photo to Postgres: they waited for
@@ -26,8 +26,15 @@ import type { Prisma } from '@prisma/client';
 import { slotsHolding } from '@/lib/photo-gc';
 import { stripComments } from '../support/strip-comments';
 
-/** Columns that name a photo and show it to nobody: `Model.column` → why. */
+/** Why a new-customer request's draft is no slot: a removed photo is lost to it already. */
+const DRAFT = 'what was on the request; a removed photo cannot be shown, sent or approved from it, and the owner’s 30 days are for every removed photo (2026-12-19)';
+
+/** Columns that name a photo and show it to nobody once it is removed: `Model.column` → why. */
 const NOT_SLOTS: Record<string, string> = {
+  'EditCustomerDraft.crPhotoAttachmentId': DRAFT,
+  'EditBranchDraft.shopPhotoAttachmentId': DRAFT,
+  'EditBranchDraft.signboardPhotoAttachmentId': DRAFT,
+  'EditBranchDraft.extraPhotoAttachmentIds': DRAFT,
   'CustomerEdit.attachmentChanges': 'a record of what was sent; no approval can put a removed photo back (lib/photo-attach.ts)',
   'CustomerHistory.crPhotoId': 'dated history: what was shown then',
   'BranchHistory.shopPhotoId': 'dated history: what was shown then',

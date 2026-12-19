@@ -49,7 +49,14 @@ import { cronAuthorized } from '@/lib/cron-auth';
 import { withHeartbeat } from '@/lib/heartbeat';
 import { RETENTION_RULES, retentionCutoff } from '@/lib/retention-rules';
 import { photoPurgeSql, purgeRunId, runPurge } from '@/lib/purge-summary';
-import { databaseIdentity, lockRemovedPhoto, photoGcPermission, slotsHolding } from '@/lib/photo-gc';
+import {
+  databaseIdentity,
+  limitLockWait,
+  LOCK_NOT_AVAILABLE,
+  lockRemovedPhoto,
+  photoGcPermission,
+  slotsHolding,
+} from '@/lib/photo-gc';
 import { isPhotoObjectKey } from '@/lib/photo-key';
 import { dbRefusal } from '@/lib/db-errors';
 import { isProductionDeployment } from '@/lib/health';
@@ -166,10 +173,12 @@ async function handle(req: NextRequest) {
   let dbErrors = 0;
   // Deleted by an overlapping run, or put back, between our read and our lock: done, not a failure.
   let alreadyGone = 0;
-  // Held by an overlapping run at that moment: it deletes it, or the next night does.
+  // Held by an overlapping run at that moment: it deletes it, or the next night does. And
+  // a photo an archived record still names while somebody was working on that record.
   let busy = 0;
   // Two anomalies, never deleted, counted and logged each night until somebody
   // looks: a removed photo a live slot still shows, and a row whose key is not a photo's.
+  // Not a failed run, but a warning of the health probe (lib/heartbeat.ts lookAt).
   let stillUsed = 0;
   let notPhotoKeys = 0;
   let skipped = 0;
@@ -206,6 +215,7 @@ async function handle(req: NextRequest) {
           prisma,
           { actorId: null, source: src.cron('photo-gc') },
           async (tx) => {
+            await limitLockWait(tx);
             // The page was read earlier: lock the row and read it again before
             // anything is deleted, then look for a live slot that still shows it.
             const photo = await lockRemovedPhoto(tx, c.id, cutoff);
@@ -250,6 +260,10 @@ async function handle(req: NextRequest) {
         // A refusal by the database is named by its SQLSTATE and its rule, never by
         // its message: that holds the values of the record it refused.
         const refusal = dbRefusal(err);
+        if (refusal.sqlstate === LOCK_NOT_AVAILABLE) {
+          busy++;
+          continue;
+        }
         // The row stays soft-deleted, so the next run retries it; this run is a failure.
         dbErrors++;
         logger.warn(

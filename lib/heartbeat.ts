@@ -56,6 +56,11 @@ export type HeartbeatExpectation = {
    * three days to alarm.
    */
   staleAfterMinutes?: number;
+  /**
+   * Counts of the job's result that a person should look at, although the run did its
+   * work: above zero, each is a warning of the bearer probe, never a page.
+   */
+  lookAt?: readonly string[];
 };
 
 export const HEARTBEAT_EXPECTATIONS: Record<HeartbeatKey, HeartbeatExpectation> = {
@@ -66,7 +71,14 @@ export const HEARTBEAT_EXPECTATIONS: Record<HeartbeatKey, HeartbeatExpectation> 
   // Only speed: a missed ping costs the next user one cold start.
   'keep-warm': { label: 'Keep-warm ping', severity: 'warning', everyMinutes: 4, activeHoursUtc: [3, 15] },
   // vercel.json crons: daily. Housekeeping: a missed night keeps removed photos a day longer.
-  'photo-gc': { label: 'Photo garbage collection', severity: 'warning', everyMinutes: 24 * 60 },
+  // It keeps a removed photo that a live customer or shop still shows, and a row whose
+  // key is not a photo's, every night until somebody looks (docs/OPERATIONS.md 5n).
+  'photo-gc': {
+    label: 'Photo garbage collection',
+    severity: 'warning',
+    everyMinutes: 24 * 60,
+    lookAt: ['stillUsed', 'notPhotoKeys'],
+  },
   // vercel.json crons: daily. B6 — enforces docs/compliance/DATA-RETENTION-SCHEDULE.md.
   // Its periods are counted in days and the next run catches up: warning.
   'retention-sweep': { label: 'Personal-data retention sweep', severity: 'warning', everyMinutes: 24 * 60 },
@@ -116,6 +128,8 @@ export type HeartbeatRow = {
   lastRunAt: Date;
   lastOk: boolean;
   lastError: string | null;
+  /** The JSON the last run answered with. */
+  lastDetail?: unknown;
   runs: number;
   failures: number;
 };
@@ -133,6 +147,10 @@ export type HeartbeatReport = {
   lastRunAt: string | null;
   lastOk: boolean | null;
   lastError: string | null;
+  /** The numbers and yes/no values of the last run's result. Never its text. */
+  counts: Record<string, number | boolean>;
+  /** Those of them, above zero, that a person should look at (HeartbeatExpectation.lookAt). */
+  lookAt: string[];
   ageMinutes: number | null;
   expectedEveryMinutes: number;
   runs: number;
@@ -318,6 +336,14 @@ function allowedAgeMinutes(now: Date, exp: HeartbeatExpectation): number {
   return sinceClose + staleAfter;
 }
 
+/** The counts in a run's stored result. Its text stays behind: it can quote a record. */
+function countsOf(detail: unknown): Record<string, number | boolean> {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return {};
+  return Object.fromEntries(
+    Object.entries(detail).filter((e): e is [string, number | boolean] => typeof e[1] === 'number' || typeof e[1] === 'boolean')
+  );
+}
+
 /**
  * Pure: turn the stored rows into a per-job report.
  *
@@ -333,6 +359,7 @@ export function heartbeatReport(rows: HeartbeatRow[], now: Date = new Date()): H
   return (Object.keys(HEARTBEAT_EXPECTATIONS) as HeartbeatKey[]).map((key) => {
     const exp = HEARTBEAT_EXPECTATIONS[key];
     const row = byKey.get(key);
+    const counts = countsOf(row?.lastDetail);
     const base = {
       key,
       label: exp.label,
@@ -341,6 +368,8 @@ export function heartbeatReport(rows: HeartbeatRow[], now: Date = new Date()): H
       lastRunAt: row ? row.lastRunAt.toISOString() : null,
       lastOk: row ? row.lastOk : null,
       lastError: row?.lastError ?? null,
+      counts,
+      lookAt: (exp.lookAt ?? []).filter((name) => Number(counts[name] ?? 0) > 0),
       runs: row?.runs ?? 0,
       failures: row?.failures ?? 0,
     };
@@ -360,6 +389,15 @@ export async function loadHeartbeatReport(now: Date = new Date()): Promise<Heart
 }
 
 type RouteHandler = (req: NextRequest) => Promise<NextResponse>;
+
+/**
+ * Why a run that finished is recorded as failed: the errors it counted, or the status it
+ * answered. A job whose storage refused every call used to be red with no reason at all.
+ */
+function failureWords(body: Record<string, unknown> | null, status: number): string {
+  const errors = Object.entries(body ?? {}).filter(([name, n]) => /(^e|E)rrors$/.test(name) && Number(n) > 0);
+  return errors.length > 0 ? errors.map(([name, n]) => `${name} ${Number(n)}`).join(', ') : `answered ${status}`;
+}
 
 /**
  * Wrap a cron route handler so every finished run is recorded. A 401 (bad or
@@ -390,9 +428,11 @@ export function withHeartbeat(
       } catch {
         body = null;
       }
+      const ok = okFrom(body, res.status);
       await recordHeartbeat(key, {
-        ok: okFrom(body, res.status),
+        ok,
         durationMs: Date.now() - started,
+        error: ok ? undefined : failureWords(body, res.status),
         detail: body ?? undefined,
         startedAt,
         source,

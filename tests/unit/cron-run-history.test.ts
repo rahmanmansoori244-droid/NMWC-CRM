@@ -111,6 +111,23 @@ describe('withHeartbeat passes the run start, the scheduler and keep-warm’s da
     expect(data).toMatchObject({ key: 'photo-gc', ok: false, source: 'github' });
   });
 
+  // An independent check (2026-12-19): a night on which the storage refused every delete
+  // was recorded as failed with no reason, so nobody could tell it from any other.
+  it('a run that failed by its own counts says which, and one that did not fail says nothing', async () => {
+    const lastError = async (body: Record<string, unknown>, status = 200) => {
+      db.upsert.mockClear();
+      const noErrors = (b: Record<string, unknown> | null, s: number) => s < 500 && !b?.r2Errors && !b?.dbErrors && !b?.errors;
+      await withHeartbeat('photo-gc', async () => NextResponse.json(body, { status }), noErrors)(req('vercel-cron/1.0'));
+      return db.upsert.mock.calls[0]![0].update.lastError;
+    };
+    expect(await lastError({ deleted: 1, r2Errors: 2, dbErrors: 0, behind: true })).toBe('r2Errors 2');
+    expect(await lastError({ r2Errors: 2, dbErrors: 1 })).toBe('r2Errors 2, dbErrors 1');
+    expect(await lastError({ errors: 3 })).toBe('errors 3');
+    // A failed answer's own words are not kept: they can quote a record.
+    expect(await lastError({ error: 'ZZ Shop, 91234567', rule: 'x' }, 500)).toBe('answered 500');
+    expect(await lastError({ deleted: 1, r2Errors: 0, dbErrors: 0 })).toBeNull();
+  });
+
   it('a refused call (401) is not a run and leaves no row', async () => {
     const handler = withHeartbeat('keep-warm', async () => NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 }));
     await handler(req('vercel-cron/1.0'));
