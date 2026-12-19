@@ -883,7 +883,12 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
                     emptyText={
                       isPending
                         ? `None on file: removed since the request was sent. ${refusedHere[0]!.toUpperCase()}${refusedHere.slice(1)} — reject it and say which document is missing.`
-                        : 'None on file'
+                        : edit.submittedAt
+                          ? // It was sent with one: no request goes without. A renewed paper
+                            // takes its place (owner decisions 2026-12-19), and "None on
+                            // file" read as if the credit had been approved without it.
+                            'No longer on file: replaced or removed since.'
+                          : 'None on file'
                     }
                   />
                 ))}

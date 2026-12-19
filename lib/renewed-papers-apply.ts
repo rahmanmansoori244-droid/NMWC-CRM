@@ -158,7 +158,9 @@ export async function applyRenewedPapersInTx(
  * and its fingerprint kept (gap 15). `keepIds` are the pages the caller still
  * needs: those it moves to the new request. `kinds` releases the pages of those
  * papers only: a sent-back paper he has not sent again keeps its pages for him
- * (owner rule 12). Without it, every paper's.
+ * (owner rule 12). Without it, every paper's. `now` is the day the 30 days until the
+ * files are deleted are counted from: today, but for a paper that was sent back and is
+ * not sent again the day it was sent back.
  *
  * Only a live page of this request that is on no customer and no shop is touched,
  * in one statement that returns exactly the rows it changed. A page filed by an

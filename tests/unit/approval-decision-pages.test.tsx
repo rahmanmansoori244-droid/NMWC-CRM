@@ -1065,6 +1065,28 @@ describe('launch fixes on the new-customer review page and queue card', () => {
     ).toHaveLength(4);
   });
 
+  // Owner decisions 2026-12-19: a renewed paper takes the place of the one the credit was
+  // approved with. The application must not read as if it had been approved without it.
+  it('an approved application whose papers were renewed since says so, and shows the ones still there', async () => {
+    const shown = (label: string) => screen.getByText(label).parentElement!;
+    // Decided, or not sent yet: the page has no buttons to render, which renderDetail asks for.
+    const open = async (edit: unknown) => {
+      cleanup();
+      h.edit = edit;
+      const { default: Page } = await import('@/app/(app)/approvals/[id]/page');
+      render(await Page({ params: Promise.resolve({ id: 'e1' }) }));
+    };
+    h.attachments = [{ id: 'p-vat', editId: 'e1', kind: 'VAT_CERT', deletedAt: null }];
+    await open(createRow('CREDIT', 5, { state: 'APPROVED' }));
+    for (const label of ["Owner's ID card", 'Membership certificate', 'Tax card'])
+      expect(shown(label).textContent).toBe(`${label}No longer on file: replaced or removed since.`);
+    expect(within(shown('VAT registration certificate')).getByRole('img')).toBeTruthy();
+    // One that was never sent had none to lose.
+    h.attachments = [];
+    await open(createRow('CREDIT', 0, { state: 'DRAFT', submittedAt: null }));
+    expect(shown('Tax card').textContent).toBe('Tax cardNone on file');
+  });
+
   it('a live customer on the same phone is shown: named when the approver can open it, counted when not', async () => {
     h.phoneCustomers = [
       { id: 'c1', nmwcCode: 'NMWC-000001', legalName: 'Al Noor One', branches: [] },

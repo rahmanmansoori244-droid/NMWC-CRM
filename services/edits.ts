@@ -1395,6 +1395,7 @@ async function clearReturnedEditCore(input: { editId: string }): Promise<{ editI
       submittedById: true,
       customerId: true,
       attachmentChanges: true,
+      reviewedAt: true,
     },
   });
   // His own: anyone else's reads as not found.
@@ -1437,7 +1438,9 @@ async function clearReturnedEditCore(input: { editId: string }): Promise<{ editI
     if (isPaper) {
       await releaseRenewedPaperPages(tx, env, {
         editId,
-        now: new Date(),
+        // The owner's 30 days run from the day it was sent back, for a paper that is not
+        // sent again. Clearing it is not a second start.
+        now: edit.reviewedAt ?? new Date(),
         reason: 'page of a sent-back renewed paper that its sender cleared',
       });
     }
