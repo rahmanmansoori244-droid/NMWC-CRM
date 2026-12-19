@@ -303,6 +303,11 @@ jobs:
           # the same rows again) and the drill-down's Reviewed marks
           # (temix-daily-finalize). Names are hashed with the AUTH_SECRET above.
           RUN_TEMIX_DAILY_FINALIZE: '1'
+          # Renewed credit papers: the filters that tell a paper from an update,
+          # returned work of each kind, the pages a decision is bound to (read
+          # without a lock) and their release, the Accountant's queue
+          # (renewed-papers-base).
+          RUN_RENEWED_PAPERS: '1'
 
   # GAP-07 (re-benchmark 2026-09-24): the browser suite was invoked ONLY by a
   # person typing `npm run test:e2e`. It shows: login.spec.ts asserted
