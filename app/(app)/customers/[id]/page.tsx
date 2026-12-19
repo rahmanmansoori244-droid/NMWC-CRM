@@ -3,7 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { omanDateTime } from '@/lib/tz';
-import { Role } from '@prisma/client';
+import { Role, type Prisma } from '@prisma/client';
 import { loadScope, canSeeCustomer, filterBranchesByScope } from '@/lib/access';
 import { PageHeader } from '@/components/nmwc/PageHeader';
 import { CompletenessRing } from '@/components/nmwc/CompletenessRing';
@@ -13,11 +13,12 @@ import { PaymentTermsPill } from '@/components/nmwc/PaymentTermsPill';
 import { BranchStatusActions } from '@/components/nmwc/BranchStatusActions';
 import { LocationLinks, PhoneLink } from '@/components/nmwc/ContactLinks';
 import { activityLine } from './activity';
-import { openReturnedIds } from '@/lib/returned-work';
+import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
 import { DECISION_TRAIL, sentBackTrail, type SendBack } from '@/lib/request-reasons';
 import { atStepText } from '@/components/nmwc/SendBackTrail';
 import { omanWhen } from '@/lib/submission';
 import { ArchiveCustomerButton } from './ArchiveCustomerButton';
+import { stillToSendWords } from './renew-papers/words';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
 import { canPrint } from '@/lib/print';
 import { survivorOf } from '@/lib/merged-customers';
@@ -28,6 +29,16 @@ import { PhotoQueueStatus } from '@/components/nmwc/PhotoQueueStatus';
 import { MapPin, Phone, Mail, User as UserIcon, Camera, Calendar, Image as ImageIcon, Pencil, Printer, History as HistoryIcon } from 'lucide-react';
 
 export const metadata = { title: 'Customer · NMWC' };
+
+/** Who sent a request back, when and why (lib/request-reasons.ts). */
+const WHY_SENT_BACK = {
+  cycle: true,
+  decisionReason: true,
+  reviewedAt: true,
+  reviewedBy: { select: { fullName: true } },
+  // Finding 18: who, at which step and why, from the decision row.
+  steps: DECISION_TRAIL,
+} as const satisfies Prisma.CustomerEditSelect;
 
 export default async function CustomerProfilePage({
   params,
@@ -149,29 +160,45 @@ export default async function CustomerProfilePage({
 
   // Launch fix: his update of this customer that was sent back and still waits
   // on him. His "Correction" notification opens this page, which said nothing
-  // of why; the reason and the way to fix it are on the edit form. A renewed
-  // paper that was sent back, a Manager's own too, is told the same way and is
-  // fixed on its own form.
-  const sentBackOf = async (only: { updatesOnly: true } | { papersOnly: true }) => {
-    const [editId] = await openReturnedIds(prisma, session.user.id, { customerId: customer.id, ...only, take: 1 });
+  // of why; the reason and the way to fix it are on the edit form.
+  const sentBackUpdate = async () => {
+    const [editId] = await openReturnedIds(prisma, session.user.id, { customerId: customer.id, updatesOnly: true, take: 1 });
     const edit = editId
-      ? await prisma.customerEdit.findUnique({
-          where: { id: editId },
-          select: {
-            cycle: true,
-            decisionReason: true,
-            reviewedAt: true,
-            reviewedBy: { select: { fullName: true } },
-            // Finding 18: who, at which step and why, from the decision row.
-            steps: DECISION_TRAIL,
-          },
-        })
+      ? await prisma.customerEdit.findUnique({ where: { id: editId }, select: WHY_SENT_BACK })
       : null;
     return editId && edit ? { editId, sentBack: sentBackTrail(edit, edit.steps).latest } : null;
   };
-  const [returnedUpdate, returnedPaper] = await Promise.all([
-    session.user.role === Role.SALESMAN ? sentBackOf({ updatesOnly: true }) : null,
-    sendsPapers ? sentBackOf({ papersOnly: true }) : null,
+  // His renewed papers that were sent back, a Manager's own too, are told the same
+  // way and are fixed on their own form. Every one that waits: each waits until its
+  // own papers are sent again (owner rule 12), and says which.
+  const sentBackPapers = async () => {
+    const ids = await openReturnedIds(prisma, session.user.id, { customerId: customer.id, papersOnly: true });
+    if (ids.length === 0) return [];
+    const [edits, toSend] = await Promise.all([
+      prisma.customerEdit.findMany({
+        where: { id: { in: ids } },
+        select: {
+          ...WHY_SENT_BACK,
+          id: true,
+          process: true,
+          target: true,
+          branchId: true,
+          isReactivation: true,
+          fieldChanges: true,
+          attachmentChanges: true,
+        },
+      }),
+      papersStillToSend(prisma, session.user.id, ids),
+    ]);
+    return inIdOrder(ids, edits).map((edit) => ({
+      editId: edit.id,
+      sentBack: sentBackTrail(edit, edit.steps).latest,
+      toSend: stillToSendWords(edit, toSend.get(edit.id)),
+    }));
+  };
+  const [returnedUpdate, returnedPapers] = await Promise.all([
+    session.user.role === Role.SALESMAN ? sentBackUpdate() : null,
+    sendsPapers ? sentBackPapers() : [],
   ]);
 
   // Large-customer photos (lib/photo-pacing.ts): more than 40 photos on the
@@ -244,16 +271,17 @@ export default async function CustomerProfilePage({
           </Link>
         </SentBackBanner>
       )}
-      {returnedPaper && (
-        <SentBackBanner what="Your renewed paper was" sentBack={returnedPaper.sentBack}>
+      {returnedPapers.map((paper) => (
+        <SentBackBanner key={paper.editId} what="Your renewed paper was" sentBack={paper.sentBack}>
+          <p className="mt-1">{paper.toSend.join('. ')}.</p>
           <Link
-            href={`/customers/${customer.id}/renew-papers?returned=${returnedPaper.editId}`}
+            href={`/customers/${customer.id}/renew-papers?returned=${paper.editId}`}
             className="mt-1 inline-flex min-h-11 items-center font-medium underline underline-offset-2"
           >
             Open the form to fix it
           </Link>
         </SentBackBanner>
-      )}
+      ))}
 
       <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-2">
         <Section title="Identity">

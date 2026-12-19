@@ -52,7 +52,11 @@ vi.mock('@/lib/manager-queue', async (importOriginal) => ({
   }),
 }));
 // The salesman's sent-back list is not under test here.
-vi.mock('@/lib/returned-work', () => ({ openReturnedIds: async () => [], inIdOrder: () => [] }));
+vi.mock('@/lib/returned-work', () => ({
+  openReturnedIds: async () => [],
+  papersStillToSend: async () => new Map(),
+  inIdOrder: () => [],
+}));
 vi.mock('@/lib/db', () => ({
   prisma: {
     customerEdit: {

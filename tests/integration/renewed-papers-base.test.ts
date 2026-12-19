@@ -7,13 +7,15 @@
  *     agree on every list that can be stored, and so do their negations: a row
  *     that fell between them would be in no list at all;
  *   - returned work: a later paper answers a sent-back paper and no update, and
- *     the reverse; updatesOnly and papersOnly part them; the lists of a man with
- *     no papers are what they were;
+ *     the reverse; updatesOnly and papersOnly part them; and a sent-back request
+ *     waits for each of its papers on its own (owner rule 12; the lists on many
+ *     made-up rows, and through the services: renewed-papers-rule12.test.ts);
  *   - the pages of a renewal: live ones only, the new in the order sent, the ones
  *     on file without the request's own, also once it is approved;
  *   - a decision is refused when either set is not what the page showed, and the
  *     check waits for no lock on a page (Remove locks in the other order);
- *   - the release of pages that will never go on file touches those alone;
+ *   - the release of pages that will never go on file touches those alone, and
+ *     only the papers it is told, if it is told any;
  *   - an Accountant's queue holds what he may decide and nothing else.
  *
  *   RUN_RENEWED_PAPERS=1 node scripts/qa/run-with-env.mjs vitest run tests/integration/renewed-papers-base.test.ts
@@ -212,6 +214,92 @@ describe.skipIf(!ENABLED)('renewed credit papers: the foundation', () => {
       const paper = await sentBack({ submittedById: w.manager, ...idPaper() }, 20);
       expect(await returned.openReturnedIds(prisma, w.manager, { papersOnly: true })).toEqual([paper]);
       expect(await returned.openReturnedIds(prisma, w.salesman, { papersOnly: true })).not.toContain(paper);
+    });
+
+    /** Requests of his with these papers, one page each. */
+    const carrying = (...kinds: Parameters<typeof papersLib.renewedPapersLabel>[0][number]['kind'][]) => ({
+      attachmentChanges: stored(kinds.map((kind) => ({ kind, attachmentIds: [`zz${kind}`] }))),
+    });
+    /** A customer of its own, so that no other test's request is a later one. */
+    async function customer(): Promise<string> {
+      n += 1;
+      const { id } = await prisma.customer.create({
+        data: { nmwcCode: `${w.sfx.toUpperCase()}-B${n}`, legalName: `ZZ Paper ${n} ${w.sfx}`, paymentTerms: 'CREDIT' },
+        select: { id: true },
+      });
+      w.customers.push(id);
+      return id;
+    }
+
+    it('waits for each of its papers on its own, and several later requests answer it together', async () => {
+      const customerId = await customer();
+      const old = await sentBack({ customerId, ...carrying('TAX_CARD', 'ID_CARD', 'VAT_CERT') }, 60);
+      const left = async () => {
+        const list = await returned.openReturnedIds(prisma, w.salesman, { customerId });
+        const kinds = await returned.papersStillToSend(prisma, w.salesman, [old]);
+        // The list and its words are one answer.
+        expect(kinds.has(old)).toBe(list.includes(old));
+        return kinds.get(old);
+      };
+      const later = (over: EditData, at: number) => request({ customerId, state: 'REJECTED', submittedAt: minutesAgo(at), ...over });
+      expect(await left()).toEqual(['ID_CARD', 'VAT_CERT', 'TAX_CARD']);
+
+      await later(carrying('MEMBERSHIP_CERT'), 50);
+      // Not his, not sent, not later, not this customer's, and not a paper.
+      await later({ submittedById: w.manager, ...carrying('ID_CARD', 'VAT_CERT', 'TAX_CARD') }, 49);
+      await later({ state: 'DRAFT', ...carrying('ID_CARD', 'VAT_CERT', 'TAX_CARD') }, 48);
+      await later(carrying('ID_CARD', 'VAT_CERT', 'TAX_CARD'), 61);
+      await later({ customerId: w.customer, ...carrying('ID_CARD', 'VAT_CERT', 'TAX_CARD') }, 47);
+      await later({ fieldChanges: note('x') }, 46);
+      expect(await left()).toEqual(['ID_CARD', 'VAT_CERT', 'TAX_CARD']);
+
+      // Whatever became of the later one: refused, approved, waiting, sent back.
+      await later(carrying('VAT_CERT', 'MEMBERSHIP_CERT'), 45);
+      expect(await left()).toEqual(['ID_CARD', 'TAX_CARD']);
+      await later({ state: 'SUBMITTED', ...carrying('TAX_CARD') }, 44);
+      expect(await left()).toEqual(['ID_CARD']);
+      const second = await sentBack({ customerId, submittedAt: minutesAgo(43), ...carrying('ID_CARD') }, 40);
+      expect(await left()).toBeUndefined();
+      expect(await returned.openReturnedIds(prisma, w.salesman, { customerId })).toEqual([second]);
+    });
+
+    it('a paper that cannot be read by name waits until he clears it, and breaks no list', async () => {
+      const customerId = await customer();
+      const one = papersLib.renewedPaperEntries([{ kind: 'ID_CARD', attachmentIds: ['zzp1'] }])[0]!;
+      const nameless = Object.fromEntries(Object.entries(one).filter(([key]) => key !== 'kind'));
+      const odd = await sentBack({ customerId, attachmentChanges: [one, nameless, { ...one, kind: 'PASSPORT' }, 'zz', null] as never }, 60);
+      // Values that are no list at all, beside it in the same lists (Postgres may look at any of them first).
+      const notLists = [Prisma.JsonNull, { ...one }, JSON.stringify([one])];
+      const plain: string[] = [];
+      for (const [i, value] of notLists.entries()) plain.push(await sentBack({ customerId, attachmentChanges: value as never }, 55 - i));
+      const mine = () => returned.openReturnedIds(prisma, w.salesman, { customerId });
+      expect(await mine()).toEqual([...plain].reverse().concat(odd));
+      expect(await returned.papersStillToSend(prisma, w.salesman, [odd, ...plain])).toEqual(new Map([[odd, ['ID_CARD']]]));
+
+      // Every paper there is: it still says that something of it was never sent.
+      await request({ customerId, state: 'APPROVED', submittedAt: minutesAgo(30), ...carrying('ID_CARD', 'MEMBERSHIP_CERT', 'VAT_CERT', 'TAX_CARD') });
+      expect(await returned.papersStillToSend(prisma, w.salesman, [odd, ...plain])).toEqual(new Map([[odd, []]]));
+      expect(await mine()).toContain(odd);
+      await prisma.auditLog.create({
+        data: { actorId: w.salesman, action: 'UPDATE', entityType: 'CustomerEdit', entityId: odd, reason: returned.RETURNED_CLEARED_REASON },
+      });
+      expect(await mine()).toEqual([...plain].reverse());
+      expect(await returned.papersStillToSend(prisma, w.salesman, [odd, ...plain])).toEqual(new Map());
+    });
+
+    it('names the papers of his own sent-back papers only', async () => {
+      const customerId = await customer();
+      const paper = await sentBack({ customerId, ...carrying('VAT_CERT') }, 60);
+      const update = await sentBack({ customerId, fieldChanges: note('x') }, 50);
+      const waits = await request({ customerId, state: 'SUBMITTED', submittedAt: minutesAgo(90), ...carrying('ID_CARD') });
+      const all = [update, waits, paper];
+      expect(await returned.papersStillToSend(prisma, w.salesman, all)).toEqual(new Map([[paper, ['VAT_CERT']]]));
+      expect(await returned.papersStillToSend(prisma, w.manager, all)).toEqual(new Map());
+      expect(await returned.papersStillToSend(prisma, w.salesman, [])).toEqual(new Map());
+      // Nobody is asked for the papers of a customer that is archived.
+      await prisma.customer.update({ where: { id: customerId }, data: { deletedAt: new Date() } });
+      expect(await returned.papersStillToSend(prisma, w.salesman, all)).toEqual(new Map());
+      expect(await returned.openReturnedIds(prisma, w.salesman, { customerId })).toEqual([]);
     });
   });
 
@@ -420,6 +508,29 @@ describe.skipIf(!ENABLED)('renewed credit papers: the foundation', () => {
       releaseRenewedPaperPages(tx, env, { editId: r.editId, now: new Date(), reason: 'released: a test' })
     );
     expect(rest).toEqual([r.fresh.p2]);
+  });
+
+  it('the release of some papers: the pages of the others stay where they are (owner rule 12)', async () => {
+    const { releaseRenewedPaperPages } = await import('@/lib/renewed-papers-apply');
+    const { withChangeContext, src } = await import('@/lib/change-context');
+    const r = await waiting();
+    const env = { actorId: w.salesman, ip: null, userAgent: null };
+    const release = (over: { kinds?: Array<'ID_CARD' | 'TAX_CARD' | 'VAT_CERT'>; keepIds?: string[] }) =>
+      withChangeContext(prisma, { actorId: w.salesman, source: src.edit(r.editId) }, (tx) =>
+        releaseRenewedPaperPages(tx, env, { editId: r.editId, now: new Date(), reason: 'released: a test', ...over })
+      );
+    const live = async () =>
+      (await prisma.attachment.findMany({ where: { editId: r.editId, deletedAt: null }, select: { id: true } })).map((a) => a.id).sort();
+    expect(await release({ kinds: ['VAT_CERT'] })).toEqual([]);
+    // No paper named is no paper, never every paper.
+    expect(await release({ kinds: [] })).toEqual([]);
+    expect(await live()).toEqual(Object.values(r.fresh).sort());
+    expect(await release({ kinds: ['TAX_CARD', 'VAT_CERT'] })).toEqual([r.fresh.t1]);
+    expect(await live()).toEqual([r.fresh.p1, r.fresh.p2].sort());
+    expect(await release({ kinds: ['ID_CARD'], keepIds: [r.fresh.p1] })).toEqual([r.fresh.p2]);
+    expect(await live()).toEqual([r.fresh.p1]);
+    // The pages on file are none of it.
+    expect(await prisma.attachment.count({ where: { id: { in: Object.values(r.file) }, deletedAt: null } })).toBe(3);
   });
 
   it('an Accountant’s queue: the requests of his regions, and on a customer of two regions the ones he may decide', async () => {

@@ -7,8 +7,9 @@
  *     chosen is not sent, whatever pages were taken of it.
  *   - Several go in ONE request. A paper with no page, or a photo still going up,
  *     holds Submit, and the bar says which.
- *   - One that was sent back opens with the pages it still holds; he keeps, removes
- *     or adds.
+ *   - One that was sent back opens with the papers he still has to send and the
+ *     pages it still holds of them; he keeps, removes or adds. A paper he leaves out
+ *     stays on his list (owner rule 12), and the form says so.
  *   - It is sent as every field form is (item 22): the same id again after no
  *     answer, a refusal said where it belongs, a document load once it arrived.
  *   - It keeps no copy on the phone, so leaving with a new page on it asks first.
@@ -301,7 +302,7 @@ describe('a request that was sent back', () => {
     open({ returned });
     act(() => pageSlot('i1').onChange!({ attachmentId: 'i1-again' }));
     expect(pagesOf(ID)).toEqual(['i1-again', 'i2', 'empty']);
-    // One of the two papers was fine as it is on file: he leaves it out.
+    // The other paper he will send another day.
     choose(TAX);
     fireEvent.click(submitButton());
     await waitFor(() => expect(h.post).toHaveBeenCalled(), SLOW);
@@ -318,6 +319,36 @@ describe('a request that was sent back', () => {
     expect(screen.getByText('Add at least one page of: Tax card.')).toBeTruthy();
     choose(TAX);
     expect(submitButton().disabled).toBe(false);
+  });
+
+  it('a paper he leaves out stays on his list, with the pages he sent; one he only began here does not', () => {
+    const STAYS =
+      'It will not be sent now. It stays on your list, with the pages you sent, until you send it or clear it.';
+    open({
+      returned: {
+        id: 'e-back',
+        // The pages of the second are gone already: deleted after 30 days, or removed.
+        papers: [returned.papers[0]!, { kind: 'TAX_CARD', attachmentIds: [] }],
+      },
+    });
+    expect(screen.queryByText(/will not be sent/)).toBeNull();
+    choose(ID);
+    expect(paper(ID).getByText(STAYS)).toBeTruthy();
+    choose(TAX);
+    expect(
+      paper(TAX).getByText(
+        'It will not be sent now. It stays on your list until you send it or clear it.'
+      )
+    ).toBeTruthy();
+    choose(VAT);
+    take('VAT_CERT', 'v1');
+    choose(VAT);
+    expect(paper(VAT).getByText('The pages you took of it will not be sent.')).toBeTruthy();
+    expect(paper(MEMBERSHIP).queryByText(/will not be sent/)).toBeNull();
+    // Chosen again, its pages are there again and nothing is said.
+    choose(ID);
+    expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
+    expect(paper(ID).queryByText(/will not be sent/)).toBeNull();
   });
 });
 

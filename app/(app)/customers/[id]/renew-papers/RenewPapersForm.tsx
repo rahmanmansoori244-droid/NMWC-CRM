@@ -15,10 +15,11 @@
  * documents and are on no record until he sends them, so leaving with new ones on
  * the form asks first (lib/leave-guard.ts).
  *
- * `returned`: the request that was sent back and that he corrects, with the pages
- * it still holds. Each stays unless he takes it off or takes it again; what he
- * leaves out is removed from the request when this one arrives
- * (services/paper-renewals.ts).
+ * `returned`: the request that was sent back and that he corrects: the papers he
+ * still has to send, with the pages it still holds of them. Each page stays unless he
+ * takes it off or takes it again; the ones he leaves out of a paper he sends are
+ * removed when this request arrives. A paper he does not send stays on his list with
+ * its pages (owner rule 12, services/paper-renewals.ts).
  */
 import { useId, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -100,6 +101,9 @@ export function RenewPapersForm({
         : withoutPage.length > 0
           ? `Add at least one page of: ${renewedPapersLabel(withoutPage.map((kind) => ({ kind })))}.`
           : null;
+
+  /** The paper as the sent-back request holds it, if it is one he still has to send. */
+  const sentBefore = (kind: CreditDocumentKind) => returned?.papers.find((p) => p.kind === kind);
 
   // Only what he took here can be lost: the pages of a sent-back request are still on it.
   const kept = new Set(returned?.papers.flatMap((p) => p.attachmentIds));
@@ -188,6 +192,7 @@ export function RenewPapersForm({
         const label = CREDIT_DOCUMENT_LABELS[kind];
         const { chosen: isChosen, pages } = papers[kind];
         const isOnFile = onFile.includes(kind);
+        const before = sentBefore(kind);
         const id = `${uid}-${kind}`;
         return (
           <section
@@ -225,8 +230,12 @@ export function RenewPapersForm({
               />
               <span id={`${id}-renew`}>Renew</span>
             </label>
-            {!isChosen && pages.ids.length > 0 && (
-              <p className="text-sm text-slate-600">The pages you took of it will not be sent.</p>
+            {!isChosen && (before || pages.ids.length > 0) && (
+              <p className="text-sm text-slate-600">
+                {before
+                  ? `It will not be sent now. It stays on your list${before.attachmentIds.length > 0 ? ', with the pages you sent,' : ''} until you send it or clear it.`
+                  : 'The pages you took of it will not be sent.'}
+              </p>
             )}
             {isChosen && (
               <div className="mt-1 space-y-2">

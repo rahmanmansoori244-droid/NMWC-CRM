@@ -34,6 +34,18 @@ describe('releaseRenewedPaperPages', () => {
     expect(h.writeAudit).not.toHaveBeenCalled();
   });
 
+  it('of the papers it is told only (owner rule 12); told none of them by name, of every paper', async () => {
+    updateManyAndReturn.mockResolvedValue([]);
+    const whereOf = async (kinds?: Array<'ID_CARD' | 'TAX_CARD'>) => {
+      await releaseRenewedPaperPages(tx, ENV, { editId: 'e1', now: NOW, reason: 'r', kinds });
+      return updateManyAndReturn.mock.lastCall![0].where;
+    };
+    expect(await whereOf(['TAX_CARD', 'ID_CARD'])).toMatchObject({ editId: 'e1', kind: { in: ['TAX_CARD', 'ID_CARD'] } });
+    // An empty list is no paper, not every paper.
+    expect(await whereOf([])).toMatchObject({ kind: { in: [] } });
+    expect(await whereOf()).not.toHaveProperty('kind');
+  });
+
   it('each page released has its SOFT_DELETE row with its fingerprint, and its id is returned', async () => {
     updateManyAndReturn.mockResolvedValue([page('p3'), page('p2')]);
     expect(await releaseRenewedPaperPages(tx, ENV, { editId: 'e1', now: NOW, reason: 'released: cleared' })).toEqual(['p2', 'p3']);

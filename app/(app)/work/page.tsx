@@ -11,7 +11,7 @@ import { PageHeader } from '@/components/nmwc/PageHeader';
 import { EmptyState } from '@/components/nmwc/EmptyState';
 import Link from 'next/link';
 import { StatusBadge } from '@/components/nmwc/StatusBadge';
-import { inIdOrder, openReturnedIds } from '@/lib/returned-work';
+import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
 import { managerQueueWhere, SUPERVISOR_STEP_OR } from '@/lib/manager-queue';
 import { accountantQueueWhere } from '@/lib/accountant-queue';
 import { carriesRenewedPaper, type RenewedPaperEdit } from '@/lib/renewed-papers';
@@ -21,7 +21,7 @@ import { omanDateTime } from '@/lib/tz';
 import { DECISION_TRAIL, earlierCountText, sentBackTrail } from '@/lib/request-reasons';
 import { stalledDailyLoadItem, stalledDailyLoadWhere } from '@/lib/temix-daily-apply';
 import { loadPilotWaiting } from '@/lib/temix-daily-check-load';
-import { paperWaitsFor, papersOf } from '../customers/[id]/renew-papers/words';
+import { paperWaitsFor, papersOf, stillToSendWords } from '../customers/[id]/renew-papers/words';
 import { ClearReturned } from '../rejected/ClearReturned';
 
 export const metadata = { title: 'Work items · NMWC' };
@@ -108,11 +108,14 @@ async function returnedRequests(ids: string[]): Promise<ReturnedRequest[]> {
  * to your supervisor": the Accountant decides it last, and a Manager's own at once.
  */
 const isPaper = (e: Pick<RenewedPaperEdit, 'attachmentChanges'>) => carriesRenewedPaper(e.attachmentChanges);
-const returnedPaperItem = (e: ReturnedRequest) => ({
+/** Owner rule 12: which papers each sent-back one among his requests still waits for. */
+const papersToSend = (userId: string, sentBack: ReturnedRequest[]) =>
+  papersStillToSend(prisma, userId, sentBack.filter(isPaper).map((e) => e.id));
+const returnedPaperItem = (e: ReturnedRequest, toSend: Awaited<ReturnType<typeof papersToSend>>) => ({
   id: e.id,
   category: 'Renewed paper — needs correction',
   title: ownTitle(e),
-  subtitle: `${papersOf(e)} · ${whyReturned(e)}`,
+  subtitle: [...stillToSendWords(e, toSend.get(e.id)), whyReturned(e)].join(' · '),
   href: `/customers/${e.customerId}/renew-papers?returned=${e.id}` as WorkHref,
   state: e.state,
   when: e.reviewedAt,
@@ -191,6 +194,7 @@ export default async function WorkPage() {
       }),
     ]);
     const rejected = await returnedRequests(returnedIds);
+    const toSend = await papersToSend(userId, rejected);
     returnedCount = rejected.length;
     items = [
       ...rejected.map((e) => ({
@@ -201,7 +205,7 @@ export default async function WorkPage() {
         href: returnedHref(e),
         state: e.state,
         when: e.reviewedAt,
-        ...(isPaper(e) ? returnedPaperItem(e) : {}),
+        ...(isPaper(e) ? returnedPaperItem(e, toSend) : {}),
       })),
       ...pending.map((e) => ({
         id: e.id,
@@ -331,6 +335,7 @@ export default async function WorkPage() {
         take: 50,
       }),
     ]);
+    const toSend = await papersToSend(userId, returnedPapers);
     const stale =
       scope.managedRegionIds.length === 0
         ? []
@@ -349,7 +354,7 @@ export default async function WorkPage() {
             take: 50,
           });
     items = [
-      ...returnedPapers.map((e) => ({ ...returnedPaperItem(e), canClear: true })),
+      ...returnedPapers.map((e) => ({ ...returnedPaperItem(e, toSend), canClear: true })),
       ...stale.map((e) => ({
         id: e.id,
         category: 'Stale approval (>3 days)',

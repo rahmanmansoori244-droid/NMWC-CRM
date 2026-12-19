@@ -12,8 +12,11 @@
  *   - one request at a time on a customer, also when two people send at once;
  *   - what others did while it waited for the customer's lock (cash terms, the
  *     branch moved, the customer archived, a page removed) is seen;
- *   - one that was sent back, sent again: kept pages move, the others are released
- *     with their own ledger rows, and the old request no longer waits on him.
+ *   - one that was sent back, sent again: kept pages move, the ones he left out of a
+ *     paper he sends are released with their own ledger rows, and the old request
+ *     no longer waits on him;
+ *   - a sent-back paper he does not send (owner rule 12) stays on his list with its
+ *     pages, whatever else he sends, until it is sent again or cleared.
  *
  *   RUN_RENEWED_PAPERS=1 node scripts/qa/run-with-env.mjs vitest run tests/integration/renewed-papers-submit.test.ts
  *
@@ -207,11 +210,11 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
     return result;
   }
 
-  /** The region's Manager sends a salesman's request back, through the real decision. */
-  async function sentBackByManager(editId: string) {
+  /** The region's Manager sends a salesman's request back, through the real decision; a Manager's own, the Accountant. */
+  async function sentBackByManager(editId: string, by: () => void = asManager) {
     const { rejectEditAction } = await import('@/services/edits');
     const decisionToken = await freshDecisionToken(prisma, editId);
-    asManager();
+    by();
     const fd = new FormData();
     for (const [k, v] of Object.entries({ editId, decisionToken, reason: 'Not a clear picture.', category: 'wrong_info' })) {
       fd.set(k, v);
@@ -222,6 +225,17 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
     asSalesman();
   }
   const waitingOn = (userId: string, customerId: string) => returned.openReturnedIds(prisma, userId, { customerId });
+  /** His sent-back papers of the customer, latest first, each with the papers he still has to send. */
+  const toSend = async (customerId: string, userId = w.salesman) => {
+    const ids = await returned.openReturnedIds(prisma, userId, { customerId, papersOnly: true });
+    const kinds = await returned.papersStillToSend(prisma, userId, ids);
+    return ids.map((id) => [id, kinds.get(id)]);
+  };
+  /** What sending other papers wrote on a sent-back request. */
+  const answers = async (editId: string) =>
+    (await ledgerOf('CustomerEdit', editId))
+      .filter((r) => r.reason?.startsWith('resubmitted'))
+      .map((r) => ({ reason: r.reason, after: r.after, source: r.source }));
 
   beforeAll(async () => {
     assertNotProductionEnv();
@@ -738,7 +752,7 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
       return { c, editId, good, blurred, vat };
     }
 
-    it('a new request: the kept page moves, the dropped ones are released, and the old one is answered', async () => {
+    it('a new request: the kept page moves, the page he left out of it is released, and the old one is answered once its last paper is sent', async () => {
       const { c, editId: old, good, blurred, vat } = await sentBack();
       const before = await requestRow(old);
       const retaken = await page('ID_CARD');
@@ -753,57 +767,212 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
       expect((e.attachmentChanges as Array<{ attachmentId: string }>).map((x) => x.attachmentId)).toEqual([good, retaken]);
 
       for (const id of [good, retaken]) expect(await pageRow(id)).toMatchObject({ editId, deletedAt: null });
-      for (const [id, kind] of [
-        [blurred, 'ID_CARD'],
-        [vat, 'VAT_CERT'],
-      ] as const) {
-        const gone = await pageRow(id);
-        expect(gone).toMatchObject({ editId: old, customerId: null });
-        // The clock of the 30 days starts with the request that left it out; its fingerprint stays.
-        expect(gone.deletedAt).toEqual(e.submittedAt);
-        expect(gone.hash).not.toBeNull();
-        const rows = await ledgerOf('Attachment', id);
-        expect(rows).toHaveLength(1);
-        expect(rows[0]).toMatchObject({
-          action: 'SOFT_DELETE',
-          actorId: w.salesman,
-          reason: 'released: not among the pages when the renewed paper was sent again',
-          source: `edit:${editId}`,
-          before: { kind, editId: old, capturedById: w.salesman, hash: gone.hash },
-        });
-      }
+      const gone = await pageRow(blurred);
+      expect(gone).toMatchObject({ editId: old, customerId: null });
+      // The clock of the 30 days starts with the request that left it out; its fingerprint stays.
+      expect(gone.deletedAt).toEqual(e.submittedAt);
+      expect(gone.hash).not.toBeNull();
+      const rows = await ledgerOf('Attachment', blurred);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        action: 'SOFT_DELETE',
+        actorId: w.salesman,
+        reason: 'released: not among the pages when the renewed paper was sent again',
+        source: `edit:${editId}`,
+        before: { kind: 'ID_CARD', editId: old, capturedById: w.salesman, hash: gone.hash },
+      });
       // The kept page was never removed, so it has no row of its own.
       expect(await ledgerOf('Attachment', good)).toEqual([]);
 
+      // Owner rule 12: the VAT certificate came back too and was not sent. It waits on
+      // him, its page where it was, and the old request says what was sent of it.
+      expect(await toSend(c.id)).toEqual([[old, ['VAT_CERT']]]);
+      expect(await pageRow(vat)).toMatchObject({ editId: old, deletedAt: null });
+      expect(await ledgerOf('Attachment', vat)).toEqual([]);
+      const inPart = {
+        reason: "resubmitted in part: Owner's ID card sent again in a new request",
+        after: {
+          state: 'NEEDS_CORRECTION',
+          answeredBy: editId,
+          papersSentAgain: ['ID_CARD'],
+          papersStillToSend: ['VAT_CERT'],
+        },
+        source: `edit:${editId}`,
+      };
+      expect(await answers(old)).toEqual([inPart]);
+      const [createRow] = await ledgerOf('CustomerEdit', editId);
+      expect((await ledgerOf('CustomerEdit', old)).at(-1)!.txId).toEqual(createRow!.txId);
+
+      // The ID card comes back once more: two requests wait on him at once, each for its own.
+      await sentBackByManager(editId);
+      expect(await toSend(c.id)).toEqual([
+        [editId, ['ID_CARD']],
+        [old, ['VAT_CERT']],
+      ]);
+      expect(await returned.countOpenReturned(prisma, w.salesman)).toBe((await returned.openReturnedIds(prisma, w.salesman)).length);
+
+      // The older of the two, opened from its own link, with the page it still holds.
+      const last = await sent({
+        customerId: c.id,
+        papers: [{ kind: 'VAT_CERT', attachmentIds: [vat] }],
+        returnedEditId: old,
+      });
+      expect(await pageRow(vat)).toMatchObject({ editId: last, deletedAt: null });
+      expect(await toSend(c.id)).toEqual([[editId, ['ID_CARD']]]);
+      for (const id of [good, retaken]) expect(await pageRow(id)).toMatchObject({ editId, deletedAt: null });
       // The old row is the record of the decision: as it was, and answered.
       expect(await requestRow(old)).toEqual(before);
-      const answered = (await ledgerOf('CustomerEdit', old)).at(-1)!;
-      expect(answered).toMatchObject({
-        action: 'UPDATE',
-        reason: 'resubmitted: answered by a new request',
-        after: { state: 'NEEDS_CORRECTION', answeredBy: editId },
-      });
-      const [createRow] = await ledgerOf('CustomerEdit', editId);
-      expect(answered.txId).toEqual(createRow!.txId);
-      expect(await waitingOn(w.salesman, c.id)).toEqual([]);
+      expect(await answers(old)).toEqual([
+        inPart,
+        {
+          reason: 'resubmitted: answered by a new request',
+          after: { state: 'NEEDS_CORRECTION', answeredBy: last },
+          source: `edit:${last}`,
+        },
+      ]);
+      // The ID card was not in it: nothing is said of the request that waits for it.
+      expect(await answers(editId)).toEqual([]);
     });
 
-    it('begun afresh: every page the old one held is released, and it is answered all the same', async () => {
+    it('only a different paper is sent: the sent-back one stays on his list, its pages untouched, and nothing says it was answered', async () => {
       const { c, editId: old, good, blurred, vat } = await sentBack();
-      const editId = await sent({ customerId: c.id, papers: [await one('TAX_CARD')] });
+      const history = await ledgerOf('CustomerEdit', old);
+      const tax = await sent({ customerId: c.id, papers: [await one('TAX_CARD')] });
       for (const id of [good, blurred, vat]) {
+        expect(await pageRow(id), id).toMatchObject({ editId: old, deletedAt: null });
+        expect(await ledgerOf('Attachment', id)).toEqual([]);
+      }
+      expect(await toSend(c.id)).toEqual([[old, ['ID_CARD', 'VAT_CERT']]]);
+      expect(await ledgerOf('CustomerEdit', old)).toEqual(history);
+
+      // Named, and still another paper only: the same.
+      await sentBackByManager(tax);
+      const membership = await one('MEMBERSHIP_CERT');
+      await sent({ customerId: c.id, papers: [membership], returnedEditId: old });
+      expect(await toSend(c.id)).toEqual([
+        [tax, ['TAX_CARD']],
+        [old, ['ID_CARD', 'VAT_CERT']],
+      ]);
+      expect(await ledgerOf('CustomerEdit', old)).toEqual(history);
+      expect(await prisma.attachment.count({ where: { editId: old, deletedAt: null } })).toBe(3);
+    });
+
+    it('taken afresh, not through the sent-back one: it is answered all the same, and its pages of those papers go', async () => {
+      const { c, editId: old, good, blurred, vat } = await sentBack();
+      const first = await sent({ customerId: c.id, papers: [await one('VAT_CERT'), await one('TAX_CARD')] });
+      expect((await pageRow(vat)).deletedAt).not.toBeNull();
+      expect(await ledgerOf('Attachment', vat)).toHaveLength(1);
+      for (const id of [good, blurred]) expect(await pageRow(id)).toMatchObject({ editId: old, deletedAt: null });
+      expect(await toSend(c.id)).toEqual([[old, ['ID_CARD']]]);
+
+      await sentBackByManager(first);
+      const editId = await sent({ customerId: c.id, papers: [await one('ID_CARD')] });
+      for (const id of [good, blurred]) {
         expect((await pageRow(id)).deletedAt, id).not.toBeNull();
         expect(await ledgerOf('Attachment', id)).toHaveLength(1);
       }
       expect(await prisma.attachment.count({ where: { editId, deletedAt: null } })).toBe(1);
-      expect(await waitingOn(w.salesman, c.id)).toEqual([]);
-      expect((await ledgerOf('CustomerEdit', old)).at(-1)!.after).toMatchObject({ answeredBy: editId });
+      // The tax card and the VAT certificate of the second one came back after that.
+      expect(await toSend(c.id)).toEqual([[first, ['VAT_CERT', 'TAX_CARD']]]);
+      expect((await answers(old)).map((r) => r.reason)).toEqual([
+        'resubmitted in part: VAT registration certificate sent again in a new request',
+        'resubmitted: answered by a new request',
+      ]);
       // Its pages are gone for good: the old request cannot be answered a second time.
       await sentBackByManager(editId);
       await refused(
         { customerId: c.id, papers: [await one('TAX_CARD')], returnedEditId: old },
         { code: 'EDIT_LOCKED', message: expect.stringMatching(/^The request that was sent back is no longer waiting for you/) }
       );
+    });
+
+    it('sent again and sent back again: only the later one waits, with its own pages', async () => {
+      const c = await customer();
+      asSalesman();
+      const [first, second] = [await one('ID_CARD'), await one('ID_CARD')];
+      const one1 = await sent({ customerId: c.id, papers: [first] });
+      await sentBackByManager(one1);
+      const one2 = await sent({ customerId: c.id, papers: [second] });
+      await sentBackByManager(one2);
+      expect(await toSend(c.id)).toEqual([[one2, ['ID_CARD']]]);
+      expect((await pageRow(first.attachmentIds[0]!)).deletedAt).not.toBeNull();
+      expect(await pageRow(second.attachmentIds[0]!)).toMatchObject({ editId: one2, deletedAt: null });
+      // And once that one is sent again, approved or not, nothing waits.
+      await sent({ customerId: c.id, papers: [second], returnedEditId: one2 });
+      expect(await toSend(c.id)).toEqual([]);
+      expect(await returned.openReturnedIds(prisma, w.salesman, { customerId: c.id })).toEqual([]);
+    });
+
+    it('several sent back, all answered by one request: each has its own answer', async () => {
+      const c = await customer();
+      asSalesman();
+      const idOnly = await sent({ customerId: c.id, papers: [await one('ID_CARD')] });
+      await sentBackByManager(idOnly);
+      const both = await sent({ customerId: c.id, papers: [await one('TAX_CARD'), await one('MEMBERSHIP_CERT')] });
+      await sentBackByManager(both);
+      expect(await toSend(c.id)).toEqual([
+        [both, ['MEMBERSHIP_CERT', 'TAX_CARD']],
+        [idOnly, ['ID_CARD']],
+      ]);
+      const last = await sent({
+        customerId: c.id,
+        papers: [await one('ID_CARD'), await one('TAX_CARD'), await one('MEMBERSHIP_CERT')],
+      });
+      expect(await toSend(c.id)).toEqual([]);
+      for (const id of [idOnly, both]) {
+        expect(await answers(id)).toEqual([
+          {
+            reason: 'resubmitted: answered by a new request',
+            after: { state: 'NEEDS_CORRECTION', answeredBy: last },
+            source: `edit:${last}`,
+          },
+        ]);
+      }
+      expect(await prisma.attachment.count({ where: { editId: { in: [idOnly, both] }, deletedAt: null } })).toBe(0);
+    });
+
+    it('a Manager’s own, sent back by the Accountant: the same list, paper by paper', async () => {
+      const c = await customer();
+      asManager();
+      const mine = async (kind: PaperKind) => ({ kind, attachmentIds: [await managersPage(kind)] });
+      const [id, tax] = [await mine('ID_CARD'), await mine('TAX_CARD')];
+      const old = await sent({ customerId: c.id, papers: [id, tax] });
+      await sentBackByManager(old, () => as(who.accountant, 'ACCOUNTANT'));
+      expect(await toSend(c.id, w.manager)).toEqual([[old, ['ID_CARD', 'TAX_CARD']]]);
+      asManager();
+      const next = await sent({ customerId: c.id, papers: [tax], returnedEditId: old });
+      expect(await toSend(c.id, w.manager)).toEqual([[old, ['ID_CARD']]]);
+      expect(await pageRow(id.attachmentIds[0]!)).toMatchObject({ editId: old, deletedAt: null });
+      expect(await answers(old)).toMatchObject([{ after: { answeredBy: next, papersSentAgain: ['TAX_CARD'] } }]);
+      // The salesman has none of it, and what he sends answers nothing of the Manager's.
+      expect(await toSend(c.id)).toEqual([]);
+      await sentBackByManager(next, () => as(who.accountant, 'ACCOUNTANT'));
+      await sent({ customerId: c.id, papers: [await one('ID_CARD'), await one('TAX_CARD')] });
+      expect(await toSend(c.id, w.manager)).toEqual([
+        [next, ['TAX_CARD']],
+        [old, ['ID_CARD']],
+      ]);
+    });
+
+    it('cleared when half of it was sent again: it leaves his list, and its last pages go; what he sent stays', async () => {
+      const { clearReturnedEditAction } = await import('@/services/edits');
+      const { c, editId: old, good, blurred, vat } = await sentBack();
+      const editId = await sent({
+        customerId: c.id,
+        papers: [{ kind: 'ID_CARD', attachmentIds: [good] }],
+        returnedEditId: old,
+      });
+      const releasedBefore = (await pageRow(blurred)).deletedAt;
+      expect(await toSend(c.id)).toEqual([[old, ['VAT_CERT']]]);
+      expect(await clearReturnedEditAction({ editId: old })).toMatchObject({ ok: true });
+      expect(await toSend(c.id)).toEqual([]);
+      expect((await pageRow(vat)).deletedAt).not.toBeNull();
+      expect(await ledgerOf('Attachment', vat)).toMatchObject([{ reason: 'page of a sent-back renewed paper that its sender cleared' }]);
+      // Gone once already: not a second time.
+      expect((await pageRow(blurred)).deletedAt).toEqual(releasedBefore);
+      expect(await ledgerOf('Attachment', blurred)).toHaveLength(1);
+      expect(await pageRow(good)).toMatchObject({ editId, deletedAt: null });
+      expect(await requestRow(editId)).toMatchObject({ state: 'SUBMITTED' });
     });
 
     it('cleared by him in another tab while this waited: nothing is sent', async () => {

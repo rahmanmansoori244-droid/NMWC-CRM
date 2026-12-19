@@ -6,6 +6,10 @@
  * What is on file is said in one word per paper, "On file" or not, and the page
  * loads no more of it: showing a paper, its dates or how many pages it has is not
  * decided.
+ *
+ * A sent-back paper waits until that very paper is sent again or cleared (owner rule
+ * 12), so several requests of one customer can wait on him at once, each for papers
+ * of its own. The page works on one of them and has a link to each other one.
  */
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
@@ -24,7 +28,8 @@ import {
 } from '@/lib/renewed-papers';
 import { renewedPaperPages } from '@/lib/renewed-papers-db';
 import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
-import { openReturnedIds } from '@/lib/returned-work';
+import { RETENTION_RULES, retentionCutoff } from '@/lib/retention-rules';
+import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
 import { omanWhen } from '@/lib/submission';
 import { salesmanSubmitGate } from '@/lib/submit-gate';
 import { PageHeader } from '@/components/nmwc/PageHeader';
@@ -33,7 +38,7 @@ import { EarlierSendBacks, atStepText } from '@/components/nmwc/SendBackTrail';
 import { StatusBadge } from '@/components/nmwc/StatusBadge';
 import { ClearReturned } from '../../../rejected/ClearReturned';
 import { RenewPapersForm } from './RenewPapersForm';
-import { openRequestText, papersOf } from './words';
+import { openRequestText, stillToSendWords } from './words';
 
 export const metadata = { title: 'Renew credit papers · NMWC' };
 // As the edit page (UXI-005): Back after a submit must not bring back a form that can send.
@@ -44,6 +49,9 @@ const BANNER =
 const BANNER_LINK =
   'mt-1 inline-flex min-h-11 items-center font-medium underline underline-offset-2';
 
+/** Owner rule 9: how long the pages of a request that was sent back are kept for him. */
+const PAGES_KEPT = RETENTION_RULES['photo-detached-30d'];
+
 const pageCount = (papers: readonly RenewedPaper[]) =>
   papers.reduce((n, p) => n + p.attachmentIds.length, 0);
 
@@ -52,7 +60,7 @@ export default async function RenewPapersPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  /** `returned`: correct that sent-back request, with the pages it still holds (Work and Needs correction link so). */
+  /** `returned`: correct that sent-back request, any of his that waits, with the pages it still holds (Work and Needs correction link so). */
   searchParams?: Promise<{ returned?: string | string[] }>;
 }) {
   const session = await auth();
@@ -96,8 +104,8 @@ export default async function RenewPapersPage({
   }
   const isSalesman = role === Role.SALESMAN;
 
-  const [[returnedId], open, filed, route] = await Promise.all([
-    openReturnedIds(prisma, userId, { customerId: customer.id, papersOnly: true, take: 1 }),
+  const [returnedIds, open, filed, route] = await Promise.all([
+    openReturnedIds(prisma, userId, { customerId: customer.id, papersOnly: true }),
     prisma.customerEdit.findFirst({
       where: { customerId: customer.id, state: 'SUBMITTED' },
       select: {
@@ -125,28 +133,37 @@ export default async function RenewPapersPage({
   const onCredit = customer.paymentTerms === 'CREDIT';
   // Owner rule 4: never a cash customer. One of his that was sent back before the
   // terms changed is told so here: its links on Work would else lead nowhere.
-  if (!onCredit && !returnedId) redirect(`/customers/${customer.id}`);
+  if (!onCredit && returnedIds.length === 0) redirect(`/customers/${customer.id}`);
 
-  const returned = returnedId
-    ? await prisma.customerEdit.findUnique({
-        where: { id: returnedId },
-        select: {
-          id: true,
-          process: true,
-          target: true,
-          branchId: true,
-          isReactivation: true,
-          fieldChanges: true,
-          attachmentChanges: true,
-          cycle: true,
-          decisionReason: true,
-          reviewedAt: true,
-          reviewedBy: { select: { fullName: true } },
-          // Finding 18: who, at which step and why, from the decision rows.
-          steps: DECISION_TRAIL,
-        },
-      })
-    : null;
+  // Every request of his that waits on him here, and the papers each still waits for.
+  const [returnedRows, toSend] = await Promise.all([
+    returnedIds.length === 0
+      ? []
+      : prisma.customerEdit.findMany({
+          where: { id: { in: returnedIds } },
+          select: {
+            id: true,
+            process: true,
+            target: true,
+            branchId: true,
+            isReactivation: true,
+            fieldChanges: true,
+            attachmentChanges: true,
+            cycle: true,
+            decisionReason: true,
+            reviewedAt: true,
+            reviewedBy: { select: { fullName: true } },
+            // Finding 18: who, at which step and why, from the decision rows.
+            steps: DECISION_TRAIL,
+          },
+        }),
+    papersStillToSend(prisma, userId, returnedIds),
+  ]);
+  // One he answered or cleared between the two reads has no papers, and is not shown.
+  const waiting = inIdOrder(returnedIds, returnedRows).filter((e) => toSend.has(e.id));
+  // The one he asked for, else the latest. The others are a link each.
+  const returned = waiting.find((e) => e.id === asked) ?? waiting[0] ?? null;
+  const others = waiting.filter((e) => e !== returned);
   const sentBack = returned ? sentBackTrail(returned, returned.steps) : null;
 
   // Words and no form: whatever he took here would be refused.
@@ -175,11 +192,15 @@ export default async function RenewPapersPage({
   const canSend = !blocked && missing.length === 0;
 
   // The pages he sent are put back only when he asks for that request, as on the
-  // edit form: on any other visit he starts with none.
+  // edit form: on any other visit he starts with none. Only of the papers he still has
+  // to send: one he has sent again since is not in this request any more.
   const fillIn = canSend && returned !== null && asked === returned.id;
   const sent = returned ? readRenewedPapers(returned) : null;
-  const sentPapers = sent?.state === 'papers' ? sent.papers : [];
-  const kept: RenewedPaper[] = fillIn
+  const sentPapers =
+    returned && sent?.state === 'papers'
+      ? sent.papers.filter((p) => toSend.get(returned.id)?.includes(p.kind))
+      : [];
+  const kept: RenewedPaper[] = returned
     ? (
         await renewedPaperPages(prisma, {
           editId: returned.id,
@@ -189,6 +210,13 @@ export default async function RenewPapersPage({
       ).map(({ kind, newPages }) => ({ kind, attachmentIds: newPages.map((p) => p.id) }))
     : [];
   const keptPages = pageCount(kept);
+  const pagesGone = keptPages < pageCount(sentPapers) || keptPages === 0;
+  // Why they are gone, where it is the 30-day rule; before that day somebody removed them.
+  const past =
+    !!returned?.reviewedAt && returned.reviewedAt < retentionCutoff(PAGES_KEPT, new Date());
+  const goneWords = past
+    ? `were deleted ${PAGES_KEPT.days} days after it was sent back`
+    : 'are no longer there';
 
   return (
     <main className="pb-24">
@@ -215,39 +243,72 @@ export default async function RenewPapersPage({
           </p>
           {atStepText(sentBack.latest) && <p className="mt-1">{atStepText(sentBack.latest)}.</p>}
           <EarlierSendBacks earlier={sentBack.earlier} when={omanWhen} className="mt-1" />
-          <p className="mt-1">You had sent: {papersOf(returned)}.</p>
-          {fillIn ? (
-            <p className="mt-1">
-              {keptPages === 0
-                ? 'The pages you sent are no longer there. Take them again, then submit again.'
-                : keptPages < pageCount(sentPapers)
-                  ? 'Some of the pages you sent are no longer there. Take those again, check the ones below, then submit again.'
-                  : 'The pages you sent are below. Remove or retake the ones that were not good, then submit again.'}
+          {stillToSendWords(returned, toSend.get(returned.id)).map((line) => (
+            <p key={line} className="mt-1">
+              {line}.
             </p>
-          ) : (
-            canSend && (
-              <>
-                <p className="mt-1">
-                  The form below starts empty. If you send it without them, the photos you sent
-                  before are removed.
-                </p>
-                <Link
-                  href={`/customers/${customer.id}/renew-papers?returned=${returned.id}`}
-                  className={BANNER_LINK}
-                >
-                  Use the pages I sent
-                </Link>
-              </>
-            )
-          )}
-          {!(fillIn && keptPages === 0) && (
+          ))}
+          {pagesGone && (
             <p className="mt-1">
-              If you do not send it again, its photos are deleted 30 days after it was sent back.
+              {keptPages === 0 ? 'The' : 'Some of the'} pages you sent {goneWords}.
+              {canSend &&
+                (keptPages === 0
+                  ? ' Take them again, then submit again.'
+                  : fillIn && ' Take those again, check the ones below, then submit again.')}
+            </p>
+          )}
+          {fillIn && !pagesGone && (
+            <p className="mt-1">
+              The pages you sent are below. Remove or retake the ones that were not good, then
+              submit again.
+            </p>
+          )}
+          {canSend && !fillIn && keptPages > 0 && (
+            <>
+              <p className="mt-1">
+                The form below starts empty.{' '}
+                {sentPapers.length > 1
+                  ? 'If you send one of these papers from it, the pages you sent of that paper before are removed. The others stay on your list, with their pages.'
+                  : 'If you send this paper from it, the pages you sent before are removed.'}
+              </p>
+              <Link
+                href={`/customers/${customer.id}/renew-papers?returned=${returned.id}`}
+                className={BANNER_LINK}
+              >
+                Use the pages I sent
+              </Link>
+            </>
+          )}
+          {keptPages > 0 && (
+            <p className="mt-1">
+              If you do not send it again, its photos are deleted {PAGES_KEPT.days} days after it
+              was sent back.
             </p>
           )}
           <div className="mt-2">
             <ClearReturned paper editId={returned.id} then={`/customers/${customer.id}`} />
           </div>
+        </div>
+      )}
+
+      {others.length > 0 && (
+        <div className={BANNER}>
+          <p>
+            <strong className="font-semibold">Also sent back to you for this customer:</strong>
+          </p>
+          <ul>
+            {others.map((e) => (
+              <li key={e.id}>
+                <Link
+                  href={`/customers/${customer.id}/renew-papers?returned=${e.id}`}
+                  className={BANNER_LINK}
+                >
+                  {stillToSendWords(e, toSend.get(e.id))[0]}
+                  {e.reviewedAt ? ` (sent back ${omanWhen(e.reviewedAt)})` : ''}
+                </Link>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

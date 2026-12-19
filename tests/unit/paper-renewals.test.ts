@@ -11,6 +11,8 @@
  *   - what is stored, claimed, released, written to the ledger and told, all in
  *     one transaction under the customer's lock, where his authority and the
  *     customer's terms are asked again;
+ *   - a sent-back paper he does not send keeps its pages and its place on his list
+ *     (owner rule 12), and the ledger says which papers were sent again;
  *   - a retry of a send that landed is answered, never sent twice.
  * The same against Postgres: tests/integration/renewed-papers-submit.test.ts.
  */
@@ -49,9 +51,11 @@ const h = vi.hoisted(() => ({
   open: null as Record<string, unknown> | null,
   receipt: null as Record<string, unknown> | null,
   pages: [] as Page[],
-  /** His sent-back papers of this customer still waiting on him, before and under the lock. */
+  /** His sent-back requests of this customer still waiting on him, before and under the lock. */
   returned: [] as string[],
   returnedUnderLock: null as string[] | null,
+  /** The papers each of them still waited for when this send began. */
+  toSend: {} as Record<string, string[]>,
   /** Runs as the transaction takes the customer's lock: what others did while this waited. */
   onLock: null as null | (() => void),
   insertError: null as unknown,
@@ -105,6 +109,7 @@ const ID2 = 'ckpage0000000000000000id002';
 const TAX1 = 'ckpage000000000000000tax001';
 const KEPT = 'ckpage000000000000000kept01';
 const LEFT = 'ckpage000000000000000left01';
+const VAT1 = 'ckpage000000000000000vat001';
 const TAKEN_AT = new Date('2026-12-19T06:00:00.000Z');
 
 const page = (id: string, kind: string, over: Partial<Page> = {}): Page => ({
@@ -184,6 +189,7 @@ beforeEach(() => {
   h.pages = [page(ID1, 'ID_CARD'), page(ID2, 'ID_CARD'), page(TAX1, 'TAX_CARD')];
   h.returned = [];
   h.returnedUnderLock = null;
+  h.toSend = {};
   h.onLock = null;
   h.insertError = null;
   h.calls = [];
@@ -218,13 +224,26 @@ beforeEach(() => {
     return 1;
   });
   tx.$queryRaw.mockImplementation(async (sql: readonly string[]) => {
-    if (sql.join('?').includes('FOR UPDATE')) {
+    const text = sql.join('?');
+    if (text.includes('FOR UPDATE')) {
       h.calls.push(['lock', null]);
       h.onLock?.();
       return [];
     }
-    h.calls.push(['readReturned', null]);
-    return (h.returnedUnderLock ?? h.returned).map((id) => ({ id }));
+    const waiting = h.returnedUnderLock ?? h.returned;
+    if (!text.includes('AS "kinds"')) {
+      h.calls.push(['readReturned', null]);
+      return waiting.map((id) => ({ id }));
+    }
+    // Once the new request exists, its papers are sent again (lib/returned-work.ts, on
+    // Postgres: tests/integration/renewed-papers-rule12.test.ts).
+    const row = tx.customerEdit.create.mock.calls.at(-1)?.[0].data;
+    const sent = ((row?.attachmentChanges ?? []) as Array<{ kind: string }>).map((x) => x.kind);
+    const rows = waiting
+      .map((id) => ({ id, kinds: h.toSend[id]!.filter((kind) => !sent.includes(kind)) }))
+      .filter((r) => r.kinds.length > 0);
+    h.calls.push(['readToSend', rows]);
+    return rows;
   });
   tx.customer.findUnique.mockImplementation(async () => ({ deletedAt: h.archived ? new Date() : null }));
   tx.customer.findUniqueOrThrow.mockImplementation(async () => ({ ...h.customer, ...h.meanwhile }));
@@ -234,12 +253,15 @@ beforeEach(() => {
     if (h.insertError) throw h.insertError;
     return { id: EDIT, branchId: null, isReactivation: false, requestReason: null, ...args.data };
   });
-  // The requests that still hold live, unfiled pages.
-  tx.customerEdit.findMany.mockImplementation(async (args: unknown) => {
-    h.calls.push(['readLeftBehind', args]);
-    const held = h.pages.filter((p) => live(p) && p.editId && p.editId !== EDIT).map((p) => p.editId!);
-    return [...new Set(held)].sort().map((id) => ({ id }));
-  });
+  // The requests that still hold live, unfiled pages of those papers.
+  tx.customerEdit.findMany.mockImplementation(
+    async (args: { where: { attachments: { some: { kind: { in: string[] } } } } }) => {
+      h.calls.push(['readLeftBehind', args]);
+      const kinds = args.where.attachments.some.kind.in;
+      const held = h.pages.filter((p) => live(p) && p.editId && p.editId !== EDIT && kinds.includes(p.kind));
+      return [...new Set(held.map((p) => p.editId!))].sort().map((id) => ({ id }));
+    }
+  );
   tx.attachment.updateMany.mockImplementation(
     async (args: {
       where: { editId: string | null; capturedById: string; OR: Array<{ kind: string; id: { in: string[] } }> };
@@ -259,9 +281,10 @@ beforeEach(() => {
     }
   );
   tx.attachment.updateManyAndReturn.mockImplementation(
-    async (args: { where: { editId: string }; data: { deletedAt: Date } }) => {
+    async (args: { where: { editId: string; kind?: { in: string[] } }; data: { deletedAt: Date } }) => {
       h.calls.push(['release', args]);
-      const hit = h.pages.filter((p) => live(p) && p.editId === args.where.editId);
+      const { editId, kind } = args.where;
+      const hit = h.pages.filter((p) => live(p) && p.editId === editId && (!kind || kind.in.includes(p.kind)));
       for (const p of hit) p.deletedAt = args.data.deletedAt;
       return hit.map((p) => ({ ...p }));
     }
@@ -566,6 +589,7 @@ describe('what a send writes', () => {
 
   it('in this order, in one transaction: the lock, the request, its ledger row, its pages, what it answers, the notes', async () => {
     h.returned = [BACK];
+    h.toSend = { [BACK]: ['ID_CARD', 'TAX_CARD'] };
     h.pages.push(page(KEPT, 'TAX_CARD', { editId: BACK }), page(LEFT, 'ID_CARD', { editId: BACK }));
     const res = await send({
       papers: [PAPERS[0]!, { kind: 'TAX_CARD', attachmentIds: [TAX1, KEPT] }],
@@ -577,6 +601,7 @@ describe('what a send writes', () => {
       'context', // withChangeContext: 'edit:new'
       'lock',
       'readReturned',
+      'readToSend', // what he had to send, before this request exists
       'create',
       'context', // the request's own id names the cause from here on
       'audit', // CREATE, the request as sent
@@ -585,6 +610,7 @@ describe('what a send writes', () => {
       'readLeftBehind',
       'release',
       'audit', // SOFT_DELETE of the page left behind
+      'readToSend', // what he still has to send, now that it does
       'audit', // the answered request
       'note', // his Manager must act
       'note', // the Accountant, for information
@@ -726,14 +752,22 @@ describe('what changed between the check and the lock', () => {
 });
 
 describe('one that was sent back, sent again', () => {
+  /** Sent back with two papers: two pages of the tax card, one of the VAT certificate. */
   beforeEach(() => {
     h.returned = [BACK];
-    h.pages.push(page(KEPT, 'TAX_CARD', { editId: BACK }), page(LEFT, 'VAT_CERT', { editId: BACK }));
+    h.toSend = { [BACK]: ['VAT_CERT', 'TAX_CARD'] };
+    h.pages.push(
+      page(KEPT, 'TAX_CARD', { editId: BACK }),
+      page(LEFT, 'TAX_CARD', { editId: BACK }),
+      page(VAT1, 'VAT_CERT', { editId: BACK })
+    );
   });
   const again = (over: Record<string, unknown> = {}) =>
     send({ papers: [{ kind: 'TAX_CARD', attachmentIds: [KEPT, TAX1] }], returnedEditId: BACK, ...over });
+  const at = (id: string) => h.pages.find((p) => p.id === id);
+  const trail = () => called('audit') as Array<{ entityId: string; reason: string; after?: unknown }>;
 
-  it('a page he kept moves to the new request; the one he left out is released, with its own ledger row', async () => {
+  it('a page he kept moves to the new request; the one he left out of that paper is released, with its own ledger row', async () => {
     const res = await again();
     expect(res, JSON.stringify(res)).toMatchObject({ ok: true });
     const sent = sentRow();
@@ -743,32 +777,86 @@ describe('one that was sent back, sent again', () => {
     ]);
     // One guarded statement per origin.
     expect((called('claim') as Array<{ where: { editId: string | null } }>).map((c) => c.where.editId)).toEqual([null, BACK]);
-    const byId = new Map(h.pages.map((p) => [p.id, p]));
-    expect(byId.get(KEPT)).toMatchObject({ editId: EDIT, deletedAt: null });
-    expect(byId.get(LEFT)).toMatchObject({ editId: BACK, deletedAt: sent.submittedAt, hash: `hash-${LEFT}` });
-
-    const [, released, answered] = called('audit') as Array<Record<string, unknown>>;
-    expect(released).toMatchObject({
+    expect(at(KEPT)).toMatchObject({ editId: EDIT, deletedAt: null });
+    expect(at(LEFT)).toMatchObject({ editId: BACK, deletedAt: sent.submittedAt, hash: `hash-${LEFT}` });
+    expect(trail()[1]).toMatchObject({
       action: 'SOFT_DELETE',
       entityType: 'Attachment',
       entityId: LEFT,
       reason: 'released: not among the pages when the renewed paper was sent again',
-      before: { kind: 'VAT_CERT', editId: BACK, capturedById: 'u-sales', hash: `hash-${LEFT}` },
+      before: { kind: 'TAX_CARD', editId: BACK, capturedById: 'u-sales', hash: `hash-${LEFT}` },
     });
-    expect(answered).toMatchObject({
+  });
+
+  it('owner rule 12: the paper he did not send keeps its page and waits on, and the ledger says what was sent of the request', async () => {
+    await again();
+    expect(at(VAT1)).toMatchObject({ editId: BACK, deletedAt: null });
+    expect((called('release') as Array<{ where: { kind: unknown } }>).map((r) => r.where.kind)).toEqual([{ in: ['TAX_CARD'] }]);
+    expect(trail()).toHaveLength(3);
+    expect(trail()[2]).toEqual({
+      actorId: 'u-sales',
+      action: 'UPDATE',
+      entityType: 'CustomerEdit',
+      entityId: BACK,
+      before: undefined,
+      after: {
+        state: 'NEEDS_CORRECTION',
+        answeredBy: EDIT,
+        papersSentAgain: ['TAX_CARD'],
+        papersStillToSend: ['VAT_CERT'],
+      },
+      reason: 'resubmitted in part: Tax card sent again in a new request',
+      ip: null,
+      userAgent: null,
+    });
+  });
+
+  it('with its last paper sent, the request is answered', async () => {
+    h.toSend = { [BACK]: ['TAX_CARD'] };
+    await again();
+    expect(trail()).toHaveLength(3);
+    expect(trail()[2]).toMatchObject({
       action: 'UPDATE',
       entityType: 'CustomerEdit',
       entityId: BACK,
       reason: 'resubmitted: answered by a new request',
-      after: { state: 'NEEDS_CORRECTION', answeredBy: EDIT },
     });
-    expect(called('audit')).toHaveLength(3);
+    expect(trail()[2]!.after).toEqual({ state: 'NEEDS_CORRECTION', answeredBy: EDIT });
   });
 
-  it('begun afresh, without the sent-back request: every page it still held is released, and it counts as answered', async () => {
-    expect((await send()).ok).toBe(true);
+  it('taken afresh, without naming the sent-back request: the pages it still held of those papers go, and it counts all the same', async () => {
+    h.pages.push(page('ckpage000000000000000vat002', 'VAT_CERT'));
+    const papers = [...PAPERS, { kind: 'VAT_CERT', attachmentIds: ['ckpage000000000000000vat002'] }];
+    expect((await send({ papers })).ok).toBe(true);
     expect((called('claim') as Array<{ where: { editId: string | null } }>).map((c) => c.where.editId)).toEqual([null]);
-    expect((called('audit') as Array<{ entityId: string }>).map((a) => a.entityId)).toEqual([EDIT, KEPT, LEFT, BACK]);
+    expect(trail().map((a) => a.entityId)).toEqual([EDIT, KEPT, LEFT, VAT1, BACK]);
+    expect(trail().at(-1)!.reason).toBe('resubmitted: answered by a new request');
+  });
+
+  it('only another paper: nothing of the sent-back request is touched, and nothing is said on it, named or not', async () => {
+    const papers = [{ kind: 'ID_CARD', attachmentIds: [ID1, ID2] }];
+    for (const returnedEditId of [undefined, BACK]) {
+      h.calls = [];
+      h.pages = h.pages.map((p) => ([ID1, ID2].includes(p.id) ? { ...p, editId: null } : p));
+      expect((await send({ papers, returnedEditId })).ok).toBe(true);
+      expect(called('release')).toEqual([]);
+      expect(trail().map((a) => a.entityId)).toEqual([EDIT]);
+      for (const id of [KEPT, LEFT, VAT1]) expect(at(id)).toMatchObject({ editId: BACK, deletedAt: null });
+    }
+  });
+
+  it('several that wait: each is told what was sent of it', async () => {
+    const [THIRD, OTHER] = ['ckedit000000000000000third', 'ckedit000000000000000other'];
+    h.returned = [THIRD, BACK, OTHER];
+    h.toSend = { [THIRD]: ['TAX_CARD'], [BACK]: ['VAT_CERT', 'TAX_CARD'], [OTHER]: ['MEMBERSHIP_CERT'] };
+    h.pages.push(page('ckpage00000000000000third1', 'TAX_CARD', { editId: THIRD }));
+    await again();
+    expect(trail().map((a) => [a.entityId, a.reason]).slice(1)).toEqual([
+      [LEFT, 'released: not among the pages when the renewed paper was sent again'],
+      ['ckpage00000000000000third1', 'released: not among the pages when the renewed paper was sent again'],
+      [THIRD, 'resubmitted: answered by a new request'],
+      [BACK, 'resubmitted in part: Tax card sent again in a new request'],
+    ]);
   });
 
   it('only his own pages of the request he names: without naming it, its pages are on another record', async () => {
@@ -779,7 +867,7 @@ describe('one that was sent back, sent again', () => {
     nothingWritten();
   });
 
-  it('the pages looked for are those of his sent-back papers of this customer', async () => {
+  it('the pages looked for are those of the papers he sends, on his sent-back papers of this customer', async () => {
     await again();
     expect(called('readLeftBehind')).toEqual([
       {
@@ -787,7 +875,9 @@ describe('one that was sent back, sent again', () => {
           customerId: CUST,
           submittedById: 'u-sales',
           state: 'NEEDS_CORRECTION',
-          attachments: { some: { deletedAt: null, customerId: null, branchId: null, branchExtraId: null } },
+          attachments: {
+            some: { deletedAt: null, customerId: null, branchId: null, branchExtraId: null, kind: { in: ['TAX_CARD'] } },
+          },
           attachmentChanges: { array_contains: [{ action: 'RENEWED_PAPER' }] },
         },
         select: { id: true },

@@ -11,7 +11,9 @@
  *   - Needs correction, and a Manager's Work: one sent back opens its form with
  *     its pages, and can be cleared, which says that its photos are removed.
  *   - The customer's page: "Renew credit papers" for the two who may send one, of
- *     a customer on credit; and why one was sent back.
+ *     a customer on credit; and why one was sent back, for every one that waits.
+ *   - On all of them one sent back names the papers he still has to send, not all
+ *     that it carried: it waits until each is sent again (owner rule 12).
  *   - The edit form: somebody else's waiting paper is called what it is.
  *
  * The queries are fakes; which rows they hold is proven against Postgres
@@ -29,6 +31,9 @@ const h = vi.hoisted(() => ({
   /** Sent back and still waiting on him: the rows, as findMany and findUnique read them. */
   returned: [] as Array<Record<string, unknown>>,
   returnedAsked: [] as unknown[],
+  /** The papers one of them still waits for, where that is not every paper it carries. */
+  toSend: {} as Record<string, string[]>,
+  toSendAsked: [] as unknown[],
   /** His own requests still waiting, and what an approver's queue holds. */
   waiting: [] as Array<Record<string, unknown>>,
   queue: [] as Array<Record<string, unknown>>,
@@ -87,7 +92,7 @@ vi.mock('@/lib/accountant-queue', () => ({
   },
 }));
 vi.mock('@/lib/returned-work', async (importOriginal) => {
-  const { carriesRenewedPaper } = await import('@/lib/renewed-papers');
+  const { carriesRenewedPaper, readRenewedPapers } = await import('@/lib/renewed-papers');
   return {
     ...(await importOriginal<typeof import('@/lib/returned-work')>()),
     openReturnedIds: async (
@@ -102,6 +107,18 @@ vi.mock('@/lib/returned-work', async (importOriginal) => {
           return !(f.papersOnly && !paper) && !(f.updatesOnly && paper);
         })
         .map((e) => e.id as string);
+    },
+    papersStillToSend: async (_db: unknown, userId: string, ids: string[]) => {
+      h.toSendAsked.push([userId, ids]);
+      return new Map(
+        ids.map((id) => {
+          const read = readRenewedPapers(h.returned.find((e) => e.id === id) as never);
+          return [
+            id,
+            h.toSend[id] ?? (read.state === 'papers' ? read.papers.map((p) => p.kind) : []),
+          ];
+        })
+      );
     },
   };
 });
@@ -119,7 +136,8 @@ vi.mock('@/lib/db', () => ({
           state?: string;
           pendingRole?: string;
         };
-        if (w.id?.in) return h.returned.filter((e) => w.id!.in!.includes(e.id as string));
+        // Not in the list's order: each page puts them back in it.
+        if (w.id?.in) return h.returned.filter((e) => w.id!.in!.includes(e.id as string)).reverse();
         if (w.submittedById) return w.state === 'SUBMITTED' ? h.waiting : [];
         return w.pendingRole === 'SALESMAN' ? [] : h.queue;
       },
@@ -143,6 +161,11 @@ const PAPER = renewedPaperEntries([{ kind: 'TAX_CARD', attachmentIds: ['t1'] }])
 const TWO_PAPERS = renewedPaperEntries([
   { kind: 'ID_CARD', attachmentIds: ['i1', 'i2'] },
   { kind: 'TAX_CARD', attachmentIds: ['t1'] },
+]);
+const THREE_PAPERS = renewedPaperEntries([
+  { kind: 'ID_CARD', attachmentIds: ['i3'] },
+  { kind: 'VAT_CERT', attachmentIds: ['v3'] },
+  { kind: 'TAX_CARD', attachmentIds: ['t3'] },
 ]);
 
 const request = (over: Row = {}): Row => ({
@@ -237,6 +260,8 @@ beforeEach(() => {
   h.regions = ['g1'];
   h.returned = [];
   h.returnedAsked = [];
+  h.toSend = {};
+  h.toSendAsked = [];
   h.waiting = [];
   h.queue = [];
   h.findMany = [];
@@ -281,13 +306,39 @@ describe('Work, for the salesman', () => {
     const paper = card('Al Noor Trading');
     expect(paper.getAttribute('href')).toBe('/customers/c1/renew-papers?returned=e-back');
     expect(within(paper).getByText('Renewed paper — needs correction')).toBeTruthy();
-    expect(within(paper).getByText('Tax card · The page is not readable.')).toBeTruthy();
+    expect(
+      within(paper).getByText('Still to send: Tax card · The page is not readable.')
+    ).toBeTruthy();
     const ordinary = card('Bahja Stores');
     expect(ordinary.getAttribute('href')).toBe('/customers/c2/edit?returned=e-upd');
     expect(within(ordinary).getByText('The page is not readable.')).toBeTruthy();
     // Both are cleared on Needs correction, which he has and a Manager has not.
     expect(screen.getByRole('link', { name: 'Sent back to you (2) — see why' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: CLEAR })).toBeNull();
+    // The papers of the papers: nothing is asked about an ordinary change.
+    expect(h.toSendAsked).toEqual([['u-sales', ['e-back']]]);
+  });
+
+  it('two sent-back papers of one customer are two cards, each with the papers it still waits for', async () => {
+    h.returned = [
+      request(sentBack({ id: 'e-new', attachmentChanges: PAPER })),
+      request(sentBack({ id: 'e-old', attachmentChanges: THREE_PAPERS })),
+    ];
+    h.toSend = { 'e-old': ['VAT_CERT'] };
+    await work();
+    const cards = screen.getAllByText('Al Noor Trading').map((t) => t.closest('a')!);
+    expect(cards.map((c) => c.getAttribute('href'))).toEqual([
+      '/customers/c1/renew-papers?returned=e-new',
+      '/customers/c1/renew-papers?returned=e-old',
+    ]);
+    expect(
+      within(cards[0]!).getByText('Still to send: Tax card · The page is not readable.')
+    ).toBeTruthy();
+    expect(
+      within(cards[1]!).getByText(
+        "Still to send: VAT registration certificate · Already sent again: Owner's ID card and Tax card · The page is not readable."
+      )
+    ).toBeTruthy();
   });
 });
 
@@ -296,7 +347,8 @@ describe('Work, for a Manager who sent a paper himself', () => {
 
   it('lists his own, sent back or waiting, also when he has no regions now', async () => {
     h.regions = [];
-    h.returned = [request(sentBack({ id: 'e-back' }))];
+    h.returned = [request(sentBack({ id: 'e-back', attachmentChanges: TWO_PAPERS }))];
+    h.toSend = { 'e-back': ['TAX_CARD'] };
     h.waiting = [
       request({
         id: 'e-wait',
@@ -309,7 +361,12 @@ describe('Work, for a Manager who sent a paper himself', () => {
     const back = card('Al Noor Trading');
     expect(back.getAttribute('href')).toBe('/customers/c1/renew-papers?returned=e-back');
     expect(within(back).getByText('Renewed paper — needs correction')).toBeTruthy();
-    expect(within(back).getByText('Tax card · The page is not readable.')).toBeTruthy();
+    expect(
+      within(back).getByText(
+        "Still to send: Tax card · Already sent again: Owner's ID card · The page is not readable."
+      )
+    ).toBeTruthy();
+    expect(h.toSendAsked).toEqual([['u-mgr', ['e-back']]]);
     const waiting = card('Bahja Stores');
     expect(waiting.getAttribute('href')).toBe('/customers/c2/renew-papers');
     expect(within(waiting).getByText('Tax card — waiting for the Accountant')).toBeTruthy();
@@ -335,7 +392,7 @@ describe('Work, for a Manager who sent a paper himself', () => {
     fireEvent.click(button);
     const asked = screen.getByRole('dialog');
     expect(asked.textContent).toContain('Clear this renewed paper?');
-    expect(asked.textContent).toContain('the photos you took for this request are removed');
+    expect(asked.textContent).toContain('the photos still on this request are removed');
     fireEvent.click(within(asked).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/work'), { timeout: 10_000 });
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
@@ -418,11 +475,14 @@ describe('Needs correction', () => {
     await rejected();
     const paper = card('Al Noor Trading');
     expect(paper.getAttribute('href')).toBe('/customers/c1/renew-papers?returned=e-back');
-    expect(within(paper).getByText("Renewed paper: Owner's ID card and Tax card")).toBeTruthy();
+    expect(
+      within(paper).getByText("Renewed paper · Still to send: Owner's ID card and Tax card")
+    ).toBeTruthy();
     expect(within(paper).getByText('The page is not readable.')).toBeTruthy();
     const ordinary = card('Bahja Stores');
     expect(ordinary.getAttribute('href')).toBe('/customers/c2/edit?returned=e-upd');
-    expect(ordinary.textContent).not.toContain('Renewed paper');
+    expect(ordinary.textContent).not.toMatch(/Renewed paper|Still to send/);
+    expect(h.toSendAsked).toEqual([['u-sales', ['e-back']]]);
 
     const [clearPaper, clearChange] = screen.getAllByRole('button', { name: CLEAR });
     fireEvent.click(clearChange!);
@@ -432,12 +492,23 @@ describe('Needs correction', () => {
     fireEvent.click(within(ofChange).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(clearPaper!);
     const ofPaper = screen.getByRole('dialog');
-    expect(ofPaper.textContent).toContain('the photos you took for this request are removed');
+    expect(ofPaper.textContent).toContain('the photos still on this request are removed');
     fireEvent.click(within(ofPaper).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/rejected'), {
       timeout: 10_000,
     });
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
+  });
+
+  it('one that was sent again in part says what is left of it, and what is on its way', async () => {
+    h.returned = [request(sentBack({ id: 'e-back', attachmentChanges: THREE_PAPERS }))];
+    h.toSend = { 'e-back': ['ID_CARD', 'TAX_CARD'] };
+    await rejected();
+    expect(
+      within(card('Al Noor Trading')).getByText(
+        "Renewed paper · Still to send: Owner's ID card and Tax card · Already sent again: VAT registration certificate"
+      )
+    ).toBeTruthy();
   });
 });
 
@@ -496,6 +567,7 @@ describe('the customer’s page', () => {
         .closest('div')!;
       expect(said.textContent).toContain('The page is not readable.');
       expect(said.textContent).toContain('At the Accountant step.');
+      expect(within(said).getByText('Still to send: Tax card.')).toBeTruthy();
       expect(
         within(said).getByRole('link', { name: 'Open the form to fix it' }).getAttribute('href')
       ).toBe('/customers/c1/renew-papers?returned=e-back');
@@ -503,12 +575,41 @@ describe('the customer’s page', () => {
     }
   );
 
+  it('several papers sent back: a banner for each, latest first, with what each still waits for', async () => {
+    h.returned = [
+      request(sentBack({ id: 'e-new', decisionReason: null, steps: [], attachmentChanges: PAPER })),
+      request(sentBack({ id: 'e-old', attachmentChanges: THREE_PAPERS })),
+    ];
+    h.toSend = { 'e-old': ['VAT_CERT'] };
+    await profile();
+    const banners = screen
+      .getAllByText(/^Your renewed paper was sent back/)
+      .map((t) => t.closest('div')!);
+    expect(
+      banners.map((b) => [
+        within(b).getByRole('link', { name: 'Open the form to fix it' }).getAttribute('href'),
+        within(b).getByText(/^Still to send/).textContent,
+      ])
+    ).toEqual([
+      ['/customers/c1/renew-papers?returned=e-new', 'Still to send: Tax card.'],
+      [
+        '/customers/c1/renew-papers?returned=e-old',
+        "Still to send: VAT registration certificate. Already sent again: Owner's ID card and Tax card.",
+      ],
+    ]);
+  });
+
   it('a change and a paper both sent back: each banner opens its own form', async () => {
     h.returned = [
       change(sentBack({ id: 'e-upd', customerId: 'c1' })),
       request(sentBack({ id: 'e-back' })),
     ];
     await profile();
+    // Of his changes the latest alone, as before; of his papers every one that waits.
+    expect(h.returnedAsked).toEqual([
+      ['u-sales', { customerId: 'c1', updatesOnly: true, take: 1 }],
+      ['u-sales', { customerId: 'c1', papersOnly: true }],
+    ]);
     const hrefIn = (text: RegExp) =>
       within(screen.getByText(text).closest('div')!)
         .getByRole('link', { name: 'Open the form to fix it' })

@@ -15,8 +15,10 @@
  * must match.
  *
  * One that was sent back is never sent again in place: the new request is always a
- * new row. The pages he kept move to it; the ones he left behind are released in
- * the same transaction, since nobody will ever put them on file.
+ * new row. The pages he kept move to it, and the older pages of the papers he sends
+ * are released in the same transaction, since nobody will ever put them on file. A
+ * sent-back paper he does NOT send stays on his list with its pages (owner rule 12,
+ * lib/returned-work.ts).
  */
 import { EditProcess, EditState, EditTarget, PaymentTerms, Role, type Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
@@ -52,7 +54,7 @@ import {
 import { releaseRenewedPaperPages } from '@/lib/renewed-papers-apply';
 import { renewedPaperWhere } from '@/lib/renewed-papers-db';
 import { sentRequestAudit } from '@/lib/request-evidence';
-import { openReturnedIds } from '@/lib/returned-work';
+import { openReturnedIds, papersStillToSend } from '@/lib/returned-work';
 import { requestScopeAtSubmit } from '@/lib/scope-at-submit';
 import { requireActor } from '@/lib/session';
 import {
@@ -315,10 +317,11 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
       select: { paymentTerms: true, branches: LIVE_BRANCHES },
     });
     const homeIds = hisBranches(now).map((b) => b.id);
-    // The sent-back papers this one answers, read before it exists: once it does,
-    // they no longer wait on him (lib/returned-work.ts).
-    const answered = await openReturnedIds(tx, me.id, returnedPapers);
-    if (returnedEditId && !answered.includes(returnedEditId)) throw returnedGone();
+    // His sent-back requests and the papers each still waits for, read before this
+    // one exists: once it does, the papers in it are sent again (lib/returned-work.ts).
+    const waiting = await openReturnedIds(tx, me.id, returnedPapers);
+    if (returnedEditId && !waiting.includes(returnedEditId)) throw returnedGone();
+    const toSendBefore = await papersStillToSend(tx, me.id, waiting);
 
     // Gap 18: where it was raised, by the queue's own rule.
     const scope = requestScopeAtSubmit({
@@ -381,14 +384,16 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
     }
     if (claimed !== pageIds.length) throw new ConflictError('PHOTO_CONFLICT', PAGES_CHANGED_MESSAGE);
 
-    // The pages still on a paper request of his that was sent back: he left them
-    // out, or began afresh without them. Each is released with its own row.
+    // The pages of THESE papers still on a request of his that was sent back: he left
+    // them out, or took the paper afresh. Each is released with its own row. The pages
+    // of any other paper stay where they are: he can still send it with them.
+    const kinds = papers.map((p) => p.kind);
     const leftBehind = await tx.customerEdit.findMany({
       where: {
         customerId: customer.id,
         submittedById: me.id,
         state: EditState.NEEDS_CORRECTION,
-        attachments: { some: UNWIRED_LIVE },
+        attachments: { some: { ...UNWIRED_LIVE, kind: { in: kinds } } },
         ...renewedPaperWhere,
       },
       select: { id: true },
@@ -399,15 +404,30 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
         editId: id,
         now: submittedAt,
         reason: 'released: not among the pages when the renewed paper was sent again',
+        kinds,
       });
     }
-    for (const id of answered) {
+
+    // What became of his sent-back requests, by the list's own reading. One that left
+    // the list is answered. One that waits on for its other papers says which of them
+    // were sent again. One that still waits for all it waited for has no row.
+    const toSendAfter = await papersStillToSend(tx, me.id, waiting);
+    for (const id of waiting) {
+      const left = toSendAfter.get(id);
+      const sentAgain = (toSendBefore.get(id) ?? []).filter((kind) => !left?.includes(kind));
+      if (left && sentAgain.length === 0) continue;
       await writeAudit(tx, env, {
         action: 'UPDATE',
         entityType: 'CustomerEdit',
         entityId: id,
-        reason: 'resubmitted: answered by a new request',
-        after: { state: EditState.NEEDS_CORRECTION, answeredBy: e.id } as Prisma.InputJsonValue,
+        reason: left
+          ? `resubmitted in part: ${renewedPapersLabel(sentAgain.map((kind) => ({ kind })))} sent again in a new request`
+          : 'resubmitted: answered by a new request',
+        after: {
+          state: EditState.NEEDS_CORRECTION,
+          answeredBy: e.id,
+          ...(left ? { papersSentAgain: sentAgain, papersStillToSend: left } : {}),
+        } as Prisma.InputJsonValue,
       });
     }
 

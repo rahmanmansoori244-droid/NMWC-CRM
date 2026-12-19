@@ -6,11 +6,11 @@ import { Role } from '@prisma/client';
 import { PageHeader } from '@/components/nmwc/PageHeader';
 import { EmptyState } from '@/components/nmwc/EmptyState';
 import Link from 'next/link';
-import { inIdOrder, openReturnedIds } from '@/lib/returned-work';
+import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
 import { carriesRenewedPaper } from '@/lib/renewed-papers';
 import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
 import { EarlierSendBacks, atStepText } from '@/components/nmwc/SendBackTrail';
-import { papersOf } from '../customers/[id]/renew-papers/words';
+import { stillToSendWords } from '../customers/[id]/renew-papers/words';
 import { ClearReturned } from './ClearReturned';
 
 export const metadata = { title: 'Needs correction · NMWC' };
@@ -41,10 +41,13 @@ export default async function RejectedPage() {
         });
   // Each row stands sent back (lib/returned-work.ts reads only those): its
   // latest send-back, and the ones before it in the same round. A renewed credit
-  // paper (owner decisions 2026-12-19) is named, and is sent again on its own form.
+  // paper (owner decisions 2026-12-19) is sent again on its own form, and says which
+  // papers he still has to send: it waits until the last of them is (rule 12).
+  const isPaper = (e: (typeof rows)[number]) => carriesRenewedPaper(e.attachmentChanges);
+  const toSend = await papersStillToSend(prisma, session.user.id, rows.filter(isPaper).map((e) => e.id));
   const items = inIdOrder(ids, rows).map((e) => ({
     e,
-    isPaper: carriesRenewedPaper(e.attachmentChanges),
+    isPaper: isPaper(e),
     ...sentBackTrail(e, e.steps),
   }));
 
@@ -84,7 +87,11 @@ export default async function RejectedPage() {
                   <p className="text-xs text-slate-500">
                     {e.process === 'CREATE' ? 'New customer request' : e.customer?.nmwcCode}
                   </p>
-                  {isPaper && <p className="text-xs text-slate-500">Renewed paper: {papersOf(e)}</p>}
+                  {isPaper && (
+                    <p className="text-xs text-slate-500">
+                      {['Renewed paper', ...stillToSendWords(e, toSend.get(e.id))].join(' · ')}
+                    </p>
+                  )}
                   <p className="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800 ring-1 ring-amber-200 [overflow-wrap:anywhere]">
                     {latest.reason ?? 'Needs correction'}
                   </p>

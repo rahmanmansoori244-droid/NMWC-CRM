@@ -10,8 +10,10 @@
  *   - Words and no form where nothing he took would be accepted: his route is off,
  *     the customer has a request waiting, or (a salesman) the customer's own
  *     details are not complete.
- *   - One that was sent back: why, what he had sent, its pages when he asks for
- *     them, and that they are deleted 30 days after the send-back.
+ *   - One that was sent back: why, which papers he still has to send, its pages of
+ *     those when he asks for them, what becomes of the pages, and that they are
+ *     deleted 30 days after the send-back. Several can wait at once (owner rule 12):
+ *     each is opened by its own link, and the page has a link to each other one.
  *
  * The real form is rendered, and the real access rule and reader of a request's
  * pages are asked; the rows are fakes that answer each query's own `where` and
@@ -38,6 +40,8 @@ const h = vi.hoisted(() => ({
   routeActive: true,
   returnedIds: [] as string[],
   returnedAsked: [] as unknown[],
+  /** The papers each of those still waits for (lib/returned-work.ts papersStillToSend). */
+  toSend: {} as Record<string, string[]>,
   fileQueries: [] as Array<{ where: Record<string, unknown>; select: Record<string, unknown> }>,
   cleared: [] as Array<{ editId: string; then: string; paper?: boolean }>,
 }));
@@ -76,6 +80,10 @@ vi.mock('@/lib/returned-work', async (importOriginal) => ({
   openReturnedIds: async (_db: unknown, userId: string, filter: unknown) => {
     h.returnedAsked.push([userId, filter]);
     return h.returnedIds;
+  },
+  papersStillToSend: async (_db: unknown, userId: string, ids: string[]) => {
+    expect(userId).toBe(h.user!.id);
+    return new Map(ids.filter((id) => h.toSend[id]).map((id) => [id, h.toSend[id]]));
   },
 }));
 vi.mock('@/app/(app)/rejected/ClearReturned', () => ({
@@ -118,7 +126,8 @@ vi.mock('@/lib/db', () => ({
     customer: { findFirst: async (q: Query) => find(h.customers, q)[0] ?? null },
     customerEdit: {
       findFirst: async (q: Query) => find(h.edits, q)[0] ?? null,
-      findUnique: async (q: Query) => find(h.edits, q)[0] ?? null,
+      // In no order of its own: the page puts them in the list's order.
+      findMany: async (q: Query) => find(h.edits, q),
     },
     attachment: {
       findMany: async (q: Query) => {
@@ -135,9 +144,12 @@ import {
   openRequestText,
   paperWaitsFor,
   papersOf,
+  stillToSendWords,
 } from '@/app/(app)/customers/[id]/renew-papers/words';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
 import { RENEWED_PAPER_NOT_CREDIT_MESSAGE, renewedPaperEntries } from '@/lib/renewed-papers';
+import { RETENTION_RULES } from '@/lib/retention-rules';
+import { omanWhen } from '@/lib/submission';
 
 const ID = "Owner's ID card";
 const MEMBERSHIP = 'Membership certificate';
@@ -240,13 +252,12 @@ function asManager(regions = ['g1']) {
   h.scope = { ownedRouteId: null, teamRouteIds: [], managedRegionIds: regions };
 }
 
-const open = async (returned?: string, id = 'c1') =>
-  render(
-    await RenewPapersPage({
-      params: Promise.resolve({ id }),
-      searchParams: Promise.resolve(returned ? { returned } : {}),
-    })
-  );
+const thePage = (returned?: string, id = 'c1') =>
+  RenewPapersPage({
+    params: Promise.resolve({ id }),
+    searchParams: Promise.resolve(returned ? { returned } : {}),
+  });
+const open = async (returned?: string, id?: string) => render(await thePage(returned, id));
 
 /** One paper's own part of the form. */
 const paper = (name: string) => screen.getByRole('region', { name });
@@ -265,6 +276,7 @@ beforeEach(() => {
   h.routeActive = true;
   h.returnedIds = [];
   h.returnedAsked = [];
+  h.toSend = {};
   h.fileQueries = [];
   h.cleared = [];
 });
@@ -472,26 +484,32 @@ describe('a paper that was sent back', () => {
     h.edits = [sentBack()];
     h.files = itsPages();
     h.returnedIds = ['e-back'];
+    h.toSend = { 'e-back': ['ID_CARD', 'TAX_CARD'] };
   });
-  const THIRTY_DAYS =
-    'If you do not send it again, its photos are deleted 30 days after it was sent back.';
+  const DAYS = RETENTION_RULES['photo-detached-30d'].days;
+  const THEN_DELETED = `If you do not send it again, its photos are deleted ${DAYS} days after it was sent back.`;
+  /** The whole box about the request he works on. */
+  const box = () => screen.getByText(/^Sent back to you/).closest('div')!;
 
-  it('opened from Work: why, at which step, what he had sent, and its pages on the form', async () => {
+  it('opened from Work: why, at which step, what he still has to send, and its pages on the form', async () => {
     await open('e-back');
-    expect(h.returnedAsked).toEqual([['u-sales', { customerId: 'c1', papersOnly: true, take: 1 }]]);
+    expect(h.returnedAsked).toEqual([['u-sales', { customerId: 'c1', papersOnly: true }]]);
     const said = screen.getByText(/^Sent back to you by Manager Muna, /).parentElement!;
     expect(said.textContent).toContain('The second page is not readable.');
     expect(screen.getByText('At the Supervisor step.')).toBeTruthy();
-    expect(screen.getByText("You had sent: Owner's ID card and Tax card.")).toBeTruthy();
+    expect(screen.getByText("Still to send: Owner's ID card and Tax card.")).toBeTruthy();
+    expect(screen.queryByText(/^Already sent again/)).toBeNull();
     expect(
       screen.getByText(
         'The pages you sent are below. Remove or retake the ones that were not good, then submit again.'
       )
     ).toBeTruthy();
-    expect(screen.getByText(THIRTY_DAYS)).toBeTruthy();
+    expect(screen.getByText(THEN_DELETED)).toBeTruthy();
     expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
     expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
     expect(pagesOf(VAT)).toEqual([]);
+    // No other one waits, so none is spoken of.
+    expect(screen.queryByText(/^Also sent back to you/)).toBeNull();
     // The photos go with it when he clears it, so it says so (ClearReturned `paper`).
     expect(h.cleared).toEqual([{ paper: true, editId: 'e-back', then: '/customers/c1' }]);
   });
@@ -529,16 +547,43 @@ describe('a paper that was sent back', () => {
     expect(screen.getByText(/The ID card has expired\./).textContent).toContain('Accountant Aisha');
   });
 
-  it('a plain visit says why but starts empty: a month later the old photos must not go along', async () => {
+  it('half of it sent again since: only the rest is asked for, and only its pages are put back', async () => {
+    h.toSend = { 'e-back': ['TAX_CARD'] };
+    // The pages of the ID card went on with the newer request, or were left out of it.
+    h.files = [
+      file('i1', 'ID_CARD', { customerId: null, editId: 'e-new' }),
+      file('i2', 'ID_CARD', { customerId: null, editId: 'e-back', deletedAt: new Date() }),
+      file('t1', 'TAX_CARD', { customerId: null, editId: 'e-back' }),
+    ];
+    await open('e-back');
+    expect(screen.getByText('Still to send: Tax card.')).toBeTruthy();
+    // The reason may be about the one that is on its way already.
+    expect(screen.getByText("Already sent again: Owner's ID card.")).toBeTruthy();
+    expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+    expect(pagesOf(ID)).toEqual([]);
+    expect(within(paper(ID)).getByRole('checkbox')).toHaveProperty('checked', false);
+    // Nothing is missing of what he still has to send.
+    expect(screen.getByText(/^The pages you sent are below\./)).toBeTruthy();
+    expect(screen.queryByText(/no longer there|were deleted/)).toBeNull();
+  });
+
+  it('a plain visit says why but starts empty, and says what a send from it removes: the pages of that paper, never of the others', async () => {
     await open();
     expect(screen.getByText(/^Sent back to you by Manager Muna/)).toBeTruthy();
     expect(screen.getByText(/The form below starts empty\./).textContent).toBe(
-      'The form below starts empty. If you send it without them, the photos you sent before are removed.'
+      'The form below starts empty. If you send one of these papers from it, the pages you sent of that paper before are removed. The others stay on your list, with their pages.'
     );
     expect(link('Use the pages I sent')).toBe('/customers/c1/renew-papers?returned=e-back');
     expect(theForm()).toBeTruthy();
     expect(screen.queryAllByTestId('slot')).toEqual([]);
-    expect(screen.getByText(THIRTY_DAYS)).toBeTruthy();
+    expect(screen.getByText(THEN_DELETED)).toBeTruthy();
+    cleanup();
+
+    h.toSend = { 'e-back': ['TAX_CARD'] };
+    await open();
+    expect(screen.getByText(/The form below starts empty\./).textContent).toBe(
+      'The form below starts empty. If you send this paper from it, the pages you sent before are removed.'
+    );
   });
 
   it('?returned= anything else fills nothing in', async () => {
@@ -551,25 +596,112 @@ describe('a paper that was sent back', () => {
     expect(screen.queryByText(/Sent back to you/)).toBeNull();
     expect(screen.queryAllByTestId('slot')).toEqual([]);
     expect(theForm()).toBeTruthy();
+    cleanup();
+    // And in the moment between the page's two reads.
+    h.returnedIds = ['e-back'];
+    h.toSend = {};
+    await open('e-back');
+    expect(screen.queryByText(/Sent back to you/)).toBeNull();
+    expect(screen.queryAllByTestId('slot')).toEqual([]);
+    expect(theForm()).toBeTruthy();
+  });
+
+  it('two that wait at once: each is opened by its own link, and each has a link to the other', async () => {
+    const later = new Date('2026-12-10T06:00:00Z');
+    h.edits.push(
+      sentBack({
+        id: 'e-vat',
+        attachmentChanges: renewedPaperEntries([{ kind: 'VAT_CERT', attachmentIds: ['v1'] }]),
+        steps: [decision({ reason: 'The stamp is missing.', at: later })],
+        reviewedAt: later,
+      })
+    );
+    h.edits[0]!.reviewedAt = new Date('2026-12-02T06:30:00Z');
+    h.files.push(file('v1', 'VAT_CERT', { customerId: null, editId: 'e-vat' }));
+    h.returnedIds = ['e-vat', 'e-back'];
+    h.toSend['e-vat'] = ['VAT_CERT'];
+    const toBack = `Still to send: Owner's ID card and Tax card (sent back ${omanWhen(h.edits[0]!.reviewedAt as Date)})`;
+
+    // Without a link, the latest of them.
+    await open();
+    expect(box().textContent).toContain('The stamp is missing.');
+    expect(box().textContent).toContain('Still to send: VAT registration certificate.');
+    expect(box().textContent).not.toContain('The second page is not readable.');
+    expect(link(toBack)).toBe('/customers/c1/renew-papers?returned=e-back');
+    expect(h.cleared.map((c) => c.editId)).toEqual(['e-vat']);
+    cleanup();
+
+    // The older one by its own link: its reason, its papers, its pages, and Clear of that one.
+    h.cleared = [];
+    const { rerender } = await open('e-back');
+    expect(box().textContent).toContain('The second page is not readable.');
+    expect(box().textContent).not.toContain('The stamp is missing.');
+    expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
+    expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+    expect(pagesOf(VAT)).toEqual([]);
+    expect(screen.getByText('Also sent back to you for this customer:')).toBeTruthy();
+    expect(link(`Still to send: VAT registration certificate (sent back ${omanWhen(later)})`)).toBe(
+      '/customers/c1/renew-papers?returned=e-vat'
+    );
+    expect(h.cleared.map((c) => c.editId)).toEqual(['e-back']);
+    // By that link the form begins again: the pages of the one must not stand in the other's.
+    h.toSend['e-back'] = ['TAX_CARD'];
+    rerender(await thePage('e-vat'));
+    expect(box().textContent).toContain('The stamp is missing.');
+    expect(pagesOf(VAT)).toEqual(['v1', 'empty']);
+    expect(pagesOf(ID)).toEqual([]);
+    expect(pagesOf(TAX)).toEqual([]);
+    // And the link back names what that one still waits for, not all that it carried.
+    expect(link(toBack.replace("Owner's ID card and ", ''))).toBe(
+      '/customers/c1/renew-papers?returned=e-back'
+    );
   });
 
   it('pages that are no longer there are not offered, and he is told', async () => {
     h.files = itsPages().filter((f) => f.id !== 'i2');
     await open('e-back');
     expect(pagesOf(ID)).toEqual(['i1', 'empty']);
-    expect(screen.getByText(/^Some of the pages you sent are no longer there\./)).toBeTruthy();
-    cleanup();
-    h.files = [];
-    await open('e-back');
-    expect(pagesOf(ID)).toEqual(['empty']);
-    expect(pagesOf(TAX)).toEqual(['empty']);
     expect(
       screen.getByText(
-        'The pages you sent are no longer there. Take them again, then submit again.'
+        'Some of the pages you sent are no longer there. Take those again, check the ones below, then submit again.'
       )
     ).toBeTruthy();
-    // Nothing is left to delete.
-    expect(screen.queryByText(THIRTY_DAYS)).toBeNull();
+    cleanup();
+    h.files = [];
+    // Whether or not he came by the link: there are no pages to use, so none are offered.
+    for (const returned of ['e-back', undefined]) {
+      await open(returned);
+      expect(
+        screen.getByText(
+          'The pages you sent are no longer there. Take them again, then submit again.'
+        )
+      ).toBeTruthy();
+      expect(screen.queryByRole('link', { name: 'Use the pages I sent' })).toBeNull();
+      expect(screen.queryByText(/The form below starts empty/)).toBeNull();
+      // Nothing is left to delete.
+      expect(screen.queryByText(THEN_DELETED)).toBeNull();
+      expect(pagesOf(ID)).toEqual(returned ? ['empty'] : []);
+      cleanup();
+    }
+  });
+
+  it('more than 30 days after it was sent back the pages are gone, and he is told why; it still waits', async () => {
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    h.files = [];
+    h.edits = [sentBack({ reviewedAt: daysAgo(DAYS + 1) })];
+    await open('e-back');
+    expect(
+      screen.getByText(
+        `The pages you sent were deleted ${DAYS} days after it was sent back. Take them again, then submit again.`
+      )
+    ).toBeTruthy();
+    expect(screen.getByText("Still to send: Owner's ID card and Tax card.")).toBeTruthy();
+    expect(theForm()).toBeTruthy();
+    cleanup();
+    // Before that day it is not the rule that took them.
+    h.edits = [sentBack({ reviewedAt: daysAgo(DAYS - 1) })];
+    await open('e-back');
+    expect(screen.getByText(/^The pages you sent are no longer there\./)).toBeTruthy();
   });
 
   it('a Manager’s own, the same', async () => {
@@ -581,23 +713,37 @@ describe('a paper that was sent back', () => {
       }),
     ];
     await open('e-back');
-    expect(h.returnedAsked).toEqual([['u-mgr', { customerId: 'c1', papersOnly: true, take: 1 }]]);
+    expect(h.returnedAsked).toEqual([['u-mgr', { customerId: 'c1', papersOnly: true }]]);
     expect(screen.getByText(/^Sent back to you by Accountant Aisha/)).toBeTruthy();
     expect(screen.getByText('At the Accountant step.')).toBeTruthy();
     expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
   });
 
-  it('with something in the way there is no form, so no page of his is offered or loaded', async () => {
+  it('with something in the way there is no form, so no page of his is offered; what he has to send is said', async () => {
     h.edits = [sentBack(), request()];
-    await open('e-back');
+    const { container } = await open('e-back');
     expect(theForm()).toBeNull();
     expect(screen.getByText(/^Sent back to you by Manager Muna/)).toBeTruthy();
     expect(
       screen.getByText(/^A renewed paper of this customer \(Tax card\), sent by Salim Al Harthy/)
     ).toBeTruthy();
-    expect(screen.queryByText(/The form below|are below/)).toBeNull();
+    expect(screen.getByText("Still to send: Owner's ID card and Tax card.")).toBeTruthy();
+    expect(screen.getByText(THEN_DELETED)).toBeTruthy();
+    expect(screen.queryByText(/The form below|are below|submit again/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Use the pages I sent' })).toBeNull();
-    expect(h.fileQueries.map((q) => q.select)).toEqual([{ kind: true }]);
+    // Asked whether they are there, and nothing to show of them.
+    expect(container.querySelector('img')).toBeNull();
+    expect(h.fileQueries.flatMap((q) => Object.keys(q.select)).sort()).toEqual([
+      'customerId',
+      'editId',
+      'id',
+      'kind',
+      'kind',
+    ]);
+    cleanup();
+    h.files = [];
+    await open('e-back');
+    expect(screen.getByText('The pages you sent are no longer there.')).toBeTruthy();
   });
 
   it('the customer went to cash terms: told why nothing can be sent, and he can clear it', async () => {
@@ -620,6 +766,35 @@ describe('the words for a request', () => {
     );
     const [entry] = renewedPaperEntries([{ kind: 'VAT_CERT', attachmentIds: ['v1'] }]);
     expect(papers([{ ...entry, kind: 'OTHER' }])).toBe('Credit papers');
+  });
+
+  it('what a sent-back one still asks for, and what he has sent again of it', () => {
+    const words = (attachmentChanges: unknown, kinds?: Parameters<typeof stillToSendWords>[1]) =>
+      stillToSendWords(
+        request({ attachmentChanges }) as unknown as Parameters<typeof stillToSendWords>[0],
+        kinds
+      );
+    const three = renewedPaperEntries([
+      { kind: 'ID_CARD', attachmentIds: ['i1', 'i2'] },
+      { kind: 'VAT_CERT', attachmentIds: ['v1'] },
+      { kind: 'TAX_CARD', attachmentIds: ['t1'] },
+    ]);
+    expect(words(three, ['ID_CARD', 'VAT_CERT', 'TAX_CARD'])).toEqual([
+      "Still to send: Owner's ID card, VAT registration certificate and Tax card",
+    ]);
+    expect(words(three, ['VAT_CERT'])).toEqual([
+      'Still to send: VAT registration certificate',
+      "Already sent again: Owner's ID card and Tax card",
+    ]);
+    // It stopped waiting between two reads of one page: what it carried, as before.
+    expect(words(three, undefined)).toEqual([
+      "Still to send: Owner's ID card, VAT registration certificate and Tax card",
+    ]);
+    // One that cannot be read, or not by name, is still said to be about papers.
+    expect(words([{ ...three[0], kind: 'OTHER' }], [])).toEqual(['Still to send: credit papers']);
+    expect(words([{ ...three[0], kind: 'OTHER' }, three[3]], ['TAX_CARD'])).toEqual([
+      'Still to send: Tax card',
+    ]);
   });
 
   it('never says a paper waits for "your supervisor"', () => {

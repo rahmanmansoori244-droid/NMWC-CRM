@@ -156,7 +156,9 @@ export async function applyRenewedPapersInTx(
  * Soft-deleted as any removed photo is, so the photo clean-up deletes the file
  * after the same wait (app/api/cron/photo-gc), each with its own SOFT_DELETE row
  * and its fingerprint kept (gap 15). `keepIds` are the pages the caller still
- * needs: those it moves to the new request.
+ * needs: those it moves to the new request. `kinds` releases the pages of those
+ * papers only: a sent-back paper he has not sent again keeps its pages for him
+ * (owner rule 12). Without it, every paper's.
  *
  * Only a live page of this request that is on no customer and no shop is touched,
  * in one statement that returns exactly the rows it changed. A page filed by an
@@ -167,11 +169,22 @@ export async function applyRenewedPapersInTx(
 export async function releaseRenewedPaperPages(
   tx: Prisma.TransactionClient,
   env: AuditEnvelope,
-  input: { editId: string; now: Date; reason: string; keepIds?: readonly string[] }
+  input: {
+    editId: string;
+    now: Date;
+    reason: string;
+    keepIds?: readonly string[];
+    kinds?: readonly CreditDocumentKind[];
+  }
 ): Promise<string[]> {
-  const { editId, now, reason, keepIds = [] } = input;
+  const { editId, now, reason, keepIds = [], kinds } = input;
   const released = await tx.attachment.updateManyAndReturn({
-    where: { ...UNWIRED_LIVE, editId, id: { notIn: [...keepIds] } },
+    where: {
+      ...UNWIRED_LIVE,
+      editId,
+      id: { notIn: [...keepIds] },
+      ...(kinds ? { kind: { in: [...kinds] } } : {}),
+    },
     data: { deletedAt: now },
     select: { id: true, kind: true, capturedById: true, capturedAt: true, hash: true },
   });
