@@ -66,7 +66,7 @@ Suggested order for the first days:
 6. **A1.1–A1.5.** These field-workflow gaps would block or confuse salesmen in daily use. The owner decides; then build.
 7. **B1.6.** Decide which user-guide set is the source. Users received a newer English and Arabic set on 2026-10-04, which is in the private pack; `docs/guide/` in this repository is stale.
 8. **D1–D3, with the first row of A4.** The ERP hand-offs. D3 cannot be finished until the owner and the ERP team settle the file contract and item 4.
-9. **C4, then F02 (A2) with C6.** The least-privilege database role, then photo protection.
+9. **C4, then F02's backup half (A2) with C6.** The least-privilege database role, then a second copy of the photos.
 
 ---
 
@@ -155,7 +155,7 @@ These were found while writing the user guides. Most are defaults that nobody de
 #### A1.8 Photos go live without approval — P2
 
 - **What.** A CR, shop or signboard photo taken in the edit form replaces the live photo immediately. The old photo is soft-deleted and the score is recomputed. Field changes wait for approval; photos do not. The approver cannot reject a photo.
-- **Why it matters.** A wrong or poor photo is shown to everyone at once and replaces a good one. Getting the old photo back depends on photo clean-up timing and on F02 (A2).
+- **Why it matters.** A wrong or poor photo is shown to everyone at once and replaces a good one. The old photo can be got back for 30 days only; then the nightly clean-up deletes its file for good (owner decision 2026-12-19), and there is no second copy (F02, A2).
 - **Where.** `services/photos.ts`; AUDITOR-BRIEF §6 ("UPDATE", first bullet). This is why approval re-checks the mandatory fields against the live record.
 - **Options.** Keep it and record it as a decision, or hold photos as pending changes that are approved with the fields. The second option needs schema and approval-flow changes.
 - **Decides:** Owner. **Effort:** none to keep; XL to change. **Tier:** B.
@@ -211,7 +211,7 @@ The recommendations are Claude's and have not been answered. The sources are [`H
 
 | ID | Question | Recommendation on record | Why it matters | Effort once decided | P |
 |---|---|---|---|---|---|
-| F02 | Photo clean-up and recovery. `photo-gc` relies on R2 object tagging, and the recovery plan relies on bucket versioning. The recheck found that R2 implements neither. | Driven by the rows, delete the object 30 days after its row was soft-deleted, and copy every photo to a second bucket each night. This is also a cost and data-residency choice. | Photos are the evidence behind credit decisions, and they have no recovery path ([`OPERATIONS.md`](../OPERATIONS.md) §6.2). Blocks C6, which also has to resolve a contradiction in OPERATIONS. | M–L | P1 |
+| F02, backup half | A second copy of the photos. The recovery plan relied on bucket versioning, which R2 does not implement. (The deleting half is decided and built, 2026-12-19: C6.) | Copy every photo to a second bucket each night. This is also a cost and data-residency choice. | Photos are the evidence behind credit decisions, and they have no recovery path ([`OPERATIONS.md`](../OPERATIONS.md) §6.2). Blocks the rest of C6. | M–L | P1 |
 | F04 | Photo read and remove scope works at customer level: any branch of the customer in scope is enough. | Branch level: only photos of branches in the viewer's own scope. | Documents are visible across routes and regions. It also changes who may approve what (RBAC-05-003). | M | P1 |
 | Photo removal while pending | May a salesman remove a guarantee or status-evidence photo while its request is pending? | No. He may replace it. | Today, removing the photo forces the request to be rejected (AUDITOR-BRIEF §6, "Close shop / reactivation"). | S–M | P1 |
 | F14 | A route moved to another region leaves its branches in the old region. | Move the route's branches (and drafts) with it, in the same transaction, audited. | Region scope is then wrong for Managers and Accountants. Related to A1.10. | M | P2 |
@@ -487,7 +487,8 @@ The source is AUDITOR-BRIEF Appendix B.
   - The least-privilege wording disagrees between OPERATIONS §5c, HANDOVER §5 and the `scripts/ops/app-role.ts` header (C4).
   - Code comments in `middleware.ts`, `auth.config.ts`, `.github/workflows/ci.yml`, migration `20260510160000` and `app/api/cron/keep-warm/route.ts` are stale. So is the header of `lib/escalation.ts`: an uncovered Supervisor-step breach goes to the GM, not to "all active MANAGERs" (A3).
 - **Production commands in the runbooks.** OPERATIONS §5c (`app-role.ts`), §7 (`ops:requeue-untracked`, `ops:visit-days`, `ops:rescore-completeness`) and `docs/GO-LIVE-RUNBOOK.md` (steps 1, 3 and 6a) still show `DIRECT_URL='…'` on the command line. HANDOVER §5 says never to do that and to run through `scripts/dev/prod-run.cjs` instead. Rewrite the examples. **Effort:** S.
-- **Photo protection sections.** OPERATIONS §6.13 and "R2 backup & versioning" are stale: they rely on bucket versioning and on object tagging, and Cloudflare R2 supports neither (HANDOVER §6.1, F02; C6). AUDITOR-BRIEF §7 (the Backups line, "until R2 versioning is enabled") and Appendix A item 3 say the same. Rewrite them once F02 is decided. **Effort:** S.
+- **Photo protection sections.** Corrected on 2026-12-19 for what Cloudflare R2 really offers (no object versioning, no object tagging) and for the clean-up that deletes the files itself (OPERATIONS §5b C, §5n, §6.13). When F02's backup half is decided, write the second copy into OPERATIONS §6.1, §6.2 and §6.13. **Effort:** S.
+- **The Data Steward guide still describes the old photo clean-up.** `docs/guide/NMWC-Steward-Guide-EN.html` (built by `scripts/build-role-guides.ts`, "Photo storage" row, with its PDF) says R2 deletes "gc-marked" photos after 7 days. Correct: the app deletes a removed photo's file for good after 30 days. Generated files, so left for the next rebuild of the guides (B1.6): change the script first, then `npm run guide:roles`. **Effort:** S.
 - **Restore drill history.** OPERATIONS §6.12 ("has never run"), AUDITOR-BRIEF §7 (the Backups line) and AUDITOR-BRIEF Appendix A item 1 are stale. The drill's scheduled run on 2026-10-01 failed at preflight, and it has never succeeded (C1). **Effort:** S.
 - **The `docs/GO-LIVE-RUNBOOK.md` header** is stale (AUDITOR-BRIEF §10). **Effort:** S.
 - **Salesman guide, Save draft and Sign out** (launch fixes, 2026-10-07, branch `claude/fix-field`). Sign out now deletes the user's unsent form copies from the phone, after asking (`components/nmwc/SignOutButton.tsx`). The guide's "come back within 7 days and finish" therefore holds for an enrichment draft only while the salesman stays signed in on that phone. After the forced password change the app now goes straight to the home page; there is no second sign-in (only if the new session cannot be made does the page say to sign in again, and go to the sign-in page). **Effort:** S.
@@ -580,12 +581,13 @@ These need account access or an owner decision, not code. Whether each one is al
 
 ### C6. Photo protection — P1
 
-- **What.** Settle F02 (A2) first. Cloudflare R2 supports neither object versioning nor object tagging (HANDOVER §6.1, F02; AUDITOR-BRIEF §6 "Photos", Appendix B). OPERATIONS §6.13 and "R2 backup & versioning" are stale on this point: they depend on bucket versioning and on a tag-based expiry rule (`gc-marked-7d`), and §6.13 says that rule is already on the production bucket. Do not follow §6.13's versioning steps. Rewrite those sections to match the design F02 chooses (B5).
+- **Done (2026-12-19, branch `claude/photo-cleanup`): the deleting half of F02.** The owner decided that the nightly clean-up must really delete the files, 30 days after a photo was replaced or removed, the older ones included. `photo-gc` now deletes the file and then its row, under a lock, with the refusals listed in OPERATIONS §5n. After the first deploy: read the run's counts each morning until `behind` is false (the whole backlog since go-live is due at once), and look at any `stillUsed` or `notPhotoKeys`.
+- **What is left.** Settle F02's backup half (A2) first: photos have one copy, and Cloudflare R2 supports no object versioning (HANDOVER §6.1, F02; AUDITOR-BRIEF §6 "Photos", Appendix B). Then write the design into OPERATIONS §6.13.
   - The daily `r2-config` workflow runs two checks. Its backup-bucket check (`scripts/ops/r2-backups-lifecycle.ts --check`) still matters. Its photo check (`scripts/ops/r2-photos-versioning.ts --check`) looks for versioning, which R2 cannot provide, so that check cannot pass. Replace it with a check for the chosen design. Until then, read both lines of each red run; do not treat red as noise. Both checks need the admin tokens, one per bucket: `R2_ADMIN_ACCESS_KEY_ID` / `R2_ADMIN_SECRET_ACCESS_KEY` and `BACKUP_R2_ADMIN_ACCESS_KEY_ID` / `BACKUP_R2_ADMIN_SECRET_ACCESS_KEY` (OPERATIONS §6.13 step 4).
-  - Never run `npm run ops:r2-setup` against the production photo bucket. It replaces the bucket's whole lifecycle configuration (§6.13 step 0).
+  - Never run `npm run ops:r2-setup` against the production photo bucket. It replaces the bucket's whole lifecycle configuration, and nothing needs it any more (§5b C).
 - **Why it matters.** Photos are the evidence behind credit decisions, and OPERATIONS §6.2 says they have no recovery path.
 - **Where.** OPERATIONS §6.13 and "R2 backup & versioning"; `scripts/ops/r2-photos-versioning.ts`; `.github/workflows/r2-config.yml`; `app/api/cron/photo-gc/route.ts`.
-- **Who:** Owner (F02); Account holder (the buckets and tokens). **Effort:** S, plus F02.
+- **Who:** Owner (F02's backup half); Account holder (the buckets and tokens). **Effort:** S, plus the second copy.
 
 ### C7. Second credential holder (item 13) — P1
 
@@ -736,7 +738,7 @@ The full procedure is in [`HANDOVER.md`](../HANDOVER.md) §2 and §5. In short:
 - `npx vercel --prod` from a laptop: it builds and migrates whatever tree is checked out (OPERATIONS §4);
 - `npm run format`, `prettier --write` or `eslint --fix` over existing files;
 - `npm run guide:capture` or `npm run guide:capture:steward` (they sign in to the live production site; `guide:build` no longer does, owner item 21);
-- `npm run ops:r2-setup` against the production photo bucket (OPERATIONS §6.13 step 0);
+- `npm run ops:r2-setup` against the production photo bucket (OPERATIONS §5b C);
 - the historical script that writes as soon as it runs (AUDITOR-BRIEF §2): `prisma/seed.ts`. Since 2026-10-11 it never runs on production, not even with `--expect-host`, but it still inserts into any other database the moment it runs (missing rows only; it changes no existing row) (the others on this list, `prisma/seed-muscat-customers.ts` and `prisma/seed-muscat-payment-terms.ts` among them, were deleted that day, OPERATIONS §5j);
 - any other script under `scripts/**` or `prisma/*.ts` before you have read it and know its write switch (AUDITOR-BRIEF §2).
 

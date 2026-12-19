@@ -162,31 +162,25 @@ The workflow `.github/workflows/db-backup.yml` fails at its **Validate** step wi
 5. Set every name step 1 printed, on the two pages it names. Do not re-type a list here — the printed one is generated from `lib/ops/required-secrets.ts`, which a unit test compares against the workflow files in both directions. A hand-copied list in this document is exactly what drifted for four months (DO-16).
 6. Trigger a manual run: Actions tab → "DB Backup" → "Run workflow". Confirm green, then check the bucket holds `db/<timestamp>.sql.gz.age`. The `.age` suffix is the proof it was encrypted.
 
-### C. R2 lifecycle rules for the photos bucket (op note 3)
+### C. The photos bucket: no lifecycle rule to set (op note 3, retired 2026-12-19)
 
-> **`npm run ops:r2-setup` IS NOT IDEMPOTENT, whatever its own comment says.** It calls
-> `PutBucketLifecycleConfiguration`, which REPLACES a bucket's whole lifecycle
-> configuration with the two rules written inside `scripts/r2-setup-lifecycle.ts`.
-> Anything else on `nmwc-photos` is deleted by that call — including the
-> `noncurrent-versions-30d` rule §6.13 asks you to create, which is the only
-> protection the photographs have against an overwrite or a delete. **Run it before
-> §6.13, or never.** Order and recovery: §6.13 step 0.
+**Nothing to do here.** Removed photos are deleted by the application itself: `photo-gc`
+deletes the file 30 days after the photo was replaced or removed (§5n). This section used to
+set up a bucket rule that expired tagged photos; R2 has no object tags, so it never deleted
+anything.
 
-Two options — **B is preferred now; A is only safe on a bucket that has no lifecycle rules yet.**
+> **Do not run `npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`). Nothing needs it any
+> more, and it calls `PutBucketLifecycleConfiguration`, which REPLACES the bucket's whole
+> lifecycle configuration with the two rules written inside the script. Anything else on
+> `nmwc-photos` is deleted by that call.
 
-**Option A (script, first-time only):** create a second R2 token with bucket-admin scope and let the script write both rules in one go.
-1. Cloudflare → R2 → API tokens → "Create token" → permission "Admin Read & Write", then "Apply to specific buckets only" → `nmwc-photos`. Do not make it account-wide: the backups bucket has its own token, so that a leak of one does not expose the other.
-2. Add the new key/secret to your local `.env` as `R2_ADMIN_ACCESS_KEY_ID` and `R2_ADMIN_SECRET_ACCESS_KEY` (separate from the existing `R2_ACCESS_KEY_ID`, which is object-only and should stay untouched).
-3. Run `npm run ops:r2-setup`. It writes the `gc-marked-7d` and `incomplete-multipart-1d` rules — and **only** those two, deleting any others. It also attempts Object Versioning; R2 answered `NotImplemented`, so that part is a no-op and §6.13 step 1 does it in the dashboard.
-4. The script falls back to the regular object-only R2 token if the admin key isn't set, and then prints an `AccessDenied` warning instead of writing anything.
-
-**Option B (manual UI, safe at any time):** Cloudflare R2 dashboard → bucket `nmwc-photos` → Settings → Lifecycle rules → Add rule. Adding rules one at a time in the dashboard leaves the existing ones alone, which is why this is now the preferred route:
-- Tag filter: `gc-marked=true` → Expire 7 days after tag applied.
-- Also add: Multipart upload abort after 1 day.
-- Versioning toggle on the same Settings page, plus the non-current-version rule in §6.13.
+If the bucket still shows a rule named `gc-marked-7d` (dashboard → bucket `nmwc-photos` → Settings
+→ Lifecycle rules), delete that one rule: no photo ever carried the tag it waits for. **Look at it
+first:** if it shows no tag condition, it applies to every photo. Delete it at once and tell the
+engineer. No rule on this bucket should expire objects, `seals/` included (§5k).
 
 ### D. (Optional) Mint a dedicated R2 admin token to remove the warnings
-If you skipped Option A, `npm run ops:r2-setup` prints a warning about the photos token lacking bucket-admin scope whenever someone runs it by hand. Nothing runs it on a schedule — read the box above before running it at all. The admin token the *daily* check needs is a repository secret, not a `.env` entry: §6.13 step 4.
+`npm run ops:r2-setup` prints a warning about the photos token lacking bucket-admin scope whenever someone runs it by hand. Nothing runs it on a schedule, and nothing should (the box above). The admin token the *daily* check needs is a repository secret, not a `.env` entry: §6.13 step 4.
 
 ---
 
@@ -497,7 +491,7 @@ NMWC_PROD_ENV_FILE=<production env file> node scripts/dev/prod-run.cjs \
 
 It prints the FIRST mismatch (every one with `--all`) as seq, day, table, kind, counts and hash prefixes — never a row — and exits 0 (all match), 1 (a mismatch) or 2 (could not run). Run it before and after every maintenance window (§5e) and on a restored dump as a restore check. **On UAT the chain breaks after any integration run** (their clean-ups delete ledger rows by design) and the crons do not run there.
 
-**R2 (owner, Cloudflare).** Confirm that no lifecycle rule on `nmwc-photos` expires `seals/` (the photos' rule expires only objects photo-gc tags `gc-marked`), and that the app's R2 token may **list** the bucket (an "Object Read & Write" token can; without it every night is an R2 error). **Not configured here:** a write-once bucket lock on `seals/`, or a separate bucket with its own token, is what makes the off-site copy immutable to the app's own R2 token — and to the owner login, which can otherwise rewrite the ledger rows AND the seal table in a maintenance window. With such a lock, rewriting the database's seals is caught: the rewritten seal's copy would go to the same key, which the lock refuses, so the original is read back as `differs`; deleting the newest seals leaves their copies listed after the last seal; rewriting the chain from its genesis leaves the old chain's folder. Without it, the app's token can overwrite a copy, and nothing outside the database is fixed.
+**R2 (owner, Cloudflare).** Confirm that no lifecycle rule on `nmwc-photos` expires `seals/` (no rule there should expire anything: photo-gc deletes removed photos itself and refuses every key that is not a photo's, §5n), and that the app's R2 token may **list** the bucket (an "Object Read & Write" token can; without it every night is an R2 error). **Not configured here:** a write-once bucket lock on `seals/`, or a separate bucket with its own token, is what makes the off-site copy immutable to the app's own R2 token — and to the owner login, which can otherwise rewrite the ledger rows AND the seal table in a maintenance window. With such a lock, rewriting the database's seals is caught: the rewritten seal's copy would go to the same key, which the lock refuses, so the original is read back as `differs`; deleting the newest seals leaves their copies listed after the last seal; rewriting the chain from its genesis leaves the old chain's folder. Without it, the app's token can overwrite a copy, and nothing outside the database is fixed.
 
 **Deploy order.** The three migrations (`20261024120000_test_records` … `20261024120400_integrity_results`, with the enum-only `20261024120300`) are additive; an older build keeps working on the new schema, except that it cannot read an `INTEGRITY_ALERT` notification row. So the build that ships them never writes one (`INTEGRITY_INAPP_ALERTS_ENABLED = false`); a one-line follow-up commit turns it on once this deployment has served production and passed smoke. **Before rolling back past this build, delete the `INTEGRITY_ALERT` notification rows** (Notification is deletable). The ledger-seal migration rewrites `AuditLog` under ACCESS EXCLUSIVE for a few seconds: deploy outside working hours; if its `lock_timeout` refuses, deploy again later. After the deploy on production: re-run `app-role.ts grant` (§5c); the first night writes the genesis seal, the second seals every existing ledger row (seconds).
 
@@ -513,6 +507,40 @@ It prints the FIRST mismatch (every one with `--all`) as seq, day, table, kind, 
 **Decided by the owner (2026-10-24, 2026-10-25).** Which checks alert: every check above alerts on any non-zero count, except the information checks (`test-scaffolding-mixed`, `app-login-is-runtime-role`, the two behaviour checks, and since 2026-10-25 `cr-number-shared`) and the information lists (and `db-rules-older-rows`, information by its design since gap 31: an older row is known and counted, not a new fault); `scheduled-jobs-on-time` alerts only for `sla-escalate`, `db-backup` and `integrity-watch`, and lists every other job's missed runs as information (a new job is information until it is added to `ALERTING_JOBS`). The owner named the SLA sweep and the watch itself, and made the warning-tier jobs information; the nightly dump, the other job the heartbeat tiers critical (§5d), was not among them and still alerts — taking it out is one line in `ALERTING_JOBS`. The retention periods (DATA-RETENTION-SCHEDULE.md) were accepted by the owner on 11 October 2026.
 
 **Open owner questions (the safe default built is in brackets).** At what count a check alerts [any non-zero count]; how `customer-status-follows-shops` treats **review** cases [information, not counted: the rule leaves them, and a person decides each]; how often the Steward is told [once per Steward per Oman day]; whether the seal findings should alert every night while they stay [once per event, then information]; whether a planned change (a PDPL erasure, a repair in a maintenance window) may be **acknowledged** in the system so it does not raise the critical alert [no: an acknowledgement the owner login can write would let that same login silence the alert for its own change; the explanation goes in the private operations log]; whether `integrity-watch` should be a critical heartbeat [warning]; the thresholds of the two behaviour checks [information only].
+
+## 5n. The nightly photo clean-up: it deletes files for good (owner decision 2026-12-19)
+
+**What runs.** `/api/cron/photo-gc`, daily from `vercel.json` at **03:00 UTC (07:00 Oman)**. For every photo that was replaced or removed **more than 30 days ago** it deletes the file from R2, then the photo's row, and writes one `PurgeSummary` row; the photo's history keeps a DELETE row (who took it, where it was, its fingerprint). **A file deleted this way cannot be brought back**: no version, no second copy. It reads the photo's row, never the bucket, so a file with no row (an upload nobody attached) is not touched.
+
+**What it never deletes.** Each photo is checked under a lock on its row, immediately before its file goes:
+
+- a photo in use, or removed less than 30 days ago, or put back since the run read its list;
+- a photo that a live customer (CR document), a live shop (shop front, signboard) or the draft of a new-customer request that is still open (draft, waiting, or sent back) still names. This should not happen for a customer or a shop: it is counted as `stillUsed` and logged as `gc.photo_still_used` with the slot. A photo a salesman took off a request that is still open counts too, and goes once the request is sent again, approved or closed;
+- anything whose key is not a whole photo key as the upload makes it, so never a ledger seal (`notPhotoKeys`, `gc.not_a_photo_key`);
+- **anything at all, when the app is not on production's database but uses production's bucket.** UAT shares the bucket and holds copies of production's rows. Such a run is **skipped**: the heartbeat is `ok`, its detail says `{"ran": false, "reason": "not-production"}`, and the log line is `gc.photo_run_skipped`. With a bucket of its own, a UAT app deletes there.
+
+An error from R2 keeps the row; the next night tries again.
+
+**Reading a run.** The log line `gc.photo_done`, or `CronHeartbeat.lastDetail` for `photo-gc`:
+
+| Count | Means |
+|---|---|
+| `deleted` | files and rows deleted |
+| `r2Errors` (and `skipped`, the same photos) | R2 refused or did not answer; the rows are kept. **The run is red** |
+| `dbErrors` | the file is gone, or was never asked for, and the database step failed; the row is kept and the next run finishes it. **The run is red** |
+| `alreadyGone`, `busy` | another run had it, or it was put back. Normal |
+| `stillUsed`, `notPhotoKeys` | kept on purpose; somebody should look. Not red |
+| `behind: true` | the run stopped at its 40 s budget; the next night carries on from the oldest. Not red |
+
+**The first nights.** Until this change the job marked files in a way R2 does not support, so nothing was ever deleted and every photo removed since go-live is due at once. Runs end with `behind: true` until that backlog is done. To see how much is due, read only, on production (§5j): `SELECT count(*) FROM "Attachment" WHERE "deletedAt" < now() - interval '30 days'`.
+
+**Refused, red, with `photo clean-up refused` in `lastError`.** Nothing was deleted. The app could not be sure that its rows decide about this bucket's files:
+
+- *not the first host in `config/production-hosts.txt`*: production moved to a new database and the list does not say so yet (§6.3a), or Vercel Production's `DATABASE_URL` is wrong;
+- *`R2_BUCKET` is not the production photo bucket*: the variable was changed or mistyped. If production really moved to another bucket, change `PRODUCTION_PHOTO_BUCKET` in `lib/r2.ts` too;
+- *cannot tell which database this is*: `DATABASE_URL` cannot be read, or names its host in a `host=` option.
+
+**To stop it** (say, while a wrong removal is being looked into): there is no switch. Remove the `photo-gc` line from `crons` in `vercel.json` and deploy; its heartbeat reads `stale` after three days.
 
 ## 5m. Go-live clean start (owner decision 2026-11-11)
 
@@ -795,8 +823,8 @@ backups bucket: the photo step must run before that key is retired, and that pre
 not fall under a lifecycle rule (the code sets and checks only the 30-day rule for
 `db/`; the owner looks at the bucket's own rules once, guide Step 1 H). The encrypted report goes under
 `cleanstart/<run_id>/photos-<run>-<attempt>/`, one folder per photo run and attempt, so
-a re-run never overwrites an earlier report. It cannot be undone. If bucket versioning is
-on, the bytes linger up to 30 days.
+a re-run never overwrites an earlier report. It cannot be undone: R2
+keeps no earlier versions.
 
 ### Going back
 
@@ -1010,7 +1038,7 @@ ALTER TABLE "Customer" VALIDATE CONSTRAINT "Customer_credit_terms_only_credit";
 |---|---|---|---|
 | Neon point-in-time recovery | The database, to any instant | 7 days | Same provider, same region as production |
 | Nightly off-Neon dump | The database, as of the dump | 30 days of dumps | Cloudflare R2 `nmwc-backups` — encrypted to the age recipients; until the key is set up (§6.7) the workflow **fails and uploads nothing** |
-| **Nothing yet** | The photographs in `nmwc-photos` | — | Single copy. Bucket versioning + a 30-day non-current retention is the chosen answer and is an **owner action** — §6.13. It is an undo, not a second copy: even once it is on, this row still says one copy |
+| **Nothing yet** | The photographs in `nmwc-photos` | — | Single copy. The earlier answer, bucket versioning, does not exist on R2; where a second copy goes is an **owner decision** (HANDOVER §6.1, F02; §6.13) |
 
 The nightly dump is `.github/workflows/db-backup.yml`: `pg_dump --no-owner --no-privileges --format=plain --no-unlogged-table-data`, gzipped, age-encrypted, uploaded to `db/<timestamp>.sql.gz.age` with a row-count manifest beside it at `db/<timestamp>.manifest.json`.
 
@@ -1024,7 +1052,9 @@ These are measured, not aspirational. Two different RPOs apply and conflating th
 | Damage older than 7 days, or a Neon-side logical problem | **B — restore the latest dump into a new Neon branch** | Up to the age of the last dump. The schedule says 24 h; GitHub's scheduler actually delivers late and unevenly — across 127 runs only 12 started in the 02:00 UTC hour and the worst observed gap between dumps was **33 h**. Plan for **up to 36 h** | **45–90 min** (the monthly drill publishes the measured number) |
 | Total loss of Neon | **C — rebuild on another Postgres** | As B | **Half a day**, dominated by provisioning and re-pointing, not by the restore |
 
-**Photographs have no recovery path at all.** A database restore brings back `Attachment` rows pointing at objects in `nmwc-photos`. If those objects are gone, the rows are dangling and the CR documents behind credit decisions are gone with them. This is an accepted risk today, not a solved problem. §6.13 is the owner action that closes the *overwrite and delete* half of it — and only that half: versioning keeps old bytes in the same bucket in the same account, so it survives a mistake and does not survive losing the bucket or the account.
+**Photographs have no recovery path at all.** A database restore brings back `Attachment` rows pointing at objects in `nmwc-photos`. If those objects are gone, the rows are dangling and the CR documents behind credit decisions are gone with them. This is an accepted risk today, not a solved problem, and it waits on the owner (HANDOVER §6.1, F02; §6.13).
+
+**A photo the nightly clean-up deleted cannot come back either, and no restore needs it to.** It deletes a file only 30 days after the photo was replaced or removed (§5n), and dumps are kept 30 days: in any dump still held, a photo that was in use then still has its file. Rows that were already "removed" in the restored database may point at files that are gone; nothing shows them, and the next clean-up finishes them.
 
 ### 6.3 What a restore does not bring back
 
@@ -1040,6 +1070,8 @@ Runbooks A, B and C all end with production on a **new database host** (a new Ne
 
 - **The safety guards** recognise production only by the markers in `config/production-hosts.txt`. Until the new host is listed, the seeds, test suites and clean-up scripts no longer see the real production as production, and `scripts/dev/prod-run.cjs` refuses to run anything on it.
 - **The nightly backup** reads the GitHub repository secret `DIRECT_URL`, not Vercel's. Left on the old host it dumps the old, dead database every night. Since this review it refuses a host that is not on the first line of the list, and a nightly run fails when the newest record in what it dumped is more than a day old — but fix it here rather than wait for the red run.
+
+A third reader needs nothing beyond step 1: **the nightly photo clean-up** (§5n) deletes files only when the app's database is the first line of the list **as it was when the app was built**. The commit in step 1 rebuilds production. Until that deployment is live the clean-up refuses to run and deletes nothing: `photo-gc` reads `failed` on the bearer health probe, with the reason in `lastError`.
 
 Do these steps, in this order, as soon as the new host serves production:
 
@@ -1142,7 +1174,7 @@ Each run writes to its own timestamped key, so a second run on the same day adds
 | A restored database refuses audit tampering | `restore-verify.ts` assertion F-01 | both of the above |
 | A backup actually happened last night | `db-backup` heartbeat on bearer `/api/health` | continuously |
 | Dumps are expired after 30 days | `r2-backups-lifecycle.ts --check`, in `.github/workflows/r2-config.yml` | daily |
-| Photo versioning is still on, with a 30-day non-current retention | `r2-photos-versioning.ts --check`, in `.github/workflows/r2-config.yml` | daily |
+| Photo versioning is on (it cannot be: R2 has none, so this check stays red until F02's backup half is decided, §6.13) | `r2-photos-versioning.ts --check`, in `.github/workflows/r2-config.yml` | daily |
 
 The bottom two rows read "on demand" until 2026-09-24, and on demand meant never: `r2-backups-lifecycle.ts --check` had been citable as evidence in four documents since 2026-09-14 and no workflow had ever called it.
 
@@ -1186,32 +1218,18 @@ Then: download the `restore-drill-<run id>` artifact and grep `restore-verify.js
 
 ### 6.13 Photographs — bucket versioning (owner: Cloudflare dashboard)
 
-§6.1 and §6.2 say the photographs have no recovery path. The chosen answer is **R2 object versioning on `nmwc-photos` plus a 30-day non-current-version retention**. It is a dashboard setting; there is no code that can turn it on, so this section is the whole of the work.
+> **This cannot be done as first written (2026-12-19).** The chosen answer was R2 object versioning on
+> `nmwc-photos` plus a 30-day non-current-version retention. Cloudflare R2 implements neither object
+> versioning nor object tagging, so there is no setting to turn on. Where a second copy of the photographs
+> goes is the open half of F02 and the owner's decision (HANDOVER §6.1). Until then each photograph has one
+> copy, and the photo half of the daily check stays red even with its token. What still holds here: step 4
+> (one admin token per bucket), and the warning below.
 
-**Be clear what it buys.** Versioning keeps the previous bytes when an object is overwritten or deleted, in the **same bucket in the same Cloudflare account**. So it covers an overwrite, an accidental delete, and a faulty `photo-gc` run — the three ways photographs have actually been at risk here. It does **not** survive the bucket being deleted, the Cloudflare account being deleted or suspended, or Cloudflare losing the data. After this is done, §6.1 still reads "one copy": this is not a backup, it is an undo.
+**Nothing undoes a delete.** Without versioning, an object that is overwritten or deleted is gone at once. The application deletes photographs in one place only, `photo-gc` (§5n), and what that may delete is checked under a lock for every file.
 
-**0. Order of work, because one of our own scripts will delete what you are about to create.** `npm run ops:r2-setup` (`scripts/r2-setup-lifecycle.ts`, §5b C) calls `PutBucketLifecycleConfiguration`, which **replaces the bucket's entire lifecycle configuration** with the two rules hard-coded inside it. `noncurrent-versions-30d` is not one of them, so running it after step 2 silently deletes the rule this section exists to create, and the photographs quietly stop being protected.
+**Do not run `npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`). It calls `PutBucketLifecycleConfiguration`, which **replaces the bucket's entire lifecycle configuration** with the two rules hard-coded inside it. Nothing needs either of them (§5b C). Nothing runs it on a schedule; it is only ever a person at a terminal.
 
-| | |
-|---|---|
-| **If `gc-marked-7d` is already on the bucket** (it is, in production) | Do not run `npm run ops:r2-setup` again, at all. Add every further rule in the dashboard, which touches only the rule you are editing. |
-| **If you are setting up a fresh bucket** | Run `npm run ops:r2-setup` **first**, then do steps 1–2 here. Never the other way round. |
-| **If someone runs it by mistake anyway** | The daily check goes red the next morning with `no rule expires non-current versions`. Redo step 2. Versions created before the rule was deleted are unaffected — only the expiry is gone — so this is recoverable, which is exactly why the check has to exist rather than be trusted. |
-
-Nothing runs `ops:r2-setup` on a schedule; it is only ever a person at a terminal.
-
-**1. Turn versioning on.** Cloudflare dashboard → **R2** → bucket **`nmwc-photos`** → **Settings** → *Object versioning* → enable. Versioning only protects writes that happen **after** it is on; nothing already overwritten comes back.
-
-**2. Add the non-current-version retention.** Same Settings page → *Object lifecycle rules* → add a rule named `noncurrent-versions-30d` whose action deletes previous / non-current versions after **30 days**. The label for that action has changed wording at least once on Cloudflare's side; it is the one about *previous* or *non-current* versions, not the one that expires objects.
-
-Two things about that rule, both of which the checker treats as findings:
-
-- **It must apply to the whole bucket.** No prefix, no tag filter, no object-size filter, and not a combination of those. A rule narrowed any of those ways leaves every photograph outside it keeping versions forever, and leaves the ones the rule does cover as the only ones protected — the opposite of the intent. (Note that `gc-marked-7d` *is* tag-scoped; that is correct for what it does, and it is not this rule.)
-- **Do not also cap the number of versions kept.** If the dashboard offers "keep the newest N versions" beside the day count, leave it empty. With a cap of 2, a version is expired as soon as two newer ones exist — re-photograph a CR document three times in an afternoon and the original is gone the same afternoon, while the rule still reads "30 days".
-
-Why 30 and not 7: a recovery can restore a database dump up to 30 days old (§6.9), and its `Attachment` rows point at photo objects. A photo version that expires sooner than the oldest restorable dump re-opens the exact gap this is being switched on to close. Longer than 30 keeps personal data past `docs/compliance/DATA-RETENTION-SCHEDULE.md`. The checker treats **either** direction as a finding.
-
-**3. Know what this does to the `gc-marked-7d` rule.** On a versioned bucket, expiring a *current* version writes a delete marker and keeps the bytes as a non-current version. So `photo-gc`'s 7-day window becomes "hidden after 7 days, bytes gone 30 days later". The behaviour the app shows is unchanged; the retention schedule's sentence for photographs is not, and `docs/compliance/DATA-RETENTION-SCHEDULE.md` should be updated to say so.
+**If versioning ever becomes available on R2** (or the photographs move to a provider that has it): the retention for non-current versions is **30 days, on the whole bucket, with no cap on the number of versions** — `scripts/ops/r2-photos-versioning.ts` checks exactly that and says why in its comments. It would also change what "deleted" means: `photo-gc`'s delete would then only hide the file, and the bytes would stay 30 days longer, so `docs/compliance/DATA-RETENTION-SCHEDULE.md` would have to say so.
 
 **4. Let the daily check see it — with one token per bucket.** Neither setting can be read with an object-scoped token, so this needs Admin Read & Write. Mint **two** tokens at *R2 → API tokens*, each one "Apply to specific buckets only":
 
@@ -1233,16 +1251,16 @@ R2_ACCOUNT_ID=… R2_ADMIN_ACCESS_KEY_ID=… R2_ADMIN_SECRET_ACCESS_KEY=… \
   npx tsx scripts/ops/r2-photos-versioning.ts --check
 ```
 
-Two ✓ lines and exit 0. It has no apply mode on purpose, and step 0 is why: `PutBucketLifecycleConfiguration` replaces a bucket's *whole* lifecycle configuration, so a script that wrote only the non-current rule would silently delete `gc-marked-7d` — the only thing that ever removes the objects `photo-gc` tags instead of deleting (B-02). It is a checker precisely so that it cannot be the thing that breaks the bucket. If it reports `NotImplemented`, R2 will not answer the versioning query on this bucket; that is reported as a **failure**, because unverified is not verified. Confirm in the dashboard and record the date here.
+Today it exits 1: R2 does not answer the versioning query, and that is reported as a **failure**, because unverified is not verified. It has no apply mode on purpose: `PutBucketLifecycleConfiguration` replaces a bucket's *whole* lifecycle configuration, so a script that wrote one rule would silently delete every other.
 
 ### R2 backup & versioning
 
-Two independent buckets, each with its own lifecycle policy. Both are verified daily by `.github/workflows/r2-config.yml` ("R2 bucket settings") — its own workflow, so that its red cannot be mistaken for, or hide, a failed backup (§6.10).
+Two independent buckets. Both are checked daily by `.github/workflows/r2-config.yml` ("R2 bucket settings") — its own workflow, so that its red cannot be mistaken for, or hide, a failed backup (§6.10).
 
-**`nmwc-photos` (production photo storage)** — configure once:
+**`nmwc-photos` (production photo storage, and the ledger seals under `seals/`)** — no lifecycle rule and no versioning:
 
-1. **Lifecycle rule — `gc-marked` expiry:** condition object tag `gc-marked=true`, action expire 7 days after the tag is applied. `app/api/cron/photo-gc/route.ts` tags rather than deletes (B-02), so without this rule tagged objects accumulate forever, and with it there is a 7-day window to recover from a faulty GC run. Add it **in the dashboard** (§5b C, Option B). `scripts/r2-setup-lifecycle.ts` also writes it, but that call REPLACES the bucket's whole lifecycle configuration and would delete the non-current-version rule in §6.13 — so it is safe only on a bucket that has no other rules yet. §6.13 step 0 has the ordering.
-2. **Object versioning and a 30-day non-current-version retention** — the owner action in §6.13, verified by `scripts/ops/r2-photos-versioning.ts --check`. `scripts/r2-setup-lifecycle.ts` also *attempts* versioning, and R2 answered `NotImplemented`; do it in the dashboard.
+1. **Removed photos** are deleted by the application (`app/api/cron/photo-gc/route.ts`, §5n), not by a bucket rule.
+2. **Versioning** does not exist on R2, so there is one copy of each photograph and no undo. The second copy is F02's open half (§6.13).
 
 **`nmwc-backups`** — see §6.9. Separate credentials from the photos bucket, so a leak of one does not expose the other. That holds for the **admin** tokens the daily check uses as much as for the upload tokens: one per bucket, neither account-wide (§6.13 step 4).
 

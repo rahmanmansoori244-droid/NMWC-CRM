@@ -501,26 +501,23 @@ live branch is in his regions, can archive a customer. Archive is a soft delete
 - Only `SALESMAN`, `STEWARD` and `MANAGER` may upload (`PHOTO_WRITER_ROLES`). A
   `GUARANTEE` document is for a salesman's new-customer request only.
 - Photos are **served only** through `app/api/photos/[id]`, after a scope check.
-- Removing a photo soft-deletes it. The `photo-gc` cron processes rows soft-deleted
-  more than 30 days ago.
+- Removing a photo soft-deletes it. 30 days later the `photo-gc` cron **deletes the file
+  for good**, and then its row (owner decision 2026-12-19). It skips a photo something
+  live still shows, refuses any key that is not a photo's, and deletes nothing when the
+  app is not on production's database but uses production's bucket, as UAT does
+  (`lib/photo-gc.ts`; [OPERATIONS §5n](../OPERATIONS.md)).
 - Photos held by an abandoned new-customer draft are never swept; a sweep needs an
   owner-chosen period first (comment on `Attachment.editId` in `prisma/schema.prisma`).
-- **Open item: photo cleanup and recovery (finding F02).** `photo-gc` relies on R2
-  object tags and lifecycle expiry, and photo recovery was planned on bucket
-  versioning. **Cloudflare R2 supports neither object versioning nor object tagging**
-  ([`docs/HANDOVER.md` §6.1](../HANDOVER.md#61-waiting-on-the-owners-decision), F02;
-  [AUDITOR-BRIEF §6](../../AUDITOR-BRIEF.md#6-domain-the-flows), "Photos"), so the
-  design has to change. The recommendation and the owner decision it waits on are in
-  HANDOVER §6.1. Until then, each photo has a single copy.
-  [`docs/OPERATIONS.md` §6.13](../OPERATIONS.md#613-photographs--bucket-versioning-owner-cloudflare-dashboard)
-  is stale on this point: it treats versioning as a Cloudflare dashboard setting the
-  owner can turn on. Current status:
+- **Open item: a second copy of the photos (finding F02, backup half).** Photo recovery
+  was planned on bucket versioning, and **Cloudflare R2 supports neither object
+  versioning nor object tagging**. The recommendation and the owner decision it waits on
+  are in [`docs/HANDOVER.md` §6.1](../HANDOVER.md#61-waiting-on-the-owners-decision).
+  Until then, each photo has a single copy. Current status:
   [AUDITOR-BRIEF §18](../../AUDITOR-BRIEF.md#18-known-gaps-and-open-items).
 - **Do not run `npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`) against the
   production photo bucket. It **replaces the bucket's whole lifecycle configuration**
-  and deletes any rule added in the dashboard
-  ([`docs/OPERATIONS.md` §6.13](../OPERATIONS.md#613-photographs--bucket-versioning-owner-cloudflare-dashboard),
-  step 0).
+  and deletes any rule added in the dashboard, and nothing needs it any more
+  ([`docs/OPERATIONS.md` §6.13](../OPERATIONS.md#613-photographs--bucket-versioning-owner-cloudflare-dashboard)).
 
 ### 4.6 GPS
 
@@ -724,7 +721,7 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
 |---|---|---|
 | `/api/cron/sla-escalate` | :15 and :45, 03:00–14:59 | Marks approval steps that broke their working-hours budget. Level 1 at the breach, level 2 at twice the budget. Writes `escalationLevel`, an `ESCALATE` audit row, notifications and an alert. **Never changes workflow state.** |
 | `/api/cron/keep-warm` | every 4 minutes, 03:00–14:59 | Keeps the function and the database pool warm. Each run is also the availability probe for the service levels. |
-| `/api/cron/photo-gc` | 03:00 daily | Processes photos soft-deleted more than 30 days ago (see the F02 item in 4.5). |
+| `/api/cron/photo-gc` | 03:00 daily | Deletes for good the files and rows of photos soft-deleted more than 30 days ago (see 4.5). |
 | `/api/cron/retention-sweep` | 03:30 daily | Prunes stale rate-limit rows, notifications, cron-run rows and old import payloads, per [`docs/compliance/DATA-RETENTION-SCHEDULE.md`](../compliance/DATA-RETENTION-SCHEDULE.md). Never touches the audit ledgers. |
 | `/api/cron/email-drain` | every 10 minutes, 03:00–14:59 | F1: sends the notification e-mail digests (above). Does nothing until `NOTIFY_EMAIL_ENABLED=on`. Warning-tier heartbeat. |
 
@@ -761,7 +758,7 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
 | `ci.yml` | every push | Typecheck, lint, unit tests, `next build`, `npm audit` gate, Postgres integration suites, Playwright login test, backup restore chain, secrets scan; on `main`, post-deploy smoke. |
 | `db-backup.yml` | 02:00 UTC daily | `pg_dump` → integrity gates → age encryption → `nmwc-backups`; reports to `/api/ops/backup-report`. Decrypting a dump needs the age private key (see below the table). |
 | `restore-drill.yml` | 04:00 UTC on the 1st | Monthly restore drill. **It has never succeeded:** its scheduled run on 2026-10-01 failed at preflight because the `NEON_API_KEY` and `NEON_PROJECT_ID` GitHub secrets are missing. See [`docs/OPERATIONS.md` §6.12](../OPERATIONS.md#612-turning-the-restore-drill-on-owner-neon-console). |
-| `r2-config.yml` | 05:00 UTC daily | Checks the backup bucket's 30-day expiry and the photo bucket's versioning. It needs R2 admin tokens. The photo half cannot pass as written, because R2 does not support versioning (F02, section 4.5). Current status: [AUDITOR-BRIEF §10](../../AUDITOR-BRIEF.md#10-deployment-and-operations) and [§18](../../AUDITOR-BRIEF.md#18-known-gaps-and-open-items). |
+| `r2-config.yml` | 05:00 UTC daily | Checks the backup bucket's 30-day expiry and the photo bucket's versioning. It needs R2 admin tokens. The photo half cannot pass as written, because R2 does not support versioning (F02's backup half, section 4.5). Current status: [AUDITOR-BRIEF §10](../../AUDITOR-BRIEF.md#10-deployment-and-operations) and [§18](../../AUDITOR-BRIEF.md#18-known-gaps-and-open-items). |
 | `keep-warm.yml`, `sla-escalate.yml` | same grid as Vercel | Backup callers of the same endpoints; GitHub's scheduled runs are sparse. Duplicate calls are harmless: the sweep is claim-guarded and idempotent. |
 | `cron-scheduler.yml`, `provision-app-role.yml` | manual only | Check or fix the external cron-job.org jobs; provision the `nmwc_app` role (asks for the target endpoint id). |
 
