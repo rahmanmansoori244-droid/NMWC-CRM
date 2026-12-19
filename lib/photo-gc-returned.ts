@@ -14,6 +14,10 @@
  * archived. A page he did send again is on the newer request, whose own day counts; a
  * page on file is on a customer; and a request waiting for a decision is not sent back.
  *
+ * A waiting paper that a merge closed (REJECTED) has no page left: the merge removes them
+ * (lib/renewed-papers-apply.ts). One that a build without renewed papers closed still has
+ * them, and nobody can send it again, so they go here too, 30 days after that day.
+ *
  * Nothing else is covered. The photos of a NEW-CUSTOMER request that was sent back are
  * kept for ever, as before: no period has been decided for them
  * (docs/compliance/DATA-RETENTION-SCHEDULE.md, known gap 5).
@@ -31,11 +35,11 @@ import { RETENTION_RULES } from './retention-rules';
 export type ReturnedPaper = { id: string; customerId: string };
 
 /** On the audit row of each page. `system:`, because the row names the sender and he did not do it. */
-const REASON = `system: page of a renewed paper that was sent back more than ${RETENTION_RULES['photo-detached-30d'].days} days ago and not sent again`;
+const REASON = `system: page of a renewed paper that was sent back or closed more than ${RETENTION_RULES['photo-detached-30d'].days} days ago and not sent again`;
 
-/** The CustomerEdit row under `e` is a renewed paper, sent back before the cut-off. */
+/** The CustomerEdit row under `e` is a renewed paper, sent back or closed before the cut-off. */
 const sentBackBeforeSql = (cutoff: Date) => Prisma.sql`
-       e."state" = 'NEEDS_CORRECTION' AND ${isRenewedPaperSql('e')}
+       e."state" IN ('NEEDS_CORRECTION', 'REJECTED') AND ${isRenewedPaperSql('e')}
    AND ${pastCutoffSql(Prisma.sql`e."reviewedAt"`, cutoff)}`;
 
 /**

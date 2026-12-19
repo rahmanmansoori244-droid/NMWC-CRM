@@ -406,7 +406,7 @@ Trust the code. Known stale or contradictory documents:
 - **Credit ownership (D2):** the decision says CRM-owned; `services/imports.ts` (refresh lane) and `services/edits.ts` comments treat Temix as authoritative. A genuine open question (the "D2 note"), not only a stale doc.
 - **Escalation fallback:** `lib/escalation.ts` says all Managers; `app/api/cron/sla-escalate/route.ts` falls back to the GM.
 - **`lib/export-scope.ts`** says it is shared so the exports cannot disagree; the master and filtered exports keep their own copies.
-- **`OPERATIONS.md`** says CI deploys (it does not), lists 3 heartbeat jobs (there are 5), and says "no maintenance mode" (there is one).
+- **`OPERATIONS.md`** says CI deploys (it does not) and lists 3 heartbeat jobs (there are 5).
 - **Comments:** `middleware.ts` header claims auth gating; `auth.config.ts` names next-auth beta.31 (beta.32 is installed); the `ci.yml` secrets-scan comment claims full history; a leftover `ci.yml` comment calls the audit gate "advisory"; migration `20260510160000` mentions a CR unique index that never existed; `app/api/cron/keep-warm/route.ts` points at a `vercel.json` entry that does not exist.
 - **`docs/BENCHMARK-REPORT.md`** is the May 2026 benchmark (63/100), not the 2026-09-24 re-benchmark whose numbered items commits cite (Appendix A).
 

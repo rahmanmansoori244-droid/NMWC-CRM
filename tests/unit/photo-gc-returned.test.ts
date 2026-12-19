@@ -81,7 +81,7 @@ describe('releaseReturnedPaper', () => {
         {
           editId: 'edit1',
           now: SENT_BACK,
-          reason: 'system: page of a renewed paper that was sent back more than 30 days ago and not sent again',
+          reason: 'system: page of a renewed paper that was sent back or closed more than 30 days ago and not sent again',
         },
       ],
     ]);

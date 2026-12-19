@@ -136,13 +136,22 @@ usual; only that request's own page answers with the error page. This was tried 
 production ran on 2026-12-19 (142701b). The paper waits as it is until the newer build is back, and
 is then decided as usual. Meanwhile:
 
+- **merge no customers there.** A merge on that build closes a waiting paper, as it closes every
+  waiting request, and its sender must send it again with new photos;
 - no other request can be sent for that customer, as while any request waits;
-- a paper that was sent back is on its sender's list there as an ordinary sent-back change, and
-  he cannot send it again. If he sends an ordinary change it leaves that list, and is back when
-  the newer build is; if he clears it, it stays cleared. Tell him to wait.
+- the list of sent-back work shows, for each customer, only the last request the salesman sent. So
+  a paper that was sent back to him is there, as an ordinary sent-back change, only while he has
+  sent nothing else for that customer since; an earlier paper, or an ordinary change that still
+  waits on him, is not shown. A Manager's own paper is on no list: his Work page says "All clear".
+  Nobody can send a paper again there. What somebody clears stays cleared; all the rest is back on
+  the lists with the newer build. Tell the salesmen and the Managers to wait. The 30 days of the
+  pictures go on meanwhile;
+- in Approvals such a request reads "0 changes" and can be ticked, but the approval is refused; the
+  dashboard counts approved papers as updated customers until the newer build is back.
 
-**The same words in a browser tab that was open before the deployment:** Vercel can go on serving
-such a tab with the build it was opened with. Reload the page.
+**A browser tab that was open before the deployment** can show the same: Vercel can go on serving
+it with the build it was opened with. On the day of the release reload the page first, and merge no
+customers from an old tab.
 
 Tell the Managers and the Accountants concerned that those papers wait. To see which regions:
 
@@ -161,7 +170,17 @@ Tell the Managers and the Accountants concerned that those papers wait. To see w
 2. When renewed papers are to be given up for good (a revert of that branch, not a short step
    back), have them decided first, on the build that still runs: in Approvals their cards say
    "Renewed paper: …". After the revert nobody can decide one, or send anything else for that
-   customer.
+   customer. Have every paper that was sent back sent again or cleared by its sender too, or wait
+   until its 30 days are over: a build without renewed papers never deletes the pictures of a
+   sent-back one, not even after Clear there. Before the revert this must answer 0:
+
+   ```sql
+   SELECT count(*) FROM "CustomerEdit" e
+    WHERE e."state" IN ('NEEDS_CORRECTION', 'REJECTED')
+      AND e."attachmentChanges" @> '[{"action":"RENEWED_PAPER"}]'
+      AND EXISTS (SELECT 1 FROM "Attachment" a
+                   WHERE a."editId" = e."id" AND a."deletedAt" IS NULL AND a."customerId" IS NULL);
+   ```
 
 ## 5. Database migrations
 
@@ -567,6 +586,7 @@ It prints the FIRST mismatch (every one with `--all`) as seq, day, table, kind, 
 - It makes no difference what became of the request since: it still waits on its sender, another of its papers was sent again, or its customer was archived.
 - Each page gets a `SOFT_DELETE` row in the audit log. The row names the sender, who did not do it: its reason begins with `system:`.
 - Left alone: a paper that waits for a decision or is on file, and a page that was sent again. That page is on the newer request; if that one is sent back too, the days are counted from then.
+- A waiting paper that a merge closed is never sent again as it is. The merge removes its pages itself, and they go 30 days after that day. Only an older build, which does not know renewed papers (§4), closes one and leaves its pages: they go here, 30 days after that day.
 - If the sender cleared the paper, its pages left the request that day, but go on the same night as if he had not: 30 days after it was sent back.
 - A page he left out when he sent that paper again was removed that day, and goes 30 days after it, like any removed photo.
 - The paper stays on the sender's list without its pages, until he sends it with new ones or clears it.
@@ -1180,7 +1200,7 @@ These are measured, not aspirational. Two different RPOs apply and conflating th
 
 **A photo the nightly clean-up deleted cannot come back either, and no restore needs it to.** It deletes a file only 30 days after the photo was replaced or removed (§5n), and dumps are kept 30 days: in any dump still held, a photo that was in use then still has its file. Rows that were already "removed" in the restored database may point at files that are gone; nothing shows them, and the next clean-up finishes them.
 
-**One exception: the pages of a renewed credit paper that was sent back.** They are in use until the very night they are deleted, 30 days after the send-back (§5n). Put the database back to a day before that night, and the sender's form lists them again without their files: he could send a paper nobody can see. So after any restore run the clean-up once before people sign in (§6.3a step 5). It removes those pages, and the form then asks for new ones.
+**One exception: the pages of a renewed credit paper that was sent back.** They are in use until the very night they are deleted, 30 days after the send-back (§5n). Put the database back to a day before that night, and the sender's form lists them again without their files: he could send a paper nobody can see. So after any restore run the clean-up once, while maintenance mode still keeps people out (§6.3a step 5). It removes those pages, and the form then asks for new ones. Papers that were sent again after the moment you went back to need a look first (same step): the restored database does not know it.
 
 ### 6.3 What a restore does not bring back
 
@@ -1208,7 +1228,23 @@ Do these steps, in this order, as soon as the new host serves production:
 2. **Update the GitHub `DIRECT_URL` secret** (Settings → Secrets and variables → Actions) to the new host's owner connection string — the same value as Vercel Production's `DIRECT_URL`.
 3. **Run the backup by hand:** Actions → **DB Backup** → Run workflow.
 4. **Check its newest-record time is today.** Open the run's summary: "newest record in this database (UTC, checked after the upload)" must be today's date (UTC). That is the database's newest record when the check ran, after the dump and the upload, which is what tells a live database from a dead one; the line below it, "newest record before the dump (UTC, from the manifest; the backup holds at least this)", is the newest record the backup is sure to contain (third round of the review). If it is older, the app has not written to the new database since the switch: sign in to the app once (a sign-in writes an audit row), or wait for the next scheduled job (keep-warm runs every 4 minutes from 03:00 to 15:00 UTC), and run the backup again. If it is still old, `DIRECT_URL` (the secret) and Vercel's `DATABASE_URL` name different databases — stop and compare them. A run by hand only warns about an old record; the nightly run fails on it.
-5. **Run the photo clean-up once, before people sign in** (why: §6.2, "One exception"): Vercel → Settings → Cron Jobs → `/api/cron/photo-gc` → **Run**, once the deployment of step 1 is live. `photo-gc` on the bearer health probe must then show a run of today with no `lastError`.
+5. **Run the photo clean-up once, while maintenance mode still keeps people out** (why: §6.2, "One exception").
+   - **First, when the old database can still be asked** (Runbooks A and B): which papers were sent again after the moment you went back to? On the restored database they are sent back still, and where their 30 days are over this run deletes the pictures, though the old database has them on a newer request or on file. Read only, on the **old** database:
+
+     ```sql
+     SELECT c."nmwcCode", a."kind", a."r2Key"
+       FROM "CustomerEdit" e
+       JOIN "Customer" c ON c."id" = e."customerId"
+       JOIN "Attachment" a ON a."editId" = e."id" AND a."deletedAt" IS NULL
+      WHERE e."attachmentChanges" @> '[{"action":"RENEWED_PAPER"}]'
+        AND e."submittedAt" > '<that moment, UTC>'
+        AND EXISTS (SELECT 1 FROM "AttachmentHistory" x
+                     WHERE x."attachmentId" = a."id" AND x."editId" IS NOT NULL AND x."editId" <> e."id");
+     ```
+
+     For each line copy the file out of the bucket before the run, or tell the sender to take that photo again.
+   - **Then run it:** Vercel → Settings → Cron Jobs → `/api/cron/photo-gc` → **Run**, once the deployment of step 1 is live. `photo-gc` on the bearer health probe must then show a run of today with no `lastError`.
+   - If people were in before it ran: a paper sent in those minutes whose pictures do not open must be sent back.
 
 The repository variable `PROD_DB_HOST_MARKER` is no longer read by any workflow (the list replaced it); it can be deleted.
 
@@ -1216,12 +1252,12 @@ The repository variable `PROD_DB_HOST_MARKER` is no longer read by any workflow 
 
 Use when the damage is recent and the database itself is healthy.
 
-1. **Stop the bleeding.** If an import is running, abort it. There is no maintenance mode and no way to tell 106 field users to stop — see §6.8.
+1. **Stop the bleeding.** If an import is running, abort it. There is no way to tell 106 field users to stop, but maintenance mode keeps them out; switching it on takes a redeploy (§6.8).
 2. In the Neon console, create a branch from production **at a timestamp before the damage**. Neon branches are copy-on-write, so this is instant and costs storage only.
 3. Point a psql session at the new branch and sanity-check the data you expected to recover.
 4. Re-create the runtime role on it: `ALLOW_PRODUCTION=1 DIRECT_URL='<branch owner URL>' NMWC_APP_PASSWORD='<new>' npx tsx scripts/ops/app-role.ts create` then `grant`, then `verify` with `NMWC_APP_URL`.
 5. Verify the restore properly: `npx tsx scripts/ops/restore-verify.ts --url '<branch owner URL>' --expect-app-role`.
-6. Promote the branch to the primary in the Neon console, or repoint Vercel Production `DATABASE_URL` / `DIRECT_URL` at it and redeploy.
+6. Promote the branch to the primary in the Neon console, or repoint Vercel Production `DATABASE_URL` / `DIRECT_URL` at it; redeploy **with `MAINTENANCE_MODE=on` in the same redeploy** (§6.8). The scheduled jobs, the health probe and the sign-in stay open, and nobody can send anything on the restored data before it is ready. Switch it off and redeploy after the last step.
 6a. **Point the guards and the backup at the new host — §6.3a, every step:** the new marker first in `config/production-hosts.txt` (the old one kept), `git pull` of that list into every clone and worktree on every computer (the production `.env` clone first, then `env-check` there), the GitHub `DIRECT_URL` secret to the new host, the backup run by hand, its newest-record time checked to be today, and the photo clean-up run once. Do it before anything else runs on the new production: until then `prod-run.cjs` refuses it and the other guards do not see it as production.
 7. **Revoke sessions.** Set `sessionsRevokedAt = now()` on every user, or rotate `AUTH_SECRET`; otherwise a JWT issued before the restore still authenticates against the restored user table.
 8. Confirm: `curl -H "Authorization: Bearer $HEALTH_BEARER" https://nmwc-cm.vercel.app/api/health` — `checks.db: ok` and no cron alarms.
@@ -1243,7 +1279,7 @@ The monthly drill (`.github/workflows/restore-drill.yml`) performs exactly steps
 
 1. Provision PostgreSQL 17 anywhere, with the `pg_trgm` extension available.
 2. Runbook B steps 3–5 against it.
-3. Repoint Vercel Production at the new host and redeploy. The build runs `prisma migrate deploy`, which will be a no-op on a correctly restored database.
+3. Repoint Vercel Production at the new host and redeploy, with `MAINTENANCE_MODE=on` in the same redeploy, to be switched off after the last step (Runbook A step 6). The build runs `prisma migrate deploy`, which will be a no-op on a correctly restored database.
 3a. **Point the guards and the backup at the new host — §6.3a, every step** (the new host's marker first in `config/production-hosts.txt`, the old kept; `git pull` of it into every clone and worktree, the production `.env` clone first; the GitHub `DIRECT_URL` secret; the backup by hand; its newest-record time today; the photo clean-up once). On another provider the marker is the start of the new host name, at least 6 characters.
 4. Runbook A steps 7–8.
 5. Photographs: if R2 is also gone, they are gone. Record what was lost.
@@ -1274,7 +1310,7 @@ Until `BACKUP_AGE_RECIPIENTS` is set the nightly workflow **fails** at its encry
 
 - **Bus factor of one.** Every recovery step needs credentials one person holds. There is no named alternate and no stated authority to declare a disaster.
 - **Maintenance mode** (REL-02, added 2026-09-15): set Vercel Production `MAINTENANCE_MODE=on` and `MAINTENANCE_BYPASS_TOKEN=<a long random string>`, then **redeploy** — environment variables are read at instance start, so the switch does not take effect without one. Everyone then sees a bilingual 503 that says nothing was lost; `/api/health`, the cron routes, `/api/ops/` and `/api/auth/` stay open so the probe, the heartbeats and an operator sign-in keep working. To work on the app yourself, set the cookie `nmwc_maintenance_bypass` to the token value. Unset the variable and redeploy when done. **The redeploy requirement is the limitation:** in a genuine emergency the faster lever is pausing the deployment in Vercel.
-- **No maintenance mode.** Nothing can stop 106 field users writing during a recovery, and there is no channel to tell them.
+- **No channel to tell the field users** that a recovery is under way, except the maintenance notice itself.
 - **The dead man lives inside the thing it watches.** The `db-backup` heartbeat is a row in the production database. If that database is unreachable the bearer health probe reports `checks.db: fail` and answers 503 — so an outage still alarms — but the backup-specific alarm is silent in exactly that case.
 - **`PROD_CRON_SECRET` may be stale.** The backup reports its outcome using that repository secret; the route validates against `CRON_SECRET` in Vercel. If they have drifted the POST returns 401, the workflow warns, and the heartbeat goes stale. Check both after any secret rotation.
 - **Rotating `neondb_owner` breaks the backup** unless the GitHub `DIRECT_URL` secret is updated in the same change. Since 2026-09-14 that failure alarms within 40 hours instead of silently; it is still a manual pairing.

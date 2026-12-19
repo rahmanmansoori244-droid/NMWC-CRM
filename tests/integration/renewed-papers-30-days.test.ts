@@ -97,7 +97,7 @@ const ago = (days: number) => new Date(NOW.getTime() - days * DAY);
 /** Older than the application: no run here may look at anything later (beforeAll). */
 const NOTHING_BEFORE = new Date('2025-12-31T00:00:00.000Z');
 
-const REASON = 'system: page of a renewed paper that was sent back more than 30 days ago and not sent again';
+const REASON = 'system: page of a renewed paper that was sent back or closed more than 30 days ago and not sent again';
 const CLEARED = 'cleared by the salesman: nothing to send again';
 const CLEARED_PAGE = 'page of a sent-back renewed paper that its sender cleared';
 
@@ -532,6 +532,14 @@ describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again
       expect((await ledgerOf(p.pages)).map((r) => (r.before as { editId: string }).editId)).toEqual([newer, newer]);
     });
 
+    // A merge on this build removes the pages of the waiting paper it closes. The build that
+    // production ran on 2026-12-19 only closes it, and no night took them (review, that day).
+    it('a waiting paper that an older build closed: its pages go 30 days after that day', async () => {
+      const p = await paper(undefined, { state: 'REJECTED' });
+      expect(await run()).toMatchObject({ released: 2, deleted: 2, r2Errors: 0, dbErrors: 0 });
+      await deletedForGood(p.pages);
+    });
+
     it('the paper waits on him still, and he can send it with new pages', async () => {
       const p = await paper();
       await run();
@@ -589,7 +597,7 @@ describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again
           return p.pages;
         },
       ],
-      ['a paper that was closed, not sent back', async () => (await paper(undefined, { state: 'REJECTED' })).pages],
+      ['a paper that was closed less than 30 days ago', async () => (await paper(undefined, { state: 'REJECTED', daysAgo: 20 })).pages],
       [
         'the pages of a sent-back paper that are all on a customer',
         async () => {

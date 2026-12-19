@@ -410,7 +410,7 @@ Built on the branch: the rules the app keeps added to the database NOT VALID, wi
 **Not done, and known limits.**
 
 - **A request that cannot be read.** If the record of a renewed paper is not what the app writes, nobody can approve or reject it, and no other request can be sent for that customer until an engineer repairs it (OPERATIONS §8). Nobody can send such a request through the app.
-- **Going back to an older build** while papers wait: it can decide nothing on them, and they wait for the newer one (OPERATIONS §4). Right after the release, an approver whose tab was open before it can read the same refusal, "stored approval steps cannot be read": he reloads the page.
+- **Going back to an older build** while papers wait: it can decide nothing on them, and they wait for the newer one; only a merge of two customers on that build closes one, so merge none meanwhile (OPERATIONS §4). Right after the release, an approver whose tab was open before it can read the same refusal, "stored approval steps cannot be read": he reloads the page.
 - **The copy on the phone** names the photos he took and did not send yet: ids only, seven days. On another phone, or in another browser, he starts again. The photos themselves went up already and stay in storage (below).
 - **A low-memory phone.** The form is built so that a tab Android drops behind the camera costs no photo. That was tried in a browser, not on a real phone: try four pages one after another on the cheapest phone in use.
 - **A merge at the same moment as an approval.** When a customer is merged into another at the very moment a request of his is approved, one of the two can be stopped with "Another change to the same records was being saved at the same moment". Nothing is saved or lost on that side, and trying again works. This is so for every update request, and was before renewed papers.
@@ -518,7 +518,7 @@ The source is AUDITOR-BRIEF Appendix B.
 - **The changelog** has no entries after 2026-05-11 (v1.0.1). See `CHANGELOG.md` and `docs/CHANGELOG.md`. Commit messages are the real record (AUDITOR-BRIEF §13). **Effort:** S–M.
 - **AUDITOR-BRIEF §15** (known contradictions) needs a refresh. **Effort:** S–M.
   - Its line that `OPERATIONS.md` "says CI deploys" is itself stale: `0465f3e` removed that text, and OPERATIONS §4 now says a push to `main` deploys through Vercel. Correct AUDITOR-BRIEF §15.
-  - Still true: OPERATIONS §5d lists 3 heartbeat jobs (AUDITOR-BRIEF says there are 5), and "no maintenance mode" appears in §6.4 step 1 and in §6.8, beside the maintenance-mode entry in §6.8.
+  - Still true: OPERATIONS §5d lists 3 heartbeat jobs (AUDITOR-BRIEF says there are 5).
   - `README.md` still says "Milestone 0". `docs/PRD-v0.1.md` and `docs/TECH-SPEC.md` are out of date. `qa/reports/OWNER-DECISIONS.md` is stale on D3 and D5.
   - The least-privilege wording disagrees between OPERATIONS §5c, HANDOVER §5 and the `scripts/ops/app-role.ts` header (C4).
   - Code comments in `middleware.ts`, `auth.config.ts`, `.github/workflows/ci.yml`, migration `20260510160000` and `app/api/cron/keep-warm/route.ts` are stale. So is the header of `lib/escalation.ts`: an uncovered Supervisor-step breach goes to the GM, not to "all active MANAGERs" (A3).

@@ -216,7 +216,6 @@ This page links into it, so know these before you trust it:
 | OPERATIONS says | The truth |
 |---|---|
 | §5c: the running app uses `nmwc_app` | Not confirmable from the repository; the current state is in `PRIVATE-HANDOVER.md`. |
-| §6.4 step 1, and one bullet in §6.8: there is no maintenance mode | There is one (the other §6.8 bullet; [`lib/maintenance.ts`](../../lib/maintenance.ts); [§6](#6-rolling-back)). |
 | §5d's opening lists three heartbeat jobs | There are five ([`lib/heartbeat.ts`](../../lib/heartbeat.ts); [§9](#9-scheduled-jobs)). |
 | §6.12: the restore drill "has never run", and `gh run list` returns nothing | Its scheduled run on 2026-10-01 **failed at preflight**, because the `NEON_API_KEY` and `NEON_PROJECT_ID` repository secrets are missing. It has never succeeded ([§8](#8-backups-and-restores)). |
 | §5: `npm run db:migrate` to "apply to Neon" | It runs `prisma migrate dev`. It is banned against any shared database ([§3](#3-rules-that-are-never-bent) rule 3). |
@@ -571,10 +570,12 @@ production. To undo the object form, revert only the enable commit, never the re
 back to a build without them is safe for the ones that wait, but nobody can decide them
 there.** They need no migration, so the check above prints nothing for them. Their approval
 steps are stored in a form the older build refuses to read, so it decides nothing on them,
-and they wait until the newer build is back. Two things to know: the same refusal appears in
-a browser tab that was open before the deployment (reload it), and the floor of the paragraph
-above holds from that day on, with the switch on or off. The read-only query that lists the
-waiting ones is in [OPERATIONS §4](../OPERATIONS.md#4-deploy), "Renewed credit papers".
+and they wait until the newer build is back. Three things to know: the same refusal appears in
+a browser tab that was open before the deployment (reload it); a merge of two customers on the
+older build, or in such a tab, closes a waiting paper, and its sender must send it again, so
+merge none meanwhile; and the floor of the paragraph above holds from that day on, with the
+switch on or off. What else such a build shows, and the read-only query that lists the waiting
+ones, is in [OPERATIONS §4](../OPERATIONS.md#4-deploy), "Renewed credit papers".
 
 **Redeploying without a laptop:** Vercel → Deployments → the current production deployment
 → **Redeploy** ([CREDENTIAL-ROTATION.md](../CREDENTIAL-ROTATION.md) step 1.4). A changed
