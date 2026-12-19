@@ -19,8 +19,8 @@
  *   - the app layout sets --nmwc-tabbar-h to 3.5rem below md and 0px from md,
  *     on the SALESMAN branch only — other roles have no tab bar;
  *   - every bottom-pinned bar a salesman can see sits at that offset;
- *   - inside the two forms and the components they use, every z-indexed layer
- *     is contained by an `isolate` ancestor in its own file.
+ *   - inside the salesman's forms and the components they use, every z-indexed
+ *     layer is contained by an `isolate` ancestor in its own file.
  * Class names are read from the className expression through the TypeScript
  * parser (string literals and template parts), so a comment never counts and
  * a class inside cn(), a template or a ternary does.
@@ -37,6 +37,7 @@ const OFFSET = 'bottom-[var(--nmwc-tabbar-h,0px)]';
 const FORMS = [
   'app/(app)/customers/new/CreateCustomerForm.tsx',
   'app/(app)/customers/[id]/edit/EnrichmentForm.tsx',
+  'app/(app)/customers/[id]/renew-papers/RenewPapersForm.tsx',
 ];
 
 /** Bottom-pinned bars on pages a salesman never reaches: MobileTabBar renders only for SALESMAN. */
@@ -194,7 +195,7 @@ describe('the salesman Submit bar sits above the phone tab bar', () => {
     ]);
   });
 
-  it('both salesman forms pin their Submit bar at the offset, not at bottom-0', () => {
+  it('the salesman forms pin their Submit bar at the offset, not at bottom-0', () => {
     for (const f of FORMS) {
       const bars = ALL.filter((el) => el.file === f && pinnedToBottom(el));
       expect(bars, f).toHaveLength(1);
@@ -221,7 +222,7 @@ describe('the salesman Submit bar sits above the phone tab bar', () => {
   });
 
   it('no layer inside the forms or their components can paint over the bar', () => {
-    // The components the two forms render, read from their imports.
+    // The components the forms render, read from their imports.
     const used = new Set<string>(FORMS);
     for (const f of FORMS) {
       for (const m of readFileSync(f, 'utf8').matchAll(/from '@\/(components\/[^']+)'/g)) {

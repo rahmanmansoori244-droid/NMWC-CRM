@@ -1,0 +1,293 @@
+/**
+ * Owner decisions 2026-12-19: where the route's salesman or a Manager of the region
+ * sends new pages of a credit customer's ID card, membership certificate, VAT
+ * certificate or tax card (lib/renewed-papers.ts; sent by services/paper-renewals.ts).
+ *
+ * What is on file is said in one word per paper, "On file" or not, and the page
+ * loads no more of it: showing a paper, its dates or how many pages it has is not
+ * decided.
+ */
+import Link from 'next/link';
+import { notFound, redirect } from 'next/navigation';
+import { Role } from '@prisma/client';
+import { auth } from '@/lib/auth';
+import { prisma } from '@/lib/db';
+import { canEditCustomer, loadScope } from '@/lib/access';
+import { CREDIT_DOCUMENT_KINDS } from '@/lib/credit-documents';
+import { fieldLabel } from '@/lib/edit-values';
+import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
+import { collectMissingMandatory } from '@/lib/mandatory-gate';
+import {
+  RENEWED_PAPER_NOT_CREDIT_MESSAGE,
+  readRenewedPapers,
+  type RenewedPaper,
+} from '@/lib/renewed-papers';
+import { renewedPaperPages } from '@/lib/renewed-papers-db';
+import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
+import { openReturnedIds } from '@/lib/returned-work';
+import { omanWhen } from '@/lib/submission';
+import { salesmanSubmitGate } from '@/lib/submit-gate';
+import { PageHeader } from '@/components/nmwc/PageHeader';
+import { PaymentTermsPill } from '@/components/nmwc/PaymentTermsPill';
+import { EarlierSendBacks, atStepText } from '@/components/nmwc/SendBackTrail';
+import { StatusBadge } from '@/components/nmwc/StatusBadge';
+import { ClearReturned } from '../../../rejected/ClearReturned';
+import { RenewPapersForm } from './RenewPapersForm';
+import { openRequestText, papersOf } from './words';
+
+export const metadata = { title: 'Renew credit papers · NMWC' };
+// As the edit page (UXI-005): Back after a submit must not bring back a form that can send.
+export const dynamic = 'force-dynamic';
+
+const BANNER =
+  'mx-4 mt-4 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200 [overflow-wrap:anywhere] sm:mx-6';
+const BANNER_LINK =
+  'mt-1 inline-flex min-h-11 items-center font-medium underline underline-offset-2';
+
+const pageCount = (papers: readonly RenewedPaper[]) =>
+  papers.reduce((n, p) => n + p.attachmentIds.length, 0);
+
+export default async function RenewPapersPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  /** `returned`: correct that sent-back request, with the pages it still holds (Work and Needs correction link so). */
+  searchParams?: Promise<{ returned?: string | string[] }>;
+}) {
+  const session = await auth();
+  if (!session?.user) redirect('/login');
+  const { id: userId, role, username } = session.user;
+  const { id } = await params;
+  const asked = (await searchParams)?.returned;
+
+  const customer = await prisma.customer.findFirst({
+    where: { id, deletedAt: null },
+    select: {
+      id: true,
+      nmwcCode: true,
+      legalName: true,
+      paymentTerms: true,
+      status: true,
+      // What the salesman's own gate reads (lib/mandatory-gate.ts).
+      channelId: true,
+      subChannelId: true,
+      primaryPhone: true,
+      contactPerson: true,
+      crNumber: true,
+      crPhotoId: true,
+      branches: {
+        where: { deletedAt: null },
+        select: { routeId: true, regionId: true, deletedAt: true },
+      },
+    },
+  });
+  if (!customer) notFound();
+
+  // Owner rule 1: the salesman with a branch of it on his route, or a Manager of
+  // the region. Nobody else, not the Data Steward: to the customer's page, as from
+  // the edit form.
+  const scope = await loadScope(userId);
+  if (
+    (role !== Role.SALESMAN && role !== Role.MANAGER) ||
+    !canEditCustomer({ id: userId, role, username }, customer, scope)
+  ) {
+    redirect(`/customers/${customer.id}`);
+  }
+  const isSalesman = role === Role.SALESMAN;
+
+  const [[returnedId], open, filed, route] = await Promise.all([
+    openReturnedIds(prisma, userId, { customerId: customer.id, papersOnly: true, take: 1 }),
+    prisma.customerEdit.findFirst({
+      where: { customerId: customer.id, state: 'SUBMITTED' },
+      select: {
+        process: true,
+        target: true,
+        branchId: true,
+        isReactivation: true,
+        fieldChanges: true,
+        attachmentChanges: true,
+        pendingRole: true,
+        submittedAt: true,
+        submittedById: true,
+        submittedBy: { select: { fullName: true } },
+      },
+    }),
+    prisma.attachment.findMany({
+      where: { customerId: customer.id, kind: { in: [...CREDIT_DOCUMENT_KINDS] }, deletedAt: null },
+      select: { kind: true },
+    }),
+    isSalesman && scope.ownedRouteId
+      ? prisma.route.findUnique({ where: { id: scope.ownedRouteId }, select: { isActive: true } })
+      : null,
+  ]);
+
+  const onCredit = customer.paymentTerms === 'CREDIT';
+  // Owner rule 4: never a cash customer. One of his that was sent back before the
+  // terms changed is told so here: its links on Work would else lead nowhere.
+  if (!onCredit && !returnedId) redirect(`/customers/${customer.id}`);
+
+  const returned = returnedId
+    ? await prisma.customerEdit.findUnique({
+        where: { id: returnedId },
+        select: {
+          id: true,
+          process: true,
+          target: true,
+          branchId: true,
+          isReactivation: true,
+          fieldChanges: true,
+          attachmentChanges: true,
+          cycle: true,
+          decisionReason: true,
+          reviewedAt: true,
+          reviewedBy: { select: { fullName: true } },
+          // Finding 18: who, at which step and why, from the decision rows.
+          steps: DECISION_TRAIL,
+        },
+      })
+    : null;
+  const sentBack = returned ? sentBackTrail(returned, returned.steps) : null;
+
+  // Words and no form: whatever he took here would be refused.
+  const blocked = !onCredit
+    ? RENEWED_PAPER_NOT_CREDIT_MESSAGE
+    : route?.isActive === false
+      ? `${ROUTE_INACTIVE_MESSAGE} You cannot send a renewed paper until the route is active again.`
+      : open
+        ? openRequestText(open, open.submittedById === userId)
+        : null;
+  // Owner rule 7: a salesman first has the customer's own details complete. The
+  // shops are not asked about, and a Manager is not held to it.
+  const missing =
+    isSalesman && !blocked
+      ? Object.keys(
+          collectMissingMandatory(
+            customer,
+            [],
+            {},
+            new Map(),
+            /* actorIsSalesman */ true,
+            salesmanSubmitGate()
+          )
+        ).map(fieldLabel)
+      : [];
+  const canSend = !blocked && missing.length === 0;
+
+  // The pages he sent are put back only when he asks for that request, as on the
+  // edit form: on any other visit he starts with none.
+  const fillIn = canSend && returned !== null && asked === returned.id;
+  const sent = returned ? readRenewedPapers(returned) : null;
+  const sentPapers = sent?.state === 'papers' ? sent.papers : [];
+  const kept: RenewedPaper[] = fillIn
+    ? (
+        await renewedPaperPages(prisma, {
+          editId: returned.id,
+          customerId: customer.id,
+          papers: sentPapers,
+        })
+      ).map(({ kind, newPages }) => ({ kind, attachmentIds: newPages.map((p) => p.id) }))
+    : [];
+  const keptPages = pageCount(kept);
+
+  return (
+    <main className="pb-24">
+      <PageHeader
+        title={customer.legalName}
+        subtitle={`${customer.nmwcCode} · Renew credit papers`}
+        actions={
+          <div className="flex items-center gap-2">
+            <PaymentTermsPill terms={customer.paymentTerms} />
+            <StatusBadge status={customer.status} />
+          </div>
+        }
+      />
+
+      {returned && sentBack && (
+        <div className={BANNER}>
+          <p>
+            <strong className="font-semibold">
+              Sent back to you
+              {sentBack.latest.by ? ` by ${sentBack.latest.by}` : ''}
+              {sentBack.latest.at ? `, ${omanWhen(sentBack.latest.at)}` : ''}:
+            </strong>{' '}
+            {sentBack.latest.reason ?? 'Needs correction.'}
+          </p>
+          {atStepText(sentBack.latest) && <p className="mt-1">{atStepText(sentBack.latest)}.</p>}
+          <EarlierSendBacks earlier={sentBack.earlier} when={omanWhen} className="mt-1" />
+          <p className="mt-1">You had sent: {papersOf(returned)}.</p>
+          {fillIn ? (
+            <p className="mt-1">
+              {keptPages === 0
+                ? 'The pages you sent are no longer there. Take them again, then submit again.'
+                : keptPages < pageCount(sentPapers)
+                  ? 'Some of the pages you sent are no longer there. Take those again, check the ones below, then submit again.'
+                  : 'The pages you sent are below. Remove or retake the ones that were not good, then submit again.'}
+            </p>
+          ) : (
+            canSend && (
+              <>
+                <p className="mt-1">
+                  The form below starts empty. If you send it without them, the photos you sent
+                  before are removed.
+                </p>
+                <Link
+                  href={`/customers/${customer.id}/renew-papers?returned=${returned.id}`}
+                  className={BANNER_LINK}
+                >
+                  Use the pages I sent
+                </Link>
+              </>
+            )
+          )}
+          {!(fillIn && keptPages === 0) && (
+            <p className="mt-1">
+              If you do not send it again, its photos are deleted 30 days after it was sent back.
+            </p>
+          )}
+          <div className="mt-2">
+            <ClearReturned paper editId={returned.id} then={`/customers/${customer.id}`} />
+          </div>
+        </div>
+      )}
+
+      {blocked && <div className={BANNER}>{blocked}</div>}
+
+      {missing.length > 0 && (
+        <div className={BANNER}>
+          <p>
+            <strong className="font-semibold">Complete the customer&apos;s details first.</strong>{' '}
+            Missing: {missing.join(', ')}.
+          </p>
+          <p className="mt-1">
+            Send the missing details for approval. Once that change is approved, you can send the
+            renewed paper.
+          </p>
+          <Link href={`/customers/${customer.id}/edit`} className={BANNER_LINK}>
+            Complete the customer&apos;s details
+          </Link>
+        </div>
+      )}
+
+      {canSend ? (
+        <RenewPapersForm
+          // A new form when he goes between the pages he sent and an empty one.
+          key={fillIn ? `returned:${returned.id}` : 'new'}
+          customerId={customer.id}
+          onFile={CREDIT_DOCUMENT_KINDS.filter((kind) => filed.some((a) => a.kind === kind))}
+          byManager={!isSalesman}
+          returned={fillIn ? { id: returned.id, papers: kept } : undefined}
+        />
+      ) : (
+        <p className="px-4 pt-4 sm:px-6">
+          <Link
+            href={`/customers/${customer.id}`}
+            className="inline-flex min-h-11 items-center text-sm font-medium text-brand-700 hover:underline"
+          >
+            Back to the customer
+          </Link>
+        </p>
+      )}
+    </main>
+  );
+}

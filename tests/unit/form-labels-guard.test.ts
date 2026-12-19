@@ -27,9 +27,10 @@ const FILES = [
   'app/(app)/approvals/[id]/ApproveRejectActions.tsx',
   'app/(app)/approvals/BulkApprovalQueue.tsx',
   'app/(app)/reactivations/ReactivationDecisionForm.tsx',
-  // New customer, update (enrich), close / reactivation, archive.
+  // New customer, update (enrich), renewed credit papers, close / reactivation, archive.
   'app/(app)/customers/new/CreateCustomerForm.tsx',
   'app/(app)/customers/[id]/edit/EnrichmentForm.tsx',
+  'app/(app)/customers/[id]/renew-papers/RenewPapersForm.tsx',
   'app/(app)/customers/[id]/ArchiveCustomerButton.tsx',
   'components/nmwc/BranchStatusActions.tsx',
   'components/nmwc/LabeledField.tsx',

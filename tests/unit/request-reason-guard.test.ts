@@ -228,6 +228,7 @@ describe('every screen reads a reason through lib/request-reasons.ts', () => {
     ['app/(app)/work/page.tsx', 'sentBackTrail('],
     ['app/(app)/customers/[id]/page.tsx', 'sentBackTrail('],
     ['app/(app)/customers/[id]/edit/page.tsx', 'sentBackTrail('],
+    ['app/(app)/customers/[id]/renew-papers/page.tsx', 'sentBackTrail('],
   ];
   const APPROVER_PAGES = ['app/(app)/approvals/[id]/page.tsx', 'app/(app)/reactivations/page.tsx'];
 
@@ -291,7 +292,12 @@ describe('every screen reads a reason through lib/request-reasons.ts', () => {
 
   it('the earlier send-backs are rendered by the one component, on the pages a salesman reads', () => {
     const users = [...code].filter(([f, s]) => f.startsWith('app/') && s.includes('EarlierSendBacks')).map(([f]) => f).sort();
-    expect(users).toEqual(['app/(app)/customers/new/page.tsx', 'app/(app)/rejected/page.tsx']);
+    expect(users).toEqual([
+      // A renewed credit paper: the Accountant's reason, relayed by a Manager (owner decisions 2026-12-19).
+      'app/(app)/customers/[id]/renew-papers/page.tsx',
+      'app/(app)/customers/new/page.tsx',
+      'app/(app)/rejected/page.tsx',
+    ]);
   });
 });
 

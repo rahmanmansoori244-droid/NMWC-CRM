@@ -1,0 +1,575 @@
+/**
+ * Owner decisions 2026-12-19: the form that sends renewed credit papers of an
+ * existing credit customer (app/(app)/customers/[id]/renew-papers/RenewPapersForm.tsx).
+ *
+ *   - Each of the four papers stands alone: its name, "On file" or not, and Renew,
+ *     which opens its 1 to 4 pages. A chosen paper is sent whole; one that is not
+ *     chosen is not sent, whatever pages were taken of it.
+ *   - Several go in ONE request. A paper with no page, or a photo still going up,
+ *     holds Submit, and the bar says which.
+ *   - One that was sent back opens with the pages it still holds; he keeps, removes
+ *     or adds.
+ *   - It is sent as every field form is (item 22): the same id again after no
+ *     answer, a refusal said where it belongs, a document load once it arrived.
+ *   - It keeps no copy on the phone, so leaving with a new page on it asks first.
+ *
+ * The camera slot is mocked (tests/unit/photo-*.test.tsx hold it); which of the
+ * four a customer has is the page's (renew-papers-page.test.tsx).
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
+
+type Slot = {
+  kind: string;
+  initial?: { attachmentId: string; remoteUrl?: string } | null;
+  required?: boolean;
+  disabled?: boolean;
+  attachTo?: unknown;
+  onChange?: (p: { attachmentId: string } | null) => void;
+  onBusyChange?: (busy: boolean) => void;
+};
+const h = vi.hoisted(() => ({ post: vi.fn(), slots: [] as unknown[] }));
+const nav = vi.hoisted(() => ({ hardReplace: vi.fn() }));
+vi.mock('@/lib/navigate', () => nav);
+vi.mock('@/lib/submit-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/submit-client')>()),
+  postForm: h.post,
+}));
+vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({
+  PhotoCaptureSlot: (p: Slot) => {
+    h.slots.push(p);
+    return <span data-testid="slot">{p.initial?.attachmentId ?? 'empty'}</span>;
+  },
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children, className }: ComponentProps<'a'>) => (
+    <a href={href} className={className}>
+      {children}
+    </a>
+  ),
+}));
+
+import { RenewPapersForm } from '@/app/(app)/customers/[id]/renew-papers/RenewPapersForm';
+import { LEAVE_FORM_LOST_QUESTION, NO_PULL_REFRESH_CLASS } from '@/lib/leave-guard';
+import { PHOTO_UPLOADING_MESSAGE, UNCONFIRMED_MESSAGE } from '@/lib/submission';
+
+const SLOW = { timeout: 10_000 };
+const ID = "Owner's ID card";
+const MEMBERSHIP = 'Membership certificate';
+const VAT = 'VAT registration certificate';
+const TAX = 'Tax card';
+
+const landed = (over: Record<string, unknown> = {}) => ({
+  kind: 'answered',
+  result: {
+    ok: true,
+    data: {
+      editId: 'e-new',
+      state: 'SUBMITTED',
+      submittedAt: '2026-12-19T08:00:00.000Z',
+      replayed: false,
+      ...over,
+    },
+  },
+});
+const refused = (message: string, fields?: Record<string, string>) => ({
+  kind: 'answered',
+  result: { ok: false, code: fields ? 'VALIDATION_FAILED' : 'FORBIDDEN', message, fields },
+});
+
+const open = (over: Partial<ComponentProps<typeof RenewPapersForm>> = {}) =>
+  render(<RenewPapersForm customerId="c1" onFile={[]} byManager={false} {...over} />);
+
+/** One paper's own part of the form. */
+const paper = (name: string) => within(screen.getByRole('region', { name }));
+const box = (name: string) =>
+  screen.getByRole('checkbox', { name: `Renew ${name}` }) as HTMLInputElement;
+const choose = (name: string) => fireEvent.click(box(name));
+const pagesOf = (name: string) =>
+  paper(name)
+    .queryAllByTestId('slot')
+    .map((s) => s.textContent);
+
+const slots = () => h.slots as Slot[];
+/** The empty slot of a paper as it is now, and the slot of one of its pages. */
+const emptySlot = (kind: string) =>
+  [...slots()].reverse().find((s) => s.kind === kind && !s.initial)!;
+const pageSlot = (id: string) =>
+  [...slots()].reverse().find((s) => s.initial?.attachmentId === id)!;
+function take(kind: string, attachmentId: string) {
+  const slot = emptySlot(kind);
+  act(() => slot.onBusyChange!(true));
+  act(() => {
+    slot.onChange!({ attachmentId });
+    slot.onBusyChange!(false);
+  });
+}
+
+const submitButton = () =>
+  screen.getByRole('button', { name: /Submit for approval|Submitting|Sent/ }) as HTMLButtonElement;
+const bodies = () => h.post.mock.calls.map((c) => c[1] as Record<string, unknown>);
+
+beforeEach(() => {
+  h.post.mockReset();
+  h.slots = [];
+  nav.hardReplace.mockReset();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  document.documentElement.className = '';
+});
+
+describe('a first paper', () => {
+  it('the four papers stand with their names, none open, and Submit says what it waits for', () => {
+    open();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((t) => t.textContent)).toEqual([
+      ID,
+      MEMBERSHIP,
+      VAT,
+      TAX,
+    ]);
+    for (const name of [ID, MEMBERSHIP, VAT, TAX]) {
+      expect(paper(name).getByText('Not on file')).toBeTruthy();
+      expect(box(name).checked).toBe(false);
+    }
+    expect(screen.queryAllByTestId('slot')).toEqual([]);
+    expect(submitButton().disabled).toBe(true);
+    expect(screen.getByText('Choose the paper to renew.')).toBeTruthy();
+  });
+
+  it('Renew opens its pages; with one taken it is sent, named by kind, and he goes back to the customer', async () => {
+    h.post.mockResolvedValue(landed());
+    open();
+    choose(TAX);
+    expect(paper(TAX).getByRole('group', { name: 'Tax card: new pages (1 to 4)' })).toBeTruthy();
+    expect(
+      paper(TAX).getByText('Take every page of the paper: it goes on file when it is approved.')
+    ).toBeTruthy();
+    // It replaces nothing: there is none on file.
+    expect(screen.queryByText(/are replaced/)).toBeNull();
+    expect(pagesOf(TAX)).toEqual(['empty']);
+    expect(emptySlot('TAX_CARD').required).toBe(true);
+    // The page is on no record until he submits: nothing for the slot to attach it to.
+    expect(emptySlot('TAX_CARD').attachTo).toBeUndefined();
+    expect(submitButton().disabled).toBe(true);
+    expect(screen.getByText('Add at least one page of: Tax card.')).toBeTruthy();
+
+    take('TAX_CARD', 'p1');
+    expect(pagesOf(TAX)).toEqual(['p1', 'empty']);
+    expect(submitButton().disabled).toBe(false);
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1'), SLOW);
+    expect(h.post).toHaveBeenCalledTimes(1);
+    expect(h.post.mock.calls[0]![0]).toBe('paper-renewal');
+    expect(bodies()[0]).toEqual({
+      customerId: 'c1',
+      papers: [{ kind: 'TAX_CARD', attachmentIds: ['p1'] }],
+      submissionId: expect.any(String),
+    });
+    expect(
+      screen.getByText('✓ Submitted for approval. It arrived — nothing more to do.')
+    ).toBeTruthy();
+    expect(submitButton().textContent).toBe('Sent ✓');
+    expect(submitButton().disabled).toBe(true);
+  });
+
+  it('takes up to four pages, and offers no fifth', () => {
+    open();
+    choose(VAT);
+    for (const id of ['p1', 'p2', 'p3']) take('VAT_CERT', id);
+    expect(pagesOf(VAT)).toEqual(['p1', 'p2', 'p3', 'empty']);
+    take('VAT_CERT', 'p4');
+    expect(pagesOf(VAT)).toEqual(['p1', 'p2', 'p3', 'p4']);
+  });
+});
+
+describe('a replacement', () => {
+  it('says the paper is on file, and that all its pages on file will be replaced', () => {
+    open({ onFile: ['ID_CARD', 'VAT_CERT'] });
+    expect(paper(ID).getByText('On file')).toBeTruthy();
+    expect(paper(VAT).getByText('On file')).toBeTruthy();
+    expect(paper(MEMBERSHIP).getByText('Not on file')).toBeTruthy();
+    expect(paper(TAX).getByText('Not on file')).toBeTruthy();
+    choose(ID);
+    expect(
+      paper(ID).getByText(
+        'Take every page of the new paper: when it is approved, all pages of this paper on file are replaced.'
+      )
+    ).toBeTruthy();
+    // It starts with none: the pages on file are not the form's to know or to keep.
+    expect(pagesOf(ID)).toEqual(['empty']);
+  });
+});
+
+describe('several papers at once', () => {
+  it('go in one request, in the papers’ own order', async () => {
+    h.post.mockResolvedValue(landed());
+    open({ onFile: ['ID_CARD'] });
+    choose(TAX);
+    take('TAX_CARD', 't1');
+    choose(ID);
+    expect(submitButton().disabled).toBe(true);
+    expect(screen.getByText(`Add at least one page of: ${ID}.`)).toBeTruthy();
+    take('ID_CARD', 'i1');
+    take('ID_CARD', 'i2');
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalled(), SLOW);
+    expect(h.post).toHaveBeenCalledTimes(1);
+    expect(bodies()[0]!.papers).toEqual([
+      { kind: 'ID_CARD', attachmentIds: ['i1', 'i2'] },
+      { kind: 'TAX_CARD', attachmentIds: ['t1'] },
+    ]);
+  });
+
+  it('says who decides, and that they are decided together', () => {
+    open();
+    const salesman = screen.getByText(/It goes to the Manager first, then to the Accountant\./);
+    expect(salesman.textContent).toContain(
+      'Papers sent together are decided together: if one is not good, the whole request comes back.'
+    );
+    cleanup();
+    // Owner rule 2: a Manager's own has no other check before the Accountant's.
+    open({ byManager: true });
+    expect(screen.getByText(/It goes straight to the Accountant\./)).toBeTruthy();
+    expect(screen.queryByText(/Manager first/)).toBeNull();
+  });
+
+  it('one he changes his mind about is not sent, and its pages are back if he chooses it again', async () => {
+    h.post.mockResolvedValue(landed());
+    open();
+    choose(ID);
+    take('ID_CARD', 'i1');
+    choose(TAX);
+    take('TAX_CARD', 't1');
+    choose(ID);
+    expect(pagesOf(ID)).toEqual([]);
+    expect(paper(ID).getByText('The pages you took of it will not be sent.')).toBeTruthy();
+    choose(ID);
+    expect(pagesOf(ID)).toEqual(['i1', 'empty']);
+    choose(ID);
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(h.post).toHaveBeenCalled(), SLOW);
+    expect(bodies()[0]!.papers).toEqual([{ kind: 'TAX_CARD', attachmentIds: ['t1'] }]);
+  });
+});
+
+describe('a request that was sent back', () => {
+  const returned = {
+    id: 'e-back',
+    papers: [
+      { kind: 'ID_CARD' as const, attachmentIds: ['i1', 'i2'] },
+      { kind: 'TAX_CARD' as const, attachmentIds: ['t1'] },
+    ],
+  };
+
+  it('opens with its papers chosen and its pages there, each kept unless he removes it', async () => {
+    h.post.mockResolvedValue(landed());
+    open({ onFile: ['ID_CARD'], returned });
+    expect([ID, MEMBERSHIP, VAT, TAX].map((name) => box(name).checked)).toEqual([
+      true,
+      false,
+      false,
+      true,
+    ]);
+    expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
+    expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+    // Its own unfiled photo, which the photo route shows the one who took it.
+    expect(pageSlot('i1').initial).toEqual({ attachmentId: 'i1', remoteUrl: '/api/photos/i1' });
+
+    act(() => pageSlot('i2').onChange!(null));
+    expect(pagesOf(ID)).toEqual(['i1', 'empty']);
+    take('ID_CARD', 'i3');
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1'), SLOW);
+    expect(bodies()[0]).toEqual({
+      customerId: 'c1',
+      papers: [
+        { kind: 'ID_CARD', attachmentIds: ['i1', 'i3'] },
+        { kind: 'TAX_CARD', attachmentIds: ['t1'] },
+      ],
+      returnedEditId: 'e-back',
+      submissionId: expect.any(String),
+    });
+  });
+
+  it('a page taken again stands in its own place', async () => {
+    h.post.mockResolvedValue(landed());
+    open({ returned });
+    act(() => pageSlot('i1').onChange!({ attachmentId: 'i1-again' }));
+    expect(pagesOf(ID)).toEqual(['i1-again', 'i2', 'empty']);
+    // One of the two papers was fine as it is on file: he leaves it out.
+    choose(TAX);
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(h.post).toHaveBeenCalled(), SLOW);
+    expect(bodies()[0]).toMatchObject({
+      papers: [{ kind: 'ID_CARD', attachmentIds: ['i1-again', 'i2'] }],
+      returnedEditId: 'e-back',
+    });
+  });
+
+  it('every page of a paper removed holds Submit until he takes one or leaves the paper out', () => {
+    open({ returned });
+    act(() => pageSlot('t1').onChange!(null));
+    expect(submitButton().disabled).toBe(true);
+    expect(screen.getByText('Add at least one page of: Tax card.')).toBeTruthy();
+    choose(TAX);
+    expect(submitButton().disabled).toBe(false);
+  });
+});
+
+describe('while a photo is going up', () => {
+  it('Submit waits, says so, and no paper can be opened or closed', async () => {
+    open();
+    choose(TAX);
+    const slot = emptySlot('TAX_CARD');
+    act(() => slot.onBusyChange!(true));
+    expect(submitButton().disabled).toBe(true);
+    expect(screen.getByText(PHOTO_UPLOADING_MESSAGE)).toBeTruthy();
+    // Closed now, its slot would be gone: the page would come in on a paper he cannot see.
+    for (const name of [ID, MEMBERSHIP, VAT, TAX]) expect(box(name).disabled).toBe(true);
+    act(() => {
+      slot.onChange!({ attachmentId: 't1' });
+      slot.onBusyChange!(false);
+    });
+    expect(box(TAX).disabled).toBe(false);
+    expect(submitButton().disabled).toBe(false);
+  });
+
+  it('Try again waits for it too: a request that arrives would cut the photo off', async () => {
+    h.post.mockResolvedValue({ kind: 'unconfirmed' });
+    open();
+    choose(TAX);
+    take('TAX_CARD', 't1');
+    fireEvent.click(submitButton());
+    await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
+    await waitFor(() => expect(submitButton().disabled).toBe(false), SLOW);
+    act(() => emptySlot('TAX_CARD').onBusyChange!(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(h.post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what the server answers', () => {
+  function withOnePage() {
+    open();
+    choose(TAX);
+    take('TAX_CARD', 't1');
+  }
+
+  it('a refusal about one paper is said under that paper', async () => {
+    h.post.mockResolvedValue(
+      refused('Validation failed', {
+        'creditDoc.TAX_CARD': 'Tax card: a page was removed. Take it again.',
+      })
+    );
+    withOnePage();
+    fireEvent.click(submitButton());
+    expect(
+      await paper(TAX).findByText('Tax card: a page was removed. Take it again.', {}, SLOW)
+    ).toBeTruthy();
+    // It describes the pages: a screen reader says it with them.
+    const group = paper(TAX).getByRole('group');
+    const says = document.getElementById(group.getAttribute('aria-describedby')!)!;
+    expect(says.textContent).toBe('Tax card: a page was removed. Take it again.');
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    // Nothing is lost: he fixes the page and sends again.
+    await waitFor(() => expect(submitButton().disabled).toBe(false), SLOW);
+    expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+  });
+
+  it('details still missing are said on top, with the way to complete them', async () => {
+    h.post.mockResolvedValue(
+      refused("The customer's own details must be complete before a renewed paper can be sent.", {
+        'customer.primaryPhone': 'Primary phone is required.',
+        'customer.contactPerson': 'Contact person is required.',
+      })
+    );
+    withOnePage();
+    fireEvent.click(submitButton());
+    const said = await screen.findByText(/Primary phone is required\./, {}, SLOW);
+    expect(said.textContent).toContain('Contact person is required.');
+    expect(
+      screen.getByRole('link', { name: "Complete the customer's details" }).getAttribute('href')
+    ).toBe('/customers/c1/edit');
+  });
+
+  it('a refusal of the whole request is said beside the button, with no way to the details', async () => {
+    const message =
+      'This customer is on cash terms. Credit papers are renewed only for a customer on credit.';
+    h.post.mockResolvedValue(refused(message, { _form: message }));
+    withOnePage();
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(screen.getAllByText(message).length).toBeGreaterThan(0), SLOW);
+    expect(screen.queryByRole('link', { name: /Complete/ })).toBeNull();
+    await waitFor(() => expect(submitButton().disabled).toBe(false), SLOW);
+  });
+
+  it('a refusal with no fields at all is said beside the button', async () => {
+    const message = 'This customer is not on your route.';
+    h.post.mockResolvedValue(refused(message));
+    withOnePage();
+    fireEvent.click(submitButton());
+    expect(await screen.findByText(message, {}, SLOW)).toBeTruthy();
+  });
+
+  it('no answer: Try again sends the same request with the same id, and nothing new', async () => {
+    h.post.mockResolvedValueOnce({ kind: 'unconfirmed' });
+    withOnePage();
+    fireEvent.click(submitButton());
+    expect(await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW)).toBeTruthy();
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    h.post.mockResolvedValueOnce(landed());
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByRole('button', { name: 'Try again' }) as HTMLButtonElement).disabled
+        ).toBe(false),
+      SLOW
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1'), SLOW);
+    expect(bodies()).toHaveLength(2);
+    expect(bodies()[1]).toEqual(bodies()[0]);
+  });
+
+  it('another page after no answer is another request: its id is new', async () => {
+    h.post.mockResolvedValue({ kind: 'unconfirmed' });
+    withOnePage();
+    fireEvent.click(submitButton());
+    await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
+    await waitFor(() => expect(submitButton().disabled).toBe(false), SLOW);
+    take('TAX_CARD', 't2');
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(h.post).toHaveBeenCalledTimes(2), SLOW);
+    expect(bodies()[1]!.papers).toEqual([{ kind: 'TAX_CARD', attachmentIds: ['t1', 't2'] }]);
+    expect(bodies()[1]!.submissionId).not.toBe(bodies()[0]!.submissionId);
+  });
+
+  it('one that had already arrived says so and stays: moving on would hide it', async () => {
+    h.post.mockResolvedValue(landed({ replayed: true }));
+    withOnePage();
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(submitButton().textContent).toBe('Sent ✓'), SLOW);
+    expect(screen.getByRole('status').textContent).toMatch(/received/i);
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    // And nothing more goes from here.
+    expect(submitButton().disabled).toBe(true);
+    expect(box(TAX).closest('fieldset')!.disabled).toBe(true);
+  });
+
+  it('a double tap sends one', async () => {
+    let answer!: (v: unknown) => void;
+    h.post.mockReturnValue(new Promise((r) => (answer = r)));
+    withOnePage();
+    // Both taps before the screen can show the first: the button is not disabled yet.
+    const button = submitButton();
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(h.post).toHaveBeenCalledTimes(1);
+    expect(submitButton().textContent).toBe('Submitting…');
+    await act(async () => answer(landed()));
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledTimes(1), SLOW);
+  });
+});
+
+describe('leaving, and the phone', () => {
+  /** Taps the link to another page of the app; true when nothing held it back. */
+  const tapAway = () => fireEvent.click(screen.getByRole('link', { name: 'Work' }));
+  const withLink = (over: Partial<ComponentProps<typeof RenewPapersForm>> = {}) =>
+    render(
+      <>
+        {/* The tab bar's link. The page itself is never left in this test. */}
+        <a href="/work" onClick={(e) => e.preventDefault()}>
+          Work
+        </a>
+        <RenewPapersForm customerId="c1" onFile={[]} byManager={false} {...over} />
+      </>
+    );
+  const reloadAsks = () => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+
+  it('asks first when a page he took here would be lost, and says it is lost', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    withLink();
+    tapAway();
+    choose(TAX);
+    tapAway();
+    // Nothing taken yet: nothing to lose.
+    expect(confirm).not.toHaveBeenCalled();
+    expect(reloadAsks()).toBe(false);
+    take('TAX_CARD', 't1');
+    tapAway();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith(LEAVE_FORM_LOST_QUESTION);
+    expect(reloadAsks()).toBe(true);
+  });
+
+  it('asks while a photo is going up', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    withLink();
+    choose(TAX);
+    act(() => emptySlot('TAX_CARD').onBusyChange!(true));
+    tapAway();
+    expect(confirm).toHaveBeenCalledWith(LEAVE_FORM_LOST_QUESTION);
+  });
+
+  it('the pages of a sent-back request are not lost: they are still on it', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    withLink({
+      returned: { id: 'e-back', papers: [{ kind: 'ID_CARD', attachmentIds: ['i1', 'i2'] }] },
+    });
+    act(() => pageSlot('i2').onChange!(null));
+    tapAway();
+    expect(confirm).not.toHaveBeenCalled();
+    take('ID_CARD', 'i3');
+    tapAway();
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks no more once it arrived', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    h.post.mockResolvedValue(landed({ replayed: true }));
+    withLink();
+    choose(TAX);
+    take('TAX_CARD', 't1');
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(submitButton().textContent).toBe('Sent ✓'), SLOW);
+    tapAway();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('a pull down at the top does not reload it, until it arrived', async () => {
+    h.post.mockResolvedValue(landed({ replayed: true }));
+    open();
+    expect(document.documentElement.classList.contains(NO_PULL_REFRESH_CLASS)).toBe(true);
+    choose(TAX);
+    take('TAX_CARD', 't1');
+    fireEvent.click(submitButton());
+    await waitFor(
+      () => expect(document.documentElement.classList.contains(NO_PULL_REFRESH_CLASS)).toBe(false),
+      SLOW
+    );
+  });
+
+  it('keeps no copy on the phone', async () => {
+    h.post.mockResolvedValue({ kind: 'unconfirmed' });
+    open();
+    choose(ID);
+    take('ID_CARD', 'i1');
+    fireEvent.click(submitButton());
+    await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+  });
+});

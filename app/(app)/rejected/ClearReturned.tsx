@@ -7,6 +7,10 @@
  * number on file is right") stayed there for good. Clearing it changes nothing
  * on the request; services/edits.ts clearReturnedEditAction says more.
  *
+ * `paper`: a renewed credit paper (owner decisions 2026-12-19), a Manager's own
+ * too. Its pages were kept so that he could send them again: clearing it removes
+ * them, and the question says so.
+ *
  * Its own component, as the edit form never imports a server action
  * (tests/unit/submit-wiring-guard.test.ts). A lost answer is retried by tapping
  * again: one already cleared answers ok.
@@ -16,7 +20,7 @@ import { clearReturnedEditAction } from '@/services/edits';
 import { ConfirmModal } from '@/components/nmwc/ConfirmModal';
 import { hardReplace } from '@/lib/navigate';
 
-export function ClearReturned({ editId, then }: { editId: string; then: string }) {
+export function ClearReturned({ editId, then, paper = false }: { editId: string; then: string; paper?: boolean }) {
   const [pending, start] = useTransition();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,8 +60,12 @@ export function ClearReturned({ editId, then }: { editId: string; then: string }
       </button>
       <ConfirmModal
         open={confirming}
-        title="Clear this from Needs correction?"
-        message="Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. The request stays on record as sent back."
+        title={paper ? 'Clear this renewed paper?' : 'Clear this from Needs correction?'}
+        message={
+          paper
+            ? 'Do this when nothing needs sending again, for example when the paper on file is still good. Nothing is sent, the customer is not changed, and the photos you took for this request are removed. The request stays on record as sent back.'
+            : 'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. The request stays on record as sent back.'
+        }
         confirmLabel="Clear it"
         onConfirm={clear}
         onCancel={() => setConfirming(false)}
