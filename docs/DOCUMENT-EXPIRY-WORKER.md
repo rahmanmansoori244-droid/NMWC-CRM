@@ -46,13 +46,21 @@ Say this plainly to anyone who asks:
 
 - **Nothing in it has been run against real documents here.** Nobody has measured how often it
   reads a date right on real phone pictures from the CRM.
-- **Tesseract, the text reader, was not available on the review computer.** Every test that
-  needs it was skipped. Only the parts that do not read text were tested.
+- **Tesseract, the text reader, is installed on the review computer only since 19 December
+  2026** (version 5.4.0, the official Windows build). The reader tests now run, the two that
+  need Tesseract included. With it, the whole chain (worker, `scan.py`, Tesseract) was run on
+  that day on **made-up pictures only**: pages drawn there with invented text that contains the
+  words the reader looks for. Clean pages and pages saved the way the CRM saves an upload were
+  read right; pages turned sideways or upside down, and a page with a strong uneven shadow,
+  were "not recognised". This shows the chain works with the real reader. It says nothing about
+  how well it reads real papers, whose layouts were not available.
 - **It was never run on Linux**, the system it is written for. The review computer runs
   Windows.
 - **It was never run against real storage or real data.** One test suite runs it against a
   real, empty, throw-away Postgres database (also as the restricted `nmwc_app` login), with
-  stand-ins for storage and the text reader. It was never run against UAT or production.
+  stand-ins for storage and the text reader. A manual run on the review computer used the real
+  text reader with a stand-in for storage and made-up pictures. It was never run against UAT or
+  production.
 - **Arabic-only pages are not read.** The reader knows English words only.
 - **The reading rules were tuned by the bundle's author on 23 sample pages** that are not in
   the repository. Who those papers belonged to is not known (question 30 below).
