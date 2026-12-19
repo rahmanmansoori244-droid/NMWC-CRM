@@ -10,10 +10,9 @@
  * range, the cut-off and the rule, in the same statement as the deletion.
  *
  * Deletions outside the application cannot write a summary and are not here: the
- * R2 lifecycle expiry of gc-marked photos (the photo-gc summary and the photo's
- * AttachmentHistory DELETE row record the decision that leads to it), the 30-day
- * expiry of the database dumps, Neon's point-in-time window, and the Vercel and
- * Sentry logs.
+ * 30-day expiry of the database dumps, Neon's point-in-time window, and the Vercel
+ * and Sentry logs. A photo's FILE is not one of them: photo-gc deletes it from R2
+ * in the same transaction as the row its summary counts.
  *
  * PURE: no imports.
  */
@@ -98,7 +97,7 @@ export const RETENTION_RULES = {
     action: 'DELETE',
     days: 30,
     dateColumn: 'deletedAt',
-    why: 'a detached or replaced photo is kept 30 days for recovery, then its object is tagged for expiry',
+    why: 'a detached or replaced photo is kept 30 days for recovery, then its file and its row are deleted for good',
   },
   'password-history-last-5': {
     id: 'password-history-last-5',

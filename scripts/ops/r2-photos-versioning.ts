@@ -15,10 +15,11 @@
  * optional. Two reasons, both of them an incident waiting to happen:
  *
  *   * `PutBucketLifecycleConfiguration` REPLACES a bucket's entire lifecycle
- *     configuration. `nmwc-photos` already carries `gc-marked-7d`, which is the
- *     only thing that ever deletes the objects `app/api/cron/photo-gc/route.ts`
- *     tags instead of deleting (B-02). A script that PUT a non-current rule alone
- *     would drop it, and tagged photographs would accumulate forever.
+ *     configuration, so a script that PUT a non-current rule alone would drop
+ *     every rule the owner has set by hand. (The rule this was first written to
+ *     protect, `gc-marked-7d`, waited for tagged photographs; R2 has no object
+ *     tags, so it never had one to match, and since 2026-12-19
+ *     `app/api/cron/photo-gc/route.ts` deletes removed photographs itself.)
  *   * Versioning cannot be turned on from here anyway. R2 answered
  *     `PutBucketVersioning` with NotImplemented when `scripts/r2-setup-lifecycle.ts`
  *     tried it (recorded in docs/SESSION-HANDOFF-2026-05-10.md).
@@ -78,10 +79,9 @@ export function argvIssue(argv: readonly string[]): string | null {
   return (
     'this script only verifies — pass --check.\n' +
     '    There is deliberately no apply mode: PutBucketLifecycleConfiguration replaces a\n' +
-    "    bucket's WHOLE lifecycle configuration, and nmwc-photos already carries\n" +
-    '    gc-marked-7d, the only thing that ever deletes the objects photo-gc tags\n' +
-    '    instead of deleting (B-02). Versioning cannot be set through the S3 API here\n' +
-    '    either — R2 answered PutBucketVersioning with NotImplemented.\n' +
+    "    bucket's WHOLE lifecycle configuration, so it would drop every rule set by\n" +
+    '    hand. Versioning cannot be set through the S3 API here either — R2 answered\n' +
+    '    PutBucketVersioning with NotImplemented.\n' +
     '    Set both in the Cloudflare dashboard: docs/OPERATIONS.md §6.13.'
   );
 }

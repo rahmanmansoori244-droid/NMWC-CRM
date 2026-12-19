@@ -342,8 +342,9 @@ export function cronRunPurgeSql(cutoff: Date, limit: number, run: PurgeRun): Pri
 }
 
 /**
- * photo-detached-30d: ONE detached photo's row, once its object is tagged for
- * expiry (app/api/cron/photo-gc). The row is deleted only if it is still
+ * photo-detached-30d: ONE detached photo's row, once its file is deleted from R2
+ * (app/api/cron/photo-gc, which holds the row's lock across both and has checked
+ * that no live slot shows the photo). The row is deleted only if it is still
  * detached past the cut-off; its AttachmentHistory DELETE row and any slot the
  * foreign keys clear are written by the database in the same statement.
  */

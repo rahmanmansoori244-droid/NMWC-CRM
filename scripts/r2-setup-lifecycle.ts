@@ -1,19 +1,22 @@
 /**
+ * OBSOLETE (2026-12-19): nothing needs this script any more. Kept as the record of
+ * what was tried; do not run it.
+ *
  * Senior-audit operational follow-up #3: configure R2 bucket versioning + a
  * lifecycle rule that permanently expires objects tagged `gc-marked=true`
  * after 7 days.
  *
- * Why: photo-gc cron now writes the tag instead of `DeleteObjectCommand`
- * (B-02). Without a matching lifecycle rule on R2 the tagged objects
- * accumulate forever. With it, soft-deleted photos linger ≥7 days for
- * accidental-delete recovery, then disappear.
+ * It was written for the photo-gc of 2026-05-10 (B-02), which tagged a removed
+ * photo instead of deleting it and left the deleting to this rule. Neither half
+ * can work on Cloudflare R2: R2 does not implement object tagging (its S3
+ * compatibility page, checked 2026-12-19), so no object ever carried the tag and a
+ * rule looking for it can never match; and it answered PutBucketVersioning with
+ * NotImplemented when this script tried. Since the owner's decision of 2026-12-19
+ * photo-gc deletes the file itself (app/api/cron/photo-gc/route.ts), and no bucket
+ * rule takes part.
  *
- * Note: Cloudflare R2 supports the S3 lifecycle API but with limits
- * (max 1000 rules per bucket, no transitions to other storage classes,
- * tag-based filters supported). The same goes for Object Versioning —
- * supported via the S3 PutBucketVersioning API.
- *
- * Idempotent: re-running just overwrites the existing config. Run with:
+ * Not harmless either: re-running REPLACES the bucket's whole lifecycle
+ * configuration, including a rule the owner set by hand. It was run with:
  *   npx tsx scripts/r2-setup-lifecycle.ts
  */
 import {

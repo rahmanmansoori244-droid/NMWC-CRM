@@ -4,29 +4,51 @@
  * run through its real route and heartbeat wrapper with the database, R2 and the
  * alert channel mocked.
  *
- * N09: after a successful tag (or an object already gone), a failed Attachment
- * delete was caught and counted nowhere. The run answered `r2Errors: 0`, the
- * heartbeat recorded success and no alert went out while every row stayed.
+ * N09: after the storage step, a failed Attachment delete was caught and counted
+ * nowhere. The run answered `r2Errors: 0`, the heartbeat recorded success and no
+ * alert went out while every row stayed.
  *
  * X-OPS-3: the run read ONE unordered page of 200 candidates, and a row whose
  * storage or database step fails stays a candidate. Two hundred rows that kept
  * failing could fill that page every night, and nothing newer was ever reached.
+ *
+ * Owner decision 2026-12-19: the run deletes the FILES for good. "What it must
+ * NOT delete" below is the point of this file: the storage double records every
+ * command it is sent, and each protection has a case that fails without it. The
+ * same cases run on a real database in tests/integration/photo-gc.test.ts.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { NextRequest } from 'next/server';
+import { loadProductionHosts } from '../../scripts/lib/production-hosts.cjs';
 
 type Row = { id: string; r2Key: string; deletedAt: Date | null };
 
 const h = vi.hoisted(() => ({
   rows: [] as Array<{ id: string; r2Key: string; deletedAt: Date | null }>,
-  /** R2 keys whose tag call throws, and what it throws. */
+  /** The objects in the bucket. Only a DeleteObject takes one out. */
+  objects: new Set<string>(),
+  /** Every command the storage client was sent, in order. */
+  commands: [] as Array<{ name: string; input: Record<string, unknown> }>,
+  /** What happened to one photo, in order: lock, slots, delete, purge, commit / rollback. */
+  steps: [] as string[],
+  /** The options each transaction was opened with. */
+  txOptions: [] as Array<{ maxWait?: number; timeout?: number } | undefined>,
+  /** R2 keys whose delete call throws, and what it throws. */
   r2Throws: new Map<string, Error>(),
-  /** Attachment ids whose delete throws, and what it throws. */
+  /** Attachment ids whose row delete throws, and what it throws. */
   deleteThrows: new Map<string, Error>(),
+  /** Attachment ids whose transaction fails at COMMIT, after the file went. */
+  commitThrows: new Set<string>(),
+  /** Attachment ids another transaction holds. */
+  locked: new Set<string>(),
+  /** Live slots that still show a photo: attachment id -> column names. */
+  slots: new Map<string, string[]>(),
+  /** Runs between the page read and the first lock: what a colleague did meanwhile. */
+  meanwhile: null as null | (() => void),
   /** Milliseconds each R2 call takes, on the faked clock. */
   r2Ms: 0,
+  bucket: 'nmwc-photos',
   findMany: vi.fn(),
-  del: vi.fn(),
   send: vi.fn(),
   upsert: vi.fn(),
   runCreate: vi.fn(),
@@ -36,21 +58,50 @@ const h = vi.hoisted(() => ({
 }));
 
 /**
- * Gap 25: the row is deleted by ONE statement that also writes its PurgeSummary
- * row (lib/purge-summary.ts photoPurgeSql). The double reads the attachment id
- * the statement binds, applies the delete through h.del, and answers as the
- * statement does: one row and one summary, or none of either when the row is
- * already gone (P2025 here stands for "nothing left to delete").
+ * The transaction, over `h.rows`. Each statement is answered from what its own
+ * text asks for: a condition the statement no longer carries is not applied, so
+ * taking a protection out of lib/photo-gc.ts lets the photo through here too.
  */
-async function purge(sql: { sql: string; values: unknown[] }) {
-  expect(sql.sql).toContain('DELETE FROM "Attachment"');
-  expect(sql.sql).toContain('INSERT INTO "PurgeSummary"');
-  const id = sql.values.find((v) => typeof v === 'string' && v.startsWith('att')) as string;
+async function transaction(fn: (tx: unknown) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) {
+  h.txOptions.push(options);
+  let dropped: string | null = null;
+  let current = '';
+  const $queryRaw = async (q: { sql: string; values: unknown[] }) => {
+    const id = q.values.find((v) => typeof v === 'string' && v.startsWith('att')) as string;
+    current = id;
+    if (q.sql.includes('DELETE FROM "Attachment"')) {
+      expect(q.sql).toContain('INSERT INTO "PurgeSummary"');
+      h.steps.push(`purge ${id}`);
+      const err = h.deleteThrows.get(id);
+      if (err) throw err;
+      if (!h.rows.some((r) => r.id === id)) return [{ affected: 0, summarised: 0 }];
+      dropped = id;
+      return [{ affected: 1, summarised: 1 }];
+    }
+    if (q.sql.includes('AS slot')) {
+      h.steps.push(`slots ${id}`);
+      return (h.slots.get(id) ?? []).filter((column) => q.sql.includes(`"${column}"`)).map((slot) => ({ slot }));
+    }
+    expect(q.sql).toMatch(/FROM "Attachment"/);
+    const cutoff = new Date(q.values.find((v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v)) as string);
+    let found = h.rows.filter((r) => r.id === id);
+    if (q.sql.includes('"deletedAt" IS NOT NULL')) found = found.filter((r) => r.deletedAt !== null);
+    if (q.sql.includes('"deletedAt" <')) found = found.filter((r) => r.deletedAt !== null && r.deletedAt < cutoff);
+    if (q.sql.includes('FOR UPDATE SKIP LOCKED')) {
+      h.steps.push(`lock ${id}`);
+      found = found.filter((r) => !h.locked.has(r.id));
+    }
+    return found.map((r) => ({ id: r.id, r2Key: r.r2Key }));
+  };
   try {
-    await h.del({ where: { id } });
-    return [{ affected: 1, summarised: 1 }];
+    // Gap 24: the change context each transaction sets first (lib/change-context.ts).
+    const out = await fn({ $executeRaw: async () => 1, $queryRaw });
+    if (h.commitThrows.has(current)) throw Object.assign(new Error('Server has closed the connection.'), { code: 'P1017' });
+    if (dropped) h.rows = h.rows.filter((r) => r.id !== dropped);
+    h.steps.push(`commit ${current}`);
+    return out;
   } catch (err) {
-    if ((err as { code?: string }).code === 'P2025') return [{ affected: 0, summarised: 0 }];
+    h.steps.push(`rollback ${current}`);
     throw err;
   }
 }
@@ -58,18 +109,27 @@ async function purge(sql: { sql: string; values: unknown[] }) {
 vi.mock('@/lib/db', () => ({
   prisma: {
     attachment: { findMany: h.findMany },
-    // Gap 24: the change context each transaction sets first (lib/change-context.ts).
-    $transaction: async (fn: (tx: unknown) => unknown) => fn({ $executeRaw: async () => 1, $queryRaw: purge }),
+    $transaction: transaction,
     cronHeartbeat: { upsert: h.upsert },
     cronRun: { create: h.runCreate },
   },
 }));
-vi.mock('@/lib/r2', () => ({ r2: () => ({ send: h.send }), R2_BUCKET: 'test-bucket' }));
+vi.mock('@/lib/r2', () => ({
+  r2: () => ({ send: h.send }),
+  PRODUCTION_PHOTO_BUCKET: 'nmwc-photos',
+  get R2_BUCKET() {
+    return h.bucket;
+  },
+}));
 vi.mock('@/lib/alert', () => ({ sendAlert: h.alert }));
 vi.mock('@/lib/logger', () => ({ logger: { info: h.info, warn: h.warn, error: vi.fn(), debug: vi.fn() } }));
 
 import { GET } from '@/app/api/cron/photo-gc/route';
 
+/** Production's host marker, from the list the guards read. */
+const MARKER = loadProductionHosts()[0]!;
+const PRODUCTION_URL = `postgresql://nmwc_app@${MARKER}-zz99-pooler.example.test/nmwc?sslmode=require`;
+const UAT_URL = 'postgresql://nmwc_app@ep-other-place-zz99-pooler.example.test/nmwc?sslmode=require';
 const NOW = new Date('2026-10-01T03:00:00.000Z');
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -100,13 +160,39 @@ function findMany(args: {
     );
   }
   out.sort((a, b) => a.deletedAt!.getTime() - b.deletedAt!.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return out.slice(0, args.take).map((r) => ({ ...r }));
+  const page = out.slice(0, args.take).map((r) => ({ ...r }));
+  h.meanwhile?.();
+  h.meanwhile = null;
+  return page;
 }
 
 function row(i: number, daysAgo = 40): Row {
   const id = `att${String(i).padStart(4, '0')}`;
-  return { id, r2Key: `2026/08/01/u1/SHOP/${id}.jpg`, deletedAt: new Date(NOW.getTime() - daysAgo * DAY + i * 1000) };
+  const r2Key = `2026/08/01/u1/SHOP/00000000-0000-4000-8000-${String(i).padStart(12, '0')}.jpg`;
+  return { id, r2Key, deletedAt: new Date(NOW.getTime() - daysAgo * DAY + i * 1000) };
 }
+
+/** Put rows in the database and their files in the bucket. */
+function given(...rows: Row[]) {
+  h.rows = rows;
+  for (const r of rows) h.objects.add(r.r2Key);
+}
+
+/** A finished run's answer: every count is zero unless the case says otherwise. */
+const counts = (over: Record<string, unknown>) => ({
+  deleted: 0,
+  r2Errors: 0,
+  dbErrors: 0,
+  alreadyGone: 0,
+  busy: 0,
+  stillUsed: 0,
+  notPhotoKeys: 0,
+  skipped: 0,
+  scanned: 0,
+  pages: 1,
+  behind: false,
+  ...over,
+});
 
 const named = (name: string, message = name) => Object.assign(new Error(message), { name });
 const prismaError = (code: string, message: string) => Object.assign(new Error(message), { code });
@@ -129,22 +215,33 @@ function recordedOk(): boolean {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
-  process.env.CRON_SECRET = 'photo-gc-test-secret';
+  vi.stubEnv('CRON_SECRET', 'photo-gc-test-secret');
+  // The running production app: its database, its bucket.
+  vi.stubEnv('PRODUCTION_DATABASE_HOST', MARKER);
+  vi.stubEnv('DATABASE_URL', PRODUCTION_URL);
+  vi.stubEnv('VERCEL_ENV', 'production');
+  h.bucket = 'nmwc-photos';
   h.rows = [];
+  h.objects.clear();
+  h.commands = [];
+  h.steps = [];
+  h.txOptions = [];
   h.r2Throws.clear();
   h.deleteThrows.clear();
+  h.commitThrows.clear();
+  h.locked.clear();
+  h.slots.clear();
+  h.meanwhile = null;
   h.r2Ms = 0;
   h.findMany.mockReset().mockImplementation(async (args) => findMany(args));
-  h.send.mockReset().mockImplementation(async (cmd: { input: { Key: string } }) => {
+  h.send.mockReset().mockImplementation(async (cmd: { constructor: { name: string }; input: { Bucket: string; Key: string } }) => {
+    h.commands.push({ name: cmd.constructor.name, input: { ...cmd.input } });
+    h.steps.push(`delete ${h.rows.find((r) => r.r2Key === cmd.input.Key)?.id ?? cmd.input.Key}`);
     if (h.r2Ms) vi.setSystemTime(Date.now() + h.r2Ms);
     const err = h.r2Throws.get(cmd.input.Key);
     if (err) throw err;
-    return {};
-  });
-  h.del.mockReset().mockImplementation(async ({ where: { id } }: { where: { id: string } }) => {
-    const err = h.deleteThrows.get(id);
-    if (err) throw err;
-    h.rows = h.rows.filter((r) => r.id !== id);
+    // As R2: deleting an object that is not there succeeds too.
+    if (cmd.constructor.name === 'DeleteObjectCommand') h.objects.delete(cmd.input.Key);
     return {};
   });
   h.upsert.mockReset().mockResolvedValue({});
@@ -156,11 +253,222 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+describe('it deletes the file, then the row', () => {
+  it('one DeleteObject for the photo, in the photo bucket, and nothing else', async () => {
+    given(row(1));
+    const { status, body } = await run();
+    expect(status).toBe(200);
+    expect(body).toEqual(counts({ deleted: 1, scanned: 1 }));
+    expect(h.commands).toEqual([{ name: 'DeleteObjectCommand', input: { Bucket: 'nmwc-photos', Key: row(1).r2Key } }]);
+    expect(h.objects.size).toBe(0);
+    expect(h.rows).toEqual([]);
+    expect(recordedOk()).toBe(true);
+  });
+
+  it('in this order, in one transaction: lock the row, look for a live slot, delete the file, delete the row', async () => {
+    given(row(1));
+    await run();
+    // The slot check must come after the lock: before it, a photo could be put
+    // back on a customer between the two. The row must go after the file: the
+    // other way round, a failure in between loses the key of a file still there.
+    expect(h.steps).toEqual(['lock att0001', 'slots att0001', 'delete att0001', 'purge att0001', 'commit att0001']);
+  });
+
+  it('the file went but the row stayed: the next run finds it gone and finishes', async () => {
+    given(row(1));
+    h.commitThrows.add('att0001');
+    const first = await run();
+    expect(first.body).toEqual(counts({ dbErrors: 1, scanned: 1 }));
+    expect(h.objects.size).toBe(0);
+    expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
+    expect(recordedOk()).toBe(false);
+
+    h.commitThrows.clear();
+    h.upsert.mockClear();
+    const second = await run();
+    expect(second.body).toEqual(counts({ deleted: 1, scanned: 1 }));
+    expect(h.rows).toEqual([]);
+    expect(recordedOk()).toBe(true);
+  });
+
+  it('the row lock outlives the storage call, whenever in the run it starts', async () => {
+    given(...Array.from({ length: 45 }, (_, i) => row(i + 1)));
+    h.r2Ms = 1000;
+    await run();
+    expect(h.txOptions).toHaveLength(40);
+    h.txOptions.forEach((o, i) => {
+      // Candidate i starts i seconds in; its call is cut off 45 s after the run's start.
+      expect(o!.timeout! - (45_000 - i * 1000), `candidate ${i}`).toBeGreaterThanOrEqual(5_000);
+      // And the whole run still ends inside Vercel's 60 s.
+      expect(i * 1000 + o!.maxWait! + o!.timeout!, `candidate ${i}`).toBeLessThanOrEqual(55_000);
+    });
+  });
+});
+
+// A file once deleted cannot be brought back. Each case here fails when the one
+// protection it names is taken out.
+describe('what it must NOT delete', () => {
+  /** Nothing was sent to the storage, and the file and the row are both still there. */
+  function nothingDeleted(...rows: Row[]) {
+    expect(h.commands).toEqual([]);
+    for (const r of rows) {
+      expect(h.objects.has(r.r2Key), r.id).toBe(true);
+      expect(h.rows.map((x) => x.id)).toContain(r.id);
+    }
+  }
+
+  it('a live photo', async () => {
+    const live = { ...row(1), deletedAt: null };
+    given(live);
+    expect((await run()).body).toEqual(counts({ scanned: 0 }));
+    nothingDeleted(live);
+  });
+
+  it('a photo removed less than 30 days ago, nor one removed exactly 30 days ago', async () => {
+    const recent = row(1, 29);
+    const edge = { ...row(2), deletedAt: new Date(NOW.getTime() - 30 * DAY) };
+    given(recent, edge);
+    expect((await run()).body).toEqual(counts({ scanned: 0 }));
+    nothingDeleted(recent, edge);
+  });
+
+  it('a photo put back between the list and the delete', async () => {
+    given(row(1));
+    h.meanwhile = () => (h.rows = h.rows.map((r) => ({ ...r, deletedAt: null })));
+    expect((await run()).body).toEqual(counts({ alreadyGone: 1, scanned: 1 }));
+    nothingDeleted(row(1));
+    expect(recordedOk()).toBe(true);
+  });
+
+  it('a photo put back and removed again between the list and the delete: its 30 days start again', async () => {
+    given(row(1));
+    h.meanwhile = () => (h.rows = h.rows.map((r) => ({ ...r, deletedAt: NOW })));
+    expect((await run()).body).toEqual(counts({ alreadyGone: 1, scanned: 1 }));
+    nothingDeleted(row(1));
+  });
+
+  it.each([
+    ['a customer’s CR document', 'crPhotoId'],
+    ['a shop-front photo', 'shopPhotoId'],
+    ['a signboard photo', 'signboardPhotoId'],
+    ['the CR document of a request still open', 'crPhotoAttachmentId'],
+    ['the shop-front photo of a request still open', 'shopPhotoAttachmentId'],
+    ['the signboard photo of a request still open', 'signboardPhotoAttachmentId'],
+    ['an extra photo of a request still open', 'extraPhotoAttachmentIds'],
+  ])('a photo still shown as %s: counted and logged, and the rest of the run goes on', async (_label, column) => {
+    given(row(1), row(2));
+    h.slots.set('att0001', [column]);
+    expect((await run()).body).toEqual(counts({ stillUsed: 1, deleted: 1, scanned: 2 }));
+    expect(h.commands.map((c) => c.input.Key)).toEqual([row(2).r2Key]);
+    expect(h.objects.has(row(1).r2Key)).toBe(true);
+    expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
+    expect(h.warn).toHaveBeenCalledWith({ id: 'att0001', slots: [column] }, 'gc.photo_still_used');
+    // An anomaly for a person, not a failed run: it would be red every night.
+    expect(recordedOk()).toBe(true);
+  });
+
+  it.each([
+    ['a ledger seal', `seals/v1/${'a'.repeat(64)}/1.json`],
+    ['anything under seals/', 'seals/2026/08/01/u1/SHOP/00000000-0000-4000-8000-000000000001.jpg'],
+    ['a key with the photo shape inside another path', '2026/08/01/u1/SHOP/00000000-0000-4000-8000-000000000001.jpg/../../seals/v1/x/1.json'],
+    ['an empty key', ''],
+    ['a key no presign made', 'synthetic/abc.jpg'],
+  ])('%s, if a row ever named it', async (_label, r2Key) => {
+    const odd = { ...row(1), r2Key };
+    given(odd);
+    expect((await run()).body).toEqual(counts({ notPhotoKeys: 1, scanned: 1 }));
+    nothingDeleted(odd);
+    expect(h.warn).toHaveBeenCalledWith({ id: 'att0001', key: r2Key }, 'gc.not_a_photo_key');
+  });
+
+  it('a photo another run is deleting at that moment: left to it, with no wait and no failure', async () => {
+    given(row(1), row(2));
+    h.locked.add('att0001');
+    expect((await run()).body).toEqual(counts({ busy: 1, deleted: 1, scanned: 2 }));
+    expect(h.commands.map((c) => c.input.Key)).toEqual([row(2).r2Key]);
+    expect(recordedOk()).toBe(true);
+  });
+
+  it('a photo another run has just deleted: done, and the storage is not asked again', async () => {
+    given(row(1));
+    h.meanwhile = () => (h.rows = []);
+    expect((await run()).body).toEqual(counts({ alreadyGone: 1, scanned: 1 }));
+    expect(h.commands).toEqual([]);
+    expect(recordedOk()).toBe(true);
+    expect(h.alert).not.toHaveBeenCalled();
+  });
+});
+
+describe('whose files are they: UAT and production share one bucket', () => {
+  /** Nothing deleted and nothing even read; the files and rows are untouched. */
+  function untouched() {
+    expect(h.commands).toEqual([]);
+    expect(h.findMany).not.toHaveBeenCalled();
+    expect(h.steps).toEqual([]);
+    expect(h.objects.size).toBe(1);
+    expect(h.rows).toHaveLength(1);
+  }
+
+  it('a UAT database on production’s bucket: skipped, recorded as a healthy run that says why, no alert', async () => {
+    vi.stubEnv('DATABASE_URL', UAT_URL);
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    given(row(1));
+    const { status, body } = await run();
+    expect(status).toBe(200);
+    expect(body).toEqual({ ran: false, reason: 'not-production', deleted: 0, r2Errors: 0, dbErrors: 0 });
+    untouched();
+    expect(recordedOk()).toBe(true);
+    // The heartbeat keeps the reason as its detail, and the run counts as no failure.
+    const beat = h.upsert.mock.calls[0]![0] as { update: { lastDetail: unknown } };
+    expect(beat.update.lastDetail).toEqual(body);
+    expect(h.runCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ key: 'photo-gc', ok: true }) });
+    expect(h.alert).not.toHaveBeenCalled();
+  });
+
+  it('a UAT database with a bucket of its own: it deletes there', async () => {
+    vi.stubEnv('DATABASE_URL', UAT_URL);
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    h.bucket = 'nmwc-photos-uat';
+    given(row(1));
+    expect((await run()).body).toEqual(counts({ deleted: 1, scanned: 1 }));
+    expect(h.commands.map((c) => c.input.Bucket)).toEqual(['nmwc-photos-uat']);
+  });
+
+  // What does not add up is a FAILED run: skipped, it would be green every night
+  // while nothing was ever deleted, which is how the tagging went unnoticed.
+  it.each<[string, () => void]>([
+    ['the production deployment on a database that is not the listed one (a restore moved it, the list is stale)', () => vi.stubEnv('DATABASE_URL', UAT_URL)],
+    ['a build that does not know the production host', () => vi.stubEnv('PRODUCTION_DATABASE_HOST', '')],
+    ['an address that cannot be read', () => vi.stubEnv('DATABASE_URL', 'not an address')],
+    ['production’s database with another bucket', () => (h.bucket = 'nmwc-photo')],
+  ])('%s: refused, red, and somebody is told', async (_label, arrange) => {
+    arrange();
+    given(row(1));
+    const { status, body } = await run();
+    expect(status).toBe(500);
+    expect(body).toEqual({ error: 'CRON_FAILED', key: 'photo-gc' });
+    untouched();
+    expect(recordedOk()).toBe(false);
+    const beat = h.upsert.mock.calls[0]![0] as { update: { lastError: string } };
+    expect(beat.update.lastError).toMatch(/^photo clean-up refused, nothing was deleted: /);
+    expect(h.alert).toHaveBeenCalledTimes(1);
+  });
+
+  it('a caller without the bearer reaches none of it', async () => {
+    given(row(1));
+    const res = await GET({ headers: new Headers() } as unknown as NextRequest);
+    expect(res.status).toBe(401);
+    untouched();
+    expect(h.upsert).not.toHaveBeenCalled();
+  });
 });
 
 describe('N09: a failed database step is a failed run', () => {
-  it('tag succeeds, the row delete throws: counted, reported, and the heartbeat goes red with an alert', async () => {
-    h.rows = [row(1)];
+  it('the file goes, the row delete throws: counted, reported, and the heartbeat goes red with an alert', async () => {
+    given(row(1));
     h.deleteThrows.set('att0001', prismaError('P1001', "Can't reach database server"));
     const { status, body } = await run();
     expect(status).toBe(200);
@@ -182,58 +490,46 @@ describe('N09: a failed database step is a failed run', () => {
     expect(recordedOk()).toBe(false);
   });
 
-  it('a row an overlapping run already deleted (P2025) is done, not a failure', async () => {
-    h.rows = [row(1)];
-    h.deleteThrows.set('att0001', prismaError('P2025', 'No record was found for a delete.'));
-    const { body } = await run();
-    expect(body).toMatchObject({ deleted: 0, r2Errors: 0, dbErrors: 0, alreadyGone: 1 });
-    expect(recordedOk()).toBe(true);
-    expect(h.alert).not.toHaveBeenCalled();
-  });
-
   it('a mixed batch is counted exactly', async () => {
-    h.rows = [1, 2, 3, 4, 5].map((i) => row(i));
+    given(...[1, 2, 3, 4, 5, 6, 7].map((i) => row(i)));
     h.r2Throws.set(row(2).r2Key, named('NotFound', 'UnknownError 404')); // gone: safe to drop
     h.r2Throws.set(row(3).r2Key, named('SlowDown', 'Please reduce your request rate.')); // transient: keep
     h.deleteThrows.set('att0004', prismaError('P1017', 'Server has closed the connection.'));
-    h.deleteThrows.set('att0005', prismaError('P2025', 'No record was found for a delete.'));
+    h.locked.add('att0005');
+    h.slots.set('att0006', ['crPhotoId']);
+    h.rows[6]!.r2Key = 'seals/v1/x/7.json';
     const { body } = await run();
-    expect(body).toEqual({ deleted: 2, r2Errors: 1, dbErrors: 1, alreadyGone: 1, skipped: 1, scanned: 5, pages: 1, behind: false });
+    expect(body).toEqual(
+      counts({ deleted: 2, r2Errors: 1, dbErrors: 1, busy: 1, stillUsed: 1, notPhotoKeys: 1, skipped: 1, scanned: 7 })
+    );
     expect(recordedOk()).toBe(false);
-    expect(h.rows.map((r) => r.id)).toEqual(['att0003', 'att0004', 'att0005']);
+    expect(h.rows.map((r) => r.id)).toEqual(['att0003', 'att0004', 'att0005', 'att0006', 'att0007']);
   });
 
   it('a clean run is green', async () => {
-    h.rows = [1, 2, 3].map((i) => row(i));
+    given(...[1, 2, 3].map((i) => row(i)));
     const { body } = await run();
-    expect(body).toEqual({ deleted: 3, r2Errors: 0, dbErrors: 0, alreadyGone: 0, skipped: 0, scanned: 3, pages: 1, behind: false });
+    expect(body).toEqual(counts({ deleted: 3, scanned: 3 }));
     expect(recordedOk()).toBe(true);
-  });
-
-  it('a row inside the 30-day grace is not touched', async () => {
-    h.rows = [row(1, 29), row(2, 31)];
-    const { body } = await run();
-    expect(body).toMatchObject({ deleted: 1, scanned: 1 });
-    expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
   });
 });
 
 // Post-merge review (2026-09-29): "object already gone" was a substring test on
 // the error's name and message, and "NotFound" matched inside "ENOTFOUND". A
 // night on which DNS could not find R2 deleted every row it reached — each object
-// left with no row and no tag — and, every call failing that way, was green.
+// left with no row — and, every call failing that way, was green.
 describe('only R2 itself can say an object is gone', () => {
   /** What @aws-sdk/client-s3 throws when the R2 host does not resolve. */
   const dnsFailure = (code: string, verb = 'getaddrinfo') =>
     Object.assign(new Error(`${verb} ${code} x.r2.cloudflarestorage.com`), { code, $metadata: { attempts: 2 } });
 
   it('getaddrinfo ENOTFOUND keeps the row, counts an R2 error, and the heartbeat is not a success', async () => {
-    h.rows = [row(1), row(2)];
+    given(row(1), row(2));
     for (const r of h.rows) h.r2Throws.set(r.r2Key, dnsFailure('ENOTFOUND'));
     const { status, body } = await run();
     expect(status).toBe(200);
     expect(body).toMatchObject({ deleted: 0, r2Errors: 2, skipped: 2, scanned: 2 });
-    expect(h.del).not.toHaveBeenCalled();
+    expect(h.steps.filter((s) => s.startsWith('purge'))).toEqual([]);
     expect(h.rows.map((r) => r.id)).toEqual(['att0001', 'att0002']);
     expect(recordedOk()).toBe(false);
     expect(h.alert).toHaveBeenCalledTimes(1);
@@ -244,14 +540,17 @@ describe('only R2 itself can say an object is gone', () => {
     ['ECONNRESET', dnsFailure('ECONNRESET', 'read')],
     ['a request timeout', Object.assign(new Error('Request timed out'), { name: 'TimeoutError' })],
     ['the deadline abort', Object.assign(new Error('Request aborted'), { name: 'AbortError' })],
+    ['a refused permission', Object.assign(new Error('Access Denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } })],
+    ['a throttle', Object.assign(new Error('Please reduce your request rate.'), { name: 'SlowDown', $metadata: { httpStatusCode: 503 } })],
     ['a message that only mentions NoSuchKey or 404', new Error('proxy said NoSuchKey after 404 ms')],
     ['a 404 that names the bucket, not the object', Object.assign(new Error('The specified bucket does not exist.'), { name: 'NoSuchBucket', $metadata: { httpStatusCode: 404 } })],
   ])('%s keeps the row', async (_label, err) => {
-    h.rows = [row(1)];
+    given(row(1));
     h.r2Throws.set(row(1).r2Key, err);
     const { body } = await run();
-    expect(body).toMatchObject({ deleted: 0, r2Errors: 1, skipped: 1 });
-    expect(h.del).not.toHaveBeenCalled();
+    expect(body).toMatchObject({ deleted: 0, r2Errors: 1, dbErrors: 0, skipped: 1 });
+    expect(h.steps).toEqual(['lock att0001', 'slots att0001', 'delete att0001', 'rollback att0001']);
+    expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
     expect(recordedOk()).toBe(false);
   });
 
@@ -275,7 +574,7 @@ describe('X-OPS-3: rows that keep failing cannot starve the rest', () => {
     h.rows = Array.from({ length: 250 }, (_, i) => row(i + 1));
     for (const r of h.rows.slice(0, 200)) h.r2Throws.set(r.r2Key, named('AccessDenied', 'Access Denied'));
     const { body } = await run();
-    expect(body).toEqual({ deleted: 50, r2Errors: 200, dbErrors: 0, alreadyGone: 0, skipped: 200, scanned: 250, pages: 2, behind: false });
+    expect(body).toEqual(counts({ deleted: 50, r2Errors: 200, skipped: 200, scanned: 250, pages: 2 }));
     expect(h.rows).toHaveLength(200);
     expect(h.rows.every((r) => h.r2Throws.has(r.r2Key))).toBe(true);
     // The second page started AFTER the failing rows, not at them.
@@ -286,7 +585,7 @@ describe('X-OPS-3: rows that keep failing cannot starve the rest', () => {
 
   it('stops cleanly when the time budget is spent, says it is behind, and still records the run', async () => {
     h.rows = Array.from({ length: 100 }, (_, i) => row(i + 1));
-    h.r2Ms = 1000; // each tag call takes a second on the faked clock
+    h.r2Ms = 1000; // each delete takes a second on the faked clock
     const { status, body } = await run();
     expect(status).toBe(200);
     // The budget is 40 s: forty calls, then the run stops before the forty-first.
@@ -294,6 +593,21 @@ describe('X-OPS-3: rows that keep failing cannot starve the rest', () => {
     expect(h.rows).toHaveLength(60);
     // Behind is not broken: the next run carries on from the oldest.
     expect(recordedOk()).toBe(true);
+  });
+
+  it('the first nights: a backlog of 100 is done in three runs, oldest first, each photo once', async () => {
+    h.rows = Array.from({ length: 100 }, (_, i) => row(i + 1));
+    const keys = h.rows.map((r) => r.r2Key);
+    h.r2Ms = 1000;
+    const nights: Array<[unknown, unknown]> = [];
+    for (let night = 0; night < 3; night++) {
+      vi.setSystemTime(new Date(NOW.getTime() + night * DAY));
+      const { body } = await run();
+      nights.push([body.deleted, body.behind]);
+    }
+    expect(nights).toEqual([[40, true], [40, true], [20, false]]);
+    expect(h.commands.map((c) => c.input.Key)).toEqual(keys);
+    expect(h.rows).toEqual([]);
   });
 
   it('pages through more than one full page when every row succeeds', async () => {
@@ -304,7 +618,7 @@ describe('X-OPS-3: rows that keep failing cannot starve the rest', () => {
   });
 });
 
-describe('a tag call that R2 accepts and never answers (review of the recheck fixes, 2026-09-28)', () => {
+describe('a call that R2 accepts and never answers (review of the recheck fixes, 2026-09-28)', () => {
   it('started 1 ms inside the budget, it is cut off at 45 s: the run returns, records a red heartbeat and alerts', async () => {
     // The route's own abort timer has to run on the faked clock too. (A second
     // useFakeTimers while beforeEach's is installed changes nothing: reinstall.)
@@ -345,7 +659,7 @@ describe('a tag call that R2 accepts and never answers (review of the recheck fi
     expect(body).toMatchObject({ deleted: 1, r2Errors: 1, skipped: 1, scanned: 2, behind: true });
     expect(recordedOk()).toBe(false);
     expect(h.alert).toHaveBeenCalledTimes(1);
-    // The row whose tag was cut off stays for the next night, and so does the one never reached.
+    // The row whose call was cut off stays for the next night, and so does the one never reached.
     expect(h.rows.map((r) => r.id)).toEqual(['att0002', 'att0003']);
   });
 });

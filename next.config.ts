@@ -1,5 +1,6 @@
 import type { NextConfig } from 'next';
 import { buildCsp } from './lib/csp';
+import { loadProductionHosts } from './scripts/lib/production-hosts.cjs';
 
 
 // QA-016 / QA-053 / QA-054: tightened security headers, plus Cross-Origin-*
@@ -33,6 +34,13 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_SENTRY_ENV: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? "development",
     NEXT_PUBLIC_SENTRY_RELEASE: process.env.VERCEL_GIT_COMMIT_SHA ?? "",
+    // Which database is production NOW: the first line of config/production-hosts.txt,
+    // the one list every guard reads, written into the build so the running app knows
+    // it too (lib/photo-gc.ts databaseIdentity: the nightly photo clean-up deletes
+    // files for good, and only on production's word). Not a setting: a Vercel variable
+    // of this name is overridden here. A list that cannot be read throws, which stops
+    // the build at its first step (`next typegen`), before anything is migrated.
+    PRODUCTION_DATABASE_HOST: loadProductionHosts()[0]!,
   },
   // DG-06: which directories are linted is no longer set here. Next 16 removed
   // `next lint`, the build's own lint pass and this file's `eslint.dirs` option;
