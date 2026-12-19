@@ -40,7 +40,7 @@ type Att = {
 
 const h = vi.hoisted(() => ({
   atts: [] as Att[],
-  other: null as null | { submittedById: string; state: string; submittedAt: Date | null; updatedAt: Date },
+  other: null as null | { submittedById: string; process: string; state: string; submittedAt: Date | null; updatedAt: Date },
   tx: vi.fn(),
 }));
 
@@ -134,8 +134,8 @@ describe("a photo already on a customer's record is refused beside its slot, wit
 });
 
 describe('a photo on another request of his is refused beside its slot, by what became of that request', () => {
-  const claimed = (state: string) => {
-    h.other = { submittedById: ME, state, submittedAt: new Date('2026-10-08T06:00:00Z'), updatedAt: new Date('2026-10-08T06:00:00Z') };
+  const claimed = (state: string, process = 'CREATE') => {
+    h.other = { submittedById: ME, process, state, submittedAt: new Date('2026-10-08T06:00:00Z'), updatedAt: new Date('2026-10-08T06:00:00Z') };
     return refusedWith(ids.shop, { editId: 'ckotherreq0000otherreqothe' });
   };
 
@@ -163,8 +163,17 @@ describe('a photo on another request of his is refused beside its slot, by what 
     expect(res.message).toMatch(/^This request already arrived at /);
   });
 
+  // One ID card can serve two shops of one owner (review, 2026-12-19): he sent the
+  // picture as a renewed paper of the first shop while the second one's form was open.
+  // Nothing of this form went anywhere, so it must never read as if it had arrived.
+  it.each(['SUBMITTED', 'NEEDS_CORRECTION'])('on a renewed paper of his (%s): take it again, never "already arrived"', async (state) => {
+    const res = await claimed(state, 'UPDATE');
+    expect(res.code).toBe('VALIDATION_FAILED');
+    expect(res.fields).toEqual({ 'branch.0.shopPhoto': 'This shop front photo is on another request. Take it again.' });
+  });
+
   it("another salesman's request: said beside the slot", async () => {
-    h.other = { submittedById: 'u-else', state: 'SUBMITTED', submittedAt: null, updatedAt: new Date() };
+    h.other = { submittedById: 'u-else', process: 'CREATE', state: 'SUBMITTED', submittedAt: null, updatedAt: new Date() };
     const res = await refusedWith(ids.sign, { editId: 'ckotherreq0000otherreqothe' });
     expect(res.fields).toEqual({ 'branch.0.signboardPhoto': 'This signboard photo is on another request. Take it again.' });
   });

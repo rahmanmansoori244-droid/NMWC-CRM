@@ -78,7 +78,8 @@ export function colleagueDecidedMessage(
 const STATE_WORDS: Record<EditState, string> = {
   APPROVED: 'it has already been approved',
   REJECTED: 'it has already been turned down or closed',
-  NEEDS_CORRECTION: 'it has been sent back to the salesman to correct',
+  // Its sender: a Manager's own renewed paper is sent back to him (owner decisions 2026-12-19).
+  NEEDS_CORRECTION: 'it has been sent back to its sender to correct',
   DRAFT: 'it is with the salesman and has not been sent',
   SUBMITTED: 'it is waiting at another step',
 };

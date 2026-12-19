@@ -106,6 +106,7 @@ import {
   stepDeadline,
   resolveRejectTarget,
   isSignedFormStep,
+  renewedPaperStepName,
   stepName,
   type ApprovalStep,
 } from '@/lib/approval-chains';
@@ -137,7 +138,11 @@ import { finalizeCreateInTx, assertFinalizable, temixCodeTakenError } from '@/li
 import { normalizeTemixCode, temixCodeProblem, temixCodeRefusal } from '@/lib/temix-code';
 import { salesmanSubmitGate } from '@/lib/submit-gate';
 import { PRINT_REQUEST_TITLE } from '@/lib/print';
-import { openReturnedIds, RETURNED_CLEARED_REASON } from '@/lib/returned-work';
+import {
+  openReturnedIds,
+  RETURNED_CLEARED_BY_SENDER_REASON,
+  RETURNED_CLEARED_REASON,
+} from '@/lib/returned-work';
 import {
   RENEWED_PAPER_BULK_REFUSED_MESSAGE,
   carriesRenewedPaper,
@@ -1426,7 +1431,7 @@ async function clearReturnedEditCore(input: { editId: string }): Promise<{ editI
       action: 'UPDATE',
       entityType: 'CustomerEdit',
       entityId: editId,
-      reason: RETURNED_CLEARED_REASON,
+      reason: me.role === Role.SALESMAN ? RETURNED_CLEARED_REASON : RETURNED_CLEARED_BY_SENDER_REASON,
       after: { state: EditState.NEEDS_CORRECTION, cleared: true } as Prisma.InputJsonValue,
     });
     if (isPaper) {
@@ -1982,10 +1987,12 @@ async function approveEditCore(formData: FormData) {
             editId,
             customerId: edit.customerId ?? undefined,
           });
+          // To the sender of a renewed paper the first step is the Manager's, as on his own pages.
+          const toSender = carriesRenewedPaper(edit.attachmentChanges) ? renewedPaperStepName : stepName;
           await notifyUsers(tx, [edit.submittedById], {
             kind: 'EDIT_STAGE_ADVANCED',
             title: 'Request advanced',
-            body: `${requestName} — approved at the ${stepName(step)} step; now with the ${stepName(nextStep)}.`,
+            body: `${requestName} — approved at the ${toSender(step)} step; now with the ${toSender(nextStep)}.`,
             editId,
             customerId: edit.customerId ?? undefined,
           });

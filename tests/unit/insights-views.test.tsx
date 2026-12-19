@@ -167,7 +167,7 @@ describe('What stands out', () => {
     const text = items.map((i) => i.text).join(' | ');
     expect(text).toMatch(/12 new customers created in the field in the last 30 days, up 20% on the period before\. 3 of them on credit\./);
     expect(text).toMatch(/Approved updates reached 25% of the customers in view \(50 of 200\)/);
-    expect(text).toMatch(/2 routes with customers had no approved field request in the last 30 days; 1 of them has no salesman assigned/);
+    expect(text).toMatch(/2 routes with customers had no approved new-customer or update request in the last 30 days; 1 of them has no salesman assigned/);
     expect(text).toMatch(/the most in Alpha \(80, 80% of its open branches\)/);
     expect(text).toMatch(/30 open branches have no visit day \(17%\)/);
     expect(text).toMatch(/Half of the branches located on the map sit in 2 squares/);
@@ -188,7 +188,7 @@ describe('What stands out', () => {
         : data.updated,
     };
     const text = highlights(shared, 'in the last 30 days', 'compare').map((i) => i.text).join(' | ');
-    expect(text).toMatch(/2 routes with customers had no approved field request in the last 30 days/);
+    expect(text).toMatch(/2 routes with customers had no approved new-customer or update request in the last 30 days/);
   });
 
   it('says how much of what it reads loaded', () => {

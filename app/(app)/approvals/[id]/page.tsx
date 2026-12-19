@@ -1334,6 +1334,10 @@ function PaperRow({
   mode: PhotoMode;
 }) {
   const heading = 'mb-1.5 text-[10px] font-semibold uppercase tracking-wide';
+  // What the request did stays true when a newer paper has taken its pages' place since:
+  // "Put on file (2)" over the line that says where they went. While it waits, the
+  // number is of the pages to look at.
+  const pages = stage === 'waiting' ? sent.length : sent.length + gone;
   const pagesWere = gone === 1 ? '1 page was' : `${gone} pages were`;
   const pagesAre = gone === 1 ? '1 page is' : `${gone} pages are`;
   return (
@@ -1353,7 +1357,7 @@ function PaperRow({
       )}
       <div className="rounded-md bg-emerald-50 px-2 py-1.5 text-emerald-700 ring-1 ring-emerald-200">
         <div className={heading}>
-          {`${stage === 'waiting' ? 'New' : stage === 'filed' ? 'Put on file' : 'Sent'} (${sent.length})`}
+          {`${stage === 'waiting' ? 'New' : stage === 'filed' ? 'Put on file' : 'Sent'} (${pages})`}
         </div>
         <Thumbnails
           ids={sent}

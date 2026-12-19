@@ -17,6 +17,7 @@ import { Role } from '@prisma/client';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { canEditCustomer, loadScope } from '@/lib/access';
+import { renewedPaperStepName } from '@/lib/approval-chains';
 import { CREDIT_DOCUMENT_KINDS } from '@/lib/credit-documents';
 import { fieldLabel } from '@/lib/edit-values';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
@@ -164,7 +165,9 @@ export default async function RenewPapersPage({
   // The one he asked for, else the latest. The others are a link each.
   const returned = waiting.find((e) => e.id === asked) ?? waiting[0] ?? null;
   const others = waiting.filter((e) => e !== returned);
-  const sentBack = returned ? sentBackTrail(returned, returned.steps) : null;
+  const sentBack = returned
+    ? sentBackTrail(returned, returned.steps, renewedPaperStepName)
+    : null;
 
   // Words and no form: whatever he took here would be refused.
   const blocked = !onCredit

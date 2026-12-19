@@ -104,7 +104,7 @@ vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 
 import { clearReturnedEditAction, submitEditAction } from '@/services/edits';
 import { renewedPaperEntries } from '@/lib/renewed-papers';
-import { RETURNED_CLEARED_REASON } from '@/lib/returned-work';
+import { RETURNED_CLEARED_BY_SENDER_REASON, RETURNED_CLEARED_REASON } from '@/lib/returned-work';
 
 // cuids, as the schema requires.
 const CUST = 'ckcustomer0000000000000001';
@@ -1169,6 +1169,20 @@ describe('launch fix (review) — he clears a sent-back request he has nothing t
         ['SOFT_DELETE', 'p1', 'page of a sent-back renewed paper that its sender cleared'],
         ['SOFT_DELETE', 'p2', 'page of a sent-back renewed paper that its sender cleared'],
       ]);
+    });
+
+    it('a Manager’s own: the permanent record does not say that a salesman cleared it', async () => {
+      h.user = { id: 'u-sales', role: 'MANAGER', username: 'mgr' };
+      db.customerEdit.findUnique.mockResolvedValue(paper());
+      waiting(['e-returned']);
+      expect(await clear()).toEqual({ ok: true, data: { editId: 'e-returned' } });
+      expect(audit.writeAudit.mock.calls[0]![2]).toMatchObject({
+        entityId: 'e-returned',
+        reason: RETURNED_CLEARED_BY_SENDER_REASON,
+      });
+      // Either of the two takes it off the lists.
+      const asked = tx.$queryRaw.mock.calls.map((c: unknown[]) => sqlOf(c)).find((q) => q.text.includes('"AuditLog" a'))!;
+      expect(asked.values).toEqual(expect.arrayContaining([RETURNED_CLEARED_REASON, RETURNED_CLEARED_BY_SENDER_REASON]));
     });
 
     it('one he sent again in the meantime keeps them: nothing is written', async () => {

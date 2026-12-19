@@ -496,7 +496,9 @@ describe('a paper that was sent back', () => {
     expect(h.returnedAsked).toEqual([['u-sales', { customerId: 'c1', papersOnly: true }]]);
     const said = screen.getByText(/^Sent back to you by Manager Muna, /).parentElement!;
     expect(said.textContent).toContain('The second page is not readable.');
-    expect(screen.getByText('At the Supervisor step.')).toBeTruthy();
+    // The Manager holds the first step; there is no Supervisor for him to look for.
+    expect(screen.getByText('At the Manager step.')).toBeTruthy();
+    expect(screen.queryByText(/Supervisor/)).toBeNull();
     expect(screen.getByText("Still to send: Owner's ID card and Tax card.")).toBeTruthy();
     expect(screen.queryByText(/^Already sent again/)).toBeNull();
     expect(

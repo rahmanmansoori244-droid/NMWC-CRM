@@ -194,7 +194,8 @@ describe('notPendingMessage: where a request stands, never its enum', () => {
 
   it('says what happened in each case', () => {
     expect(notPendingMessage('APPROVED')).toContain('it has already been approved');
-    expect(notPendingMessage('NEEDS_CORRECTION')).toContain('sent back to the salesman to correct');
+    // Not "the salesman": a Manager's own renewed paper is sent back to him.
+    expect(notPendingMessage('NEEDS_CORRECTION')).toContain('sent back to its sender to correct');
     expect(notPendingMessage('REJECTED')).toContain('turned down or closed');
     expect(notPendingMessage('SOMETHING_NEW')).toContain('it is not waiting for a decision');
   });

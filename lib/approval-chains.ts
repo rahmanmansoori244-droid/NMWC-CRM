@@ -372,6 +372,17 @@ export function renewedPaperChain(role: 'SALESMAN' | 'MANAGER'): ApprovalStep[] 
 }
 
 /**
+ * What a step of that chain is called to the one who SENT the paper: "Manager",
+ * then "Accountant", as the owner named them. stepName says "Supervisor" for the
+ * first, and there are no Supervisor accounts: he would look for a person who does
+ * not exist. Every other request, and the approvers' own pages, keep stepName.
+ */
+export function renewedPaperStepName(step: Parameters<typeof stepName>[0]): string {
+  const name = stepName(step);
+  return name === STEP_NAMES.SUPERVISOR ? stepName(Role.MANAGER) : name;
+}
+
+/**
  * Read the frozen chain JSON off a CustomerEdit, in either stored form. Nothing
  * stored (null), or the bare array empty, reads as the single-Supervisor chain:
  * the pre-Phase-1b default, also the migration backfill value, so a legacy row

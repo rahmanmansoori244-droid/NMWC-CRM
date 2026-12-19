@@ -221,6 +221,18 @@ const sentBack = (over: Row = {}): Row => ({
   ...over,
 });
 
+/** Sent back at the first step, which a Manager holds. */
+const byTheManager = (over: Row = {}): Row => {
+  const back = sentBack(over);
+  return {
+    ...back,
+    reviewedBy: { fullName: 'Manager Muna' },
+    steps: [
+      { ...(back.steps as Row[])[0], stepIndex: 0, role: 'SUPERVISOR', actor: { fullName: 'Manager Muna' } },
+    ],
+  };
+};
+
 const as = (role: string, id = role === 'SALESMAN' ? 'u-sales' : 'u-mgr') => {
   h.user = { id, role, username: id };
 };
@@ -500,6 +512,17 @@ describe('Needs correction', () => {
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
   });
 
+  it('sent back at the first step: the Manager’s to the sender of a paper, the Supervisor’s as ever on a change', async () => {
+    h.returned = [
+      request(byTheManager({ id: 'e-back', attachmentChanges: TWO_PAPERS })),
+      change(byTheManager({ id: 'e-upd' })),
+    ];
+    await rejected();
+    expect(within(card('Al Noor Trading')).getByText('At the Manager step')).toBeTruthy();
+    expect(card('Al Noor Trading').textContent).not.toMatch(/Supervisor/);
+    expect(within(card('Bahja Stores')).getByText('At the Supervisor step')).toBeTruthy();
+  });
+
   it('one that was sent again in part says what is left of it, and what is on its way', async () => {
     h.returned = [request(sentBack({ id: 'e-back', attachmentChanges: THREE_PAPERS }))];
     h.toSend = { 'e-back': ['ID_CARD', 'TAX_CARD'] };
@@ -574,6 +597,15 @@ describe('the customer’s page', () => {
       expect(screen.queryByText(/Your changes were sent back/)).toBeNull();
     }
   );
+
+  it('sent back by the Manager: his step is called so', async () => {
+    as('SALESMAN');
+    h.returned = [request(byTheManager({ id: 'e-back' }))];
+    await profile();
+    const said = screen.getByText(/^Your renewed paper was sent back by Manager Muna, /).closest('div')!;
+    expect(said.textContent).toContain('At the Manager step.');
+    expect(said.textContent).not.toMatch(/Supervisor/);
+  });
 
   it('several papers sent back: a banner for each, latest first, with what each still waits for', async () => {
     h.returned = [

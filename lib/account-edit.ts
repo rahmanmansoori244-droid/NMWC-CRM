@@ -289,6 +289,10 @@ export function revokesSessions(before: EditableAccount, after: EditableAccount)
  *
  * A leaver (disabled) sends nothing again; his drafts and sent-back requests no
  * longer hold the shop or the CR number for anyone (lib/create-guards.ts).
+ *
+ * Given a role with no route he sends nothing again either, with one exception: a
+ * Manager sends renewed credit papers himself (owner decisions 2026-12-19), so the
+ * ones sent back to him stay his work, on his Work page.
  */
 export function routeMoveNotes(p: {
   who: string;
@@ -301,6 +305,8 @@ export function routeMoveNotes(p: {
   inReviewCreates?: { count: number; routes: string[] };
   /** Sent back to him and still waiting on him, not counting withdrawn ones. */
   sentBack: number;
+  /** Of those, the renewed papers of one who becomes a Manager with this change. */
+  sentBackPapersOfManager?: number;
   /** New-customer requests withdrawn with this change. */
   withdrawn?: number;
   /** The routes those withdrawn requests were started on (may differ from fromRoute for a salesman moved twice). */
@@ -318,11 +324,18 @@ export function routeMoveNotes(p: {
       }`
     );
   }
-  if (p.sentBack > 0) {
+  const papers = p.sentBackPapersOfManager ?? 0;
+  const sentBack = p.sentBack - papers;
+  if (papers > 0) {
+    notes.push(
+      `${p.who} has ${papers} renewed credit paper request(s) sent back to him. As a Manager he finds them on Work: he can send one again if the customer is in his region, or clear it.`
+    );
+  }
+  if (sentBack > 0) {
     notes.push(
       p.leaver
-        ? `${p.who} has ${p.sentBack} request(s) sent back to him, which nobody will send again: the new salesman of ${p.fromRoute} sends fresh ones.`
-        : `${p.who} has ${p.sentBack} request(s) sent back to him. One on a customer of route ${p.fromRoute} cannot be sent again from his new route: he clears it on Needs correction, and the salesman of ${p.fromRoute} sends a fresh one.`
+        ? `${p.who} has ${sentBack} request(s) sent back to him, which nobody will send again: the new salesman of ${p.fromRoute} sends fresh ones.`
+        : `${p.who} has ${sentBack} request(s) sent back to him. One on a customer of route ${p.fromRoute} cannot be sent again from his new route: he clears it on Needs correction, and the salesman of ${p.fromRoute} sends a fresh one.`
     );
   }
   if (p.withdrawn) {

@@ -748,6 +748,10 @@ describe.skipIf(!ENABLED)('renewed credit papers: deciding one', () => {
     const advanced = await told(r, () => approve(w.manager, r));
     expect(to(advanced, 'Approval waiting on you')).toEqual([who.accountant, who.accountant2].sort());
     expect(to(advanced, 'Request advanced')).toEqual([w.salesman]);
+    // To its sender the first step is the Manager's: there are no Supervisor accounts.
+    expect(advanced.find((x) => x.title === 'Request advanced')!.body).toContain(
+      'approved at the Manager step; now with the Accountant.'
+    );
     expect(advanced).toHaveLength(3);
     for (const note of advanced) expect(note).toMatchObject({ kind: 'EDIT_STAGE_ADVANCED', ...about });
 

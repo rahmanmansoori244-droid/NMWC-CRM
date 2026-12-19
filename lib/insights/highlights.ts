@@ -95,7 +95,7 @@ export function highlights(data: Insights, periodPhrase: string, comparison: Com
       const unowned = idle.filter((r) => !r.route.hasOwner).length;
       out.push({
         key: 'idle',
-        text: `${fmt(idle.length)} route${idle.length === 1 ? '' : 's'} with customers had no approved field request ${periodPhrase}${
+        text: `${fmt(idle.length)} route${idle.length === 1 ? '' : 's'} with customers had no approved new-customer or update request ${periodPhrase}${
           unowned > 0 ? `; ${fmt(unowned)} of them ha${unowned === 1 ? 's' : 've'} no salesman assigned` : ''
         }.`,
       });

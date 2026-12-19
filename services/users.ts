@@ -1426,7 +1426,7 @@ async function updateUserAccountCore(formData: FormData): Promise<AccountEditRes
     // One withdrawn at the signed-application step was in review too: it is
     // counted as withdrawn, not as staying with the approvers.
     const notWithdrawn = { id: { notIn: [...withdrawn] } };
-    const [inReview, inReviewCreates, sentBackIds] = await Promise.all([
+    const [inReview, inReviewCreates, sentBackIds, sentBackPapers] = await Promise.all([
       prisma.customerEdit.count({
         where: { submittedById: target.id, state: EditState.SUBMITTED, ...notWithdrawn },
       }),
@@ -1451,6 +1451,7 @@ async function updateUserAccountCore(formData: FormData): Promise<AccountEditRes
           })
         : [],
       openReturnedIds(prisma, target.id),
+      role === Role.MANAGER ? openReturnedIds(prisma, target.id, { papersOnly: true }) : [],
     ]);
     notes.push(
       ...routeMoveNotes({
@@ -1464,6 +1465,7 @@ async function updateUserAccountCore(formData: FormData): Promise<AccountEditRes
           ].sort(compareCodes),
         },
         sentBack: sentBackIds.filter((id) => !withdrawn.has(id)).length,
+        sentBackPapersOfManager: sentBackPapers.length,
         withdrawn: withdrawn.size,
         withdrawnRoutes: strandedFrom,
         leaver: !route,

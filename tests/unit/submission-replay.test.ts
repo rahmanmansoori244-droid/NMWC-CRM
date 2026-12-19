@@ -252,7 +252,7 @@ describe('the words for his own open request', () => {
 
   it('his renewed paper: named by its papers, so one for another paper is not taken for this one', () => {
     expect(ownOpenRequestMessage(paper, { kind: 'paper' }, now)).toBe(
-      "Your renewed-paper request (Owner's ID card), sent at 10:42, already arrived and is waiting for review. It must be decided before you can send another."
+      "Your renewed-paper request (Owner's ID card), sent at 10:42, already arrived and is waiting for review. Any page or paper you added or changed since was NOT sent. Send it once that request is decided."
     );
     // It stops everything else he sends, and is never "your changes".
     expect(ownOpenRequestMessage(paper, { kind: 'update' }, now)).toBe(

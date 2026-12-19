@@ -1001,6 +1001,11 @@ async function withdrawCreateCore(input: { editId: string }): Promise<{ editId: 
  * (withdrawCreateCore), and one approved has put them on its customer; neither
  * is where this form's work went. Those, and another's request, are said beside
  * the photo's slot (`field`), with what to do.
+ *
+ * So is a photo on another kind of request of his (owner decisions 2026-12-19: one
+ * ID card can serve two shops of one owner, and he may send it as a renewed paper
+ * of the first while this form is open). Nothing of THIS form went there, so "this
+ * request already arrived" would send him away from a customer nobody registered.
  */
 async function photoClaimedConflict(
   editId: string,
@@ -1010,9 +1015,9 @@ async function photoClaimedConflict(
 ): Promise<ValidationError | ConflictError> {
   const other = await prisma.customerEdit.findUnique({
     where: { id: editId },
-    select: { submittedById: true, state: true, submittedAt: true, updatedAt: true },
+    select: { submittedById: true, process: true, state: true, submittedAt: true, updatedAt: true },
   });
-  if (!other || other.submittedById !== meId) {
+  if (!other || other.submittedById !== meId || other.process !== EditProcess.CREATE) {
     return new ValidationError({ [field]: `This ${label} photo is on another request. Take it again.` });
   }
   if (other.state === EditState.REJECTED) {
