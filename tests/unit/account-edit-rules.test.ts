@@ -12,6 +12,7 @@ import {
   importNameIssue,
   importRouteHolderIssue,
   importSupervisorCoverIssue,
+  managerPaperNotes,
   retiredUsername,
   revokesSessions,
   routeHandover,
@@ -271,6 +272,24 @@ describe('what the Steward is told about open requests (routeMoveNotes)', () => 
     const papersOnly = routeMoveNotes({ ...became, sentBack: 2, sentBackPapersOfManager: 2 });
     expect(papersOnly).toHaveLength(1);
     expect(papersOnly[0]).not.toMatch(/nobody will send again/);
+  });
+
+  it('a Manager who loses a region or the role: who sends his sent-back papers afresh', () => {
+    const says = (role: 'MANAGER' | 'SALESMAN' | 'ACCOUNTANT' | 'VIEWER') =>
+      managerPaperNotes({ who: 'Salim', sentBack: 2, role });
+    const fresh =
+      ": another Manager of the customer's region, or the salesman of the route, sends a fresh one.";
+    const has = 'Salim has 2 renewed credit paper request(s) sent back to him. ';
+    expect(says('MANAGER')).toEqual([
+      `${has}One of a customer outside his regions he cannot send again${fresh}`,
+    ]);
+    expect(says('SALESMAN')).toEqual([
+      `${has}One of a customer that is not on his route he cannot send again${fresh}`,
+    ]);
+    for (const role of ['ACCOUNTANT', 'VIEWER'] as const) {
+      expect(says(role), role).toEqual([`${has}He cannot send them again${fresh}`]);
+    }
+    expect(managerPaperNotes({ who: 'Salim', sentBack: 0, role: 'VIEWER' })).toEqual([]);
   });
 
   it('says nothing when there is nothing open', () => {

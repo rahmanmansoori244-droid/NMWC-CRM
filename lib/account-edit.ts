@@ -347,6 +347,31 @@ export function routeMoveNotes(p: {
 }
 
 /**
+ * Owner decisions 2026-12-19: a Manager sends renewed credit papers himself, for the
+ * customers of his regions. What the Steward is told when a change takes a region, or
+ * the role, from one who has papers sent back to him: they are on nobody else's list,
+ * and their pages are deleted 30 days after the day they were sent back.
+ */
+export function managerPaperNotes(p: {
+  who: string;
+  /** His sent-back renewed papers, still waiting on him. */
+  sentBack: number;
+  /** The role he has after the change. */
+  role: Role;
+}): string[] {
+  if (p.sentBack === 0) return [];
+  const cannot =
+    p.role === 'MANAGER'
+      ? 'One of a customer outside his regions he cannot send again'
+      : p.role === 'SALESMAN'
+        ? 'One of a customer that is not on his route he cannot send again'
+        : 'He cannot send them again';
+  return [
+    `${p.who} has ${p.sentBack} renewed credit paper request(s) sent back to him. ${cannot}: another Manager of the customer's region, or the salesman of the route, sends a fresh one.`,
+  ];
+}
+
+/**
  * Owner decision 8 (review): a change of route — or of role, to one with no
  * route — while the salesman has new-customer requests that are not in review
  * and were started on another route: drafts, or sent back to him.
@@ -553,8 +578,10 @@ export const OPEN_WORK_LIST_CAP = 200;
  * Gap 37 (data audit 2026-10-10): what a person left open when his account
  * changed hands — written into the REASSIGN row of a route hand-over (/users and
  * the account import), the disable row, and the account_edit row of a route or
- * role change, as `after.openWork`. The Steward is shown the same on screen
- * (routeMoveNotes); the ledger now keeps it. Request ids and a photo count only:
+ * role change, or one that takes a region from a Manager (who has requests of his
+ * own since 2026-12-19, renewed credit papers), as `after.openWork`. The Steward is
+ * shown the same on screen (routeMoveNotes, managerPaperNotes); the ledger now
+ * keeps it. Request ids and a photo count only:
  * no name, no value.
  */
 export type OpenWork = {

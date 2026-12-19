@@ -36,6 +36,7 @@ import {
   accountEditAudit,
   changedFields,
   compareCodes,
+  managerPaperNotes,
   retiredUsername,
   revokesSessions,
   routeHandover,
@@ -1079,6 +1080,11 @@ async function updateUserRoleCore(formData: FormData) {
  *     on another route (strandedCreatesIssue), unless the Steward ticks
  *     `withdrawCreates`: they are then withdrawn in the same transaction, as he
  *     could withdraw them himself (withdrawCreateAction).
+ *
+ * A Manager has requests of his own too, renewed credit papers (owner decisions
+ * 2026-12-19). Nothing is held back for them: one in review stays with its approvers,
+ * and when he loses a region or the role the Steward is told of those sent back to
+ * him (managerPaperNotes).
  */
 const editAccountSchema = z.object({
   userId: z.string().cuid(),
@@ -1472,6 +1478,15 @@ async function updateUserAccountCore(formData: FormData): Promise<AccountEditRes
       })
     );
   }
+  // Owner decisions 2026-12-19: the renewed papers a Manager sent himself. Without
+  // the role, or the region, he cannot send one again that came back to him.
+  const managerLoses =
+    before.role === Role.MANAGER &&
+    (after.role !== Role.MANAGER || before.regions.some((code) => !after.regions.includes(code)));
+  if (managerLoses) {
+    const papers = await openReturnedIds(prisma, target.id, { papersOnly: true });
+    notes.push(...managerPaperNotes({ who: target.fullName, sentBack: papers.length, role }));
+  }
   if (before.supervisor !== after.supervisor && target.isActive) {
     const from = target.supervisor
       ? { name: target.supervisor.fullName, role: target.supervisor.role }
@@ -1546,9 +1561,10 @@ async function updateUserAccountCore(formData: FormData): Promise<AccountEditRes
         },
       });
       // Gap 37: a route or role change records what he left open, after the
-      // withdrawals above (ids and a count only).
+      // withdrawals above (ids and a count only); so does one that takes a region
+      // from a Manager.
       const openWork =
-        before.route !== after.route || before.role !== after.role
+        before.route !== after.route || before.role !== after.role || managerLoses
           ? await loadOpenWork(tx, target.id, strandedCreates.map((e) => e.id))
           : null;
       await writeAudit(tx, env, {

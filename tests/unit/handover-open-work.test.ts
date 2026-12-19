@@ -74,10 +74,10 @@ describe('every hand-over row carries openWork (structural)', () => {
     expect(fn.indexOf('if (switched.count === 0) throw new AlreadySwitched();')).toBeLessThan(fn.indexOf('writeAudit('));
   });
 
-  it('the account_edit row of a route or role change, after the withdrawals it made', () => {
+  it('the account_edit row of a route or role change, or of a region taken from a Manager, after the withdrawals it made', () => {
     const s = src('services/users.ts');
     const fn = s.slice(s.indexOf('export async function updateUserAccountAction('), s.indexOf('export async function updateUserEmailAction('));
-    expect(fn).toMatch(/before\.route !== after\.route \|\| before\.role !== after\.role\s*\?\s*await loadOpenWork\(tx, target\.id, strandedCreates\.map\(\(e\) => e\.id\)\)/);
+    expect(fn).toMatch(/before\.route !== after\.route \|\| before\.role !== after\.role \|\| managerLoses\s*\?\s*await loadOpenWork\(tx, target\.id, strandedCreates\.map\(\(e\) => e\.id\)\)/);
     expect(fn.lastIndexOf('withdrawWithAccountChange(')).toBeLessThan(fn.indexOf('loadOpenWork('));
     const row = fn.slice(fn.indexOf("reason: 'account_edit'") - 400, fn.indexOf("reason: 'account_edit'"));
     expect(row).toContain('{ ...audit.after, openWork }');

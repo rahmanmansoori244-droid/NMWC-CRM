@@ -1182,5 +1182,68 @@ describe.skipIf(!ENABLED)(
         await prisma.customer.delete({ where: { id: shop.id } });
       }
     });
+
+    it('a Manager who loses a region or the role: the Steward is told of the papers sent back to him, and the record lists them', async () => {
+      const made = await prisma.user.create({
+        data: {
+          username: `papersmgr.${sfx}`,
+          fullName: 'Paper Manager',
+          role: 'MANAGER',
+          passwordHash: 'x',
+          managedRegions: { connect: [{ id: ids.A }, { id: ids.B }] },
+        },
+      });
+      const shop = await prisma.customer.create({
+        data: { nmwcCode: `${sfx}-papersm`, legalName: `ZZ Papers M ${sfx}`, paymentTerms: 'CREDIT' },
+      });
+      const paper = await prisma.customerEdit.create({
+        data: {
+          process: 'UPDATE',
+          target: 'CUSTOMER',
+          customerId: shop.id,
+          state: 'NEEDS_CORRECTION',
+          submittedById: made.id,
+          submittedAt: new Date(Date.now() - 120_000),
+          reviewedAt: new Date(Date.now() - 60_000),
+          fieldChanges: [],
+          attachmentChanges: [{ v: 1, action: 'RENEWED_PAPER', kind: 'TAX_CARD', attachmentId: 'zzp2' }],
+        },
+      });
+      /** Saves the account, and answers with what was said and what was recorded. */
+      const save = async (fields: Record<string, string | string[]>) => {
+        as(ids.stw, 'STEWARD');
+        const res = await users.updateUserAccountAction(fd({ userId: made.id, ...fields }));
+        expect(res.ok, JSON.stringify(res)).toBe(true);
+        const row = await prisma.auditLog.findFirst({
+          where: { entityType: 'User', entityId: made.id, reason: 'account_edit' },
+          orderBy: [{ at: 'desc' }, { id: 'desc' }],
+        });
+        const { openWork } = row!.after as { openWork?: { sentBack: string[] } };
+        return { notes: res.ok ? res.data.notes : [], recorded: openWork?.sentBack };
+      };
+      const about = (cannot: string) =>
+        `Paper Manager has 1 renewed credit paper request(s) sent back to him. ${cannot}: another Manager of the customer's region, or the salesman of the route, sends a fresh one.`;
+      try {
+        expect(await save({ role: 'MANAGER', regionId: [ids.A] })).toEqual({
+          notes: [about('One of a customer outside his regions he cannot send again')],
+          recorded: [paper.id],
+        });
+        // A region more, or his phone: nothing is taken from him.
+        expect(await save({ role: 'MANAGER', regionId: [ids.A, ids.B] })).toEqual({
+          notes: [],
+          recorded: undefined,
+        });
+        expect(
+          await save({ role: 'MANAGER', regionId: [ids.A, ids.B], phone: '+968 9222 3333' })
+        ).toEqual({ notes: [], recorded: undefined });
+        expect(await save({ role: 'VIEWER' })).toEqual({
+          notes: [about('He cannot send them again')],
+          recorded: [paper.id],
+        });
+      } finally {
+        await purgeCustomerEdits(prisma, { where: { id: paper.id } });
+        await prisma.customer.delete({ where: { id: shop.id } });
+      }
+    });
   }
 );
