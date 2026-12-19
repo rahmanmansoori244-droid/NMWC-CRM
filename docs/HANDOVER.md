@@ -149,8 +149,9 @@ is also **Tier B**, as requested by the owner, because it changes the rulebook.
    success. Every branch push builds a Vercel preview that applies its migrations to UAT:
    push a migration only when final, and never edit or rename one once pushed. CI runs
    lint, unit, `next build`, Playwright on a production build, the secrets scan, the
-   backup → encrypt → restore → verify chain, and 37 of 40 Postgres integration suites
-   against a fresh database with all migrations applied.
+   backup → encrypt → restore → verify chain, and the Postgres integration suites (all
+   but the five named in `tests/unit/ci-gates-guard.test.ts`) against a fresh database
+   with all migrations applied.
 5. **Review by tier.** Tier A needs no Claude review. Tier B waits for Claude to read the
    diff and touched files, verify the checks and review adversarially, then say it is
    ready. Fix findings on the same branch and repeat the affected checks and exact-commit

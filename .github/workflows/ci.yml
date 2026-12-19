@@ -309,6 +309,20 @@ jobs:
           # this switch, which was never here, so until 2026-12-19 they were
           # skipped on every run (audit-manager-scope, audit-customer-filter).
           RUN_AUDIT_SCOPE: '1'
+          # The same gap in eight more suites, found on 2026-12-19: each waited for a
+          # switch that was never here. The nightly integrity checks, the summary
+          # row of every purge, the seal chain and the flagged test records
+          # (integrity-watch, purge-summaries, seal-chain, test-records); a
+          # customer's status follows its shops (customer-status-follows); a region
+          # or route switched off and on (region-route-toggle); the submit gate, the
+          # approval scope and the CR document (scope-gate); the signed-application
+          # step (signed-form-step). tests/unit/ci-gates-guard.test.ts fails from
+          # now on for a suite whose switch is missing.
+          RUN_WATCH: '1'
+          RUN_CUSTOMER_STATUS: '1'
+          RUN_REGION_TOGGLE: '1'
+          RUN_SCOPE_GATE: '1'
+          RUN_SIGNED_FORM: '1'
           # Owner decision 2026-12-19: the nightly photo clean-up deletes files
           # for good. The real route on Postgres with R2 as a double: what it
           # deletes, and above all what it must not (in use, recent, put back,

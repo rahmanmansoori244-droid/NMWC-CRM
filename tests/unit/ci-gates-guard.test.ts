@@ -32,7 +32,7 @@
  * `if: vars.RUN_E2E == 'true'` on the browser job.
  */
 import { describe, it, expect } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { load } from 'js-yaml';
 import {
   runScriptOf as runScriptOfIn,
@@ -90,7 +90,7 @@ const runScriptOf = (stepName: string): string => runScriptOfIn(RAW, stepName);
  * condition, what triggers it — is read from this, because a parser has no
  * spellings to miss (review, 2026-09-24).
  */
-type Step = { name?: string; uses?: string; run?: string; [key: string]: unknown };
+type Step = { name?: string; uses?: string; run?: string; env?: Record<string, unknown>; [key: string]: unknown };
 const workflow = load(RAW) as {
   on?: Record<string, unknown>;
   jobs?: Record<string, { if?: unknown; steps?: Step[] }>;
@@ -562,6 +562,61 @@ describe('every gate in ci.yml is still wired', () => {
     // e2e must run on every push — it has nothing to be conditional on.
     expect(e2eJob.length).toBeGreaterThan(100);
     expect(/^ {4}if:/m.test(e2eJob), 'the e2e job must not be conditional').toBe(false);
+  });
+});
+
+describe('every database suite runs in CI, or says here why it does not', () => {
+  /**
+   * A suite under tests/integration skips itself until its RUN_* switch is set, and a
+   * skipped suite is green. On 2026-12-19 ten of them were waiting for a switch ci.yml
+   * had never set, so nothing they hold had been checked on a push since the day they
+   * were written. These are the ones left out on purpose, and the only ones.
+   */
+  const LEFT_OUT: Record<string, string> = {
+    RUN_BUILD_CHAIN: 'writes requests and leaves them, for a person to work through on UAT',
+    RUN_UAT_LOAD: 'loads customers and leaves them, for a person to look at on UAT',
+    RUN_GOLIVE_REHEARSAL: 'reads the real master files, which are never in this repository',
+    RUN_CLEAN_START_FLOW: 'starts databases of its own and needs a Postgres cluster to do it on (CS_FLOW_ADMIN_URL)',
+    RUN_CLEAN_START_WATCH: 'needs a database that was reset a moment ago: clean-start.yml runs it on one',
+  };
+  const DIR = 'tests/integration';
+  const suites = readdirSync(DIR)
+    .filter((file) => /\.test\.tsx?$/.test(file))
+    .map((file) => ({
+      file,
+      switches: [
+        ...new Set(
+          [...readFileSync(`${DIR}/${file}`, 'utf8').matchAll(/process\.env\.(RUN_[A-Z0-9_]+)/g)].map((m) => m[1]!)
+        ),
+      ],
+    }));
+  const step = stepsOf('db-tests').find((s) => s.run?.includes('vitest run tests/integration'));
+  /** Only '1' is "on": each suite compares its switch with that string. */
+  const on = Object.entries(step?.env ?? {})
+    .filter(([name, value]) => name.startsWith('RUN_') && value === '1')
+    .map(([name]) => name);
+
+  it('found the suites, and the step that runs them all', () => {
+    expect(suites.length).toBeGreaterThan(90);
+    expect(step?.run?.trim(), 'the directory, not a list of files').toBe('npx vitest run tests/integration');
+    expect(on.length).toBeGreaterThan(45);
+  });
+
+  it('no suite waits for a switch that is not set there', () => {
+    // A suite without a switch of this form would be invisible to this test, and to the
+    // rule in vitest.config.ts that runs these files one at a time.
+    expect(suites.filter((s) => s.switches.length === 0).map((s) => s.file)).toEqual([]);
+    const asleep = suites.flatMap(({ file, switches }) =>
+      switches.filter((name) => !on.includes(name) && !(name in LEFT_OUT)).map((name) => `${file}: ${name}`)
+    );
+    expect(asleep, "set the switch in ci.yml's db-tests job, or name it in LEFT_OUT with the reason").toEqual([]);
+  });
+
+  it('and nothing is named for no reason', () => {
+    const read = new Set(suites.flatMap((s) => s.switches));
+    expect(on.filter((name) => !read.has(name)), 'set in ci.yml, read by no suite').toEqual([]);
+    expect(Object.keys(LEFT_OUT).filter((name) => !read.has(name)), 'left out, read by no suite').toEqual([]);
+    expect(Object.keys(LEFT_OUT).filter((name) => on.includes(name)), 'left out, and set in ci.yml').toEqual([]);
   });
 });
 

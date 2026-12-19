@@ -66,7 +66,7 @@ prisma/              schema.prisma, 37 migrations, seeds, ad-hoc test scripts (�
 scripts/             ops/ (smoke, app-role, restore-verify, cron-scheduler, R2 checks), qa/, golive/,
                      compliance/, plus ~16 historical scripts at the root (§2)
 tests/unit           154 files, 2,988 tests (vitest + jsdom); one runs only where golive-data/ exists
-tests/integration    39 DB-backed suites gated by RUN_* flags; 36 run in CI
+tests/integration    DB-backed suites, each gated by one RUN_* flag; CI runs all but five (tests/unit/ci-gates-guard.test.ts)
 tests/e2e            2 Playwright specs; only login.spec.ts runs in CI
 tests/support        strip-comments (TypeScript-parser based), jsx-ast, where-eval, workflow-step,
                      promote, audit (owner-client purge helper)
@@ -270,7 +270,7 @@ Names only (`.env.example`); **production values are not verifiable from the rep
 - **Build order** (`package.json` `build`): `prisma generate && next typegen && tsc --noEmit && npm run lint && prisma migrate deploy && next build`. Migrations run **before** `next build`, so anything `next build` refuses (compile, prerender, per-page route types) surfaces after the schema changed; typecheck and lint were moved ahead of the migrate to shrink that window. `tests/unit/ci-gates-guard.test.ts` pins the chain and its order (it asserts the migrate still precedes `next build` — it pins the hazard, it does not remove it). "Run typecheck/lint/unit before pushing" is a process rule no test can enforce.
 - **CI** (`.github/workflows/ci.yml`, every push to every branch; superseded runs cancelled except on `main`):
   - `lint-test-build`: typecheck, lint, `npm test`, `next build` (no migrate), `npm audit` gate.
-  - `db-tests`: migrate, seed, `app-role.ts` create/grant/verify, generated fixtures, the PII-inventory check, and 37 of the 40 integration suites (24 `RUN_*` flags; `build-chain-data`, `golive-rehearsal` and `uat-load` are not run). It connects as the owner role; only `audit-immutability` connects as `nmwc_app`.
+  - `db-tests`: migrate, seed, `app-role.ts` create/grant/verify, generated fixtures, the PII-inventory check, and the integration suites, all but the five that `tests/unit/ci-gates-guard.test.ts` names with the reason (`build-chain-data`, `golive-rehearsal`, `uat-load`, `clean-start-flow`, and `clean-start-watch`, which `clean-start.yml` runs). It connects as the owner role; only `audit-immutability` connects as `nmwc_app`.
   - `e2e`: `login.spec.ts` on `next start` (chromium + mobile-chrome projects, 2 retries).
   - `restore-chain`, `secrets-scan`.
   - `post-deploy-smoke` (`main` only, needs only `lint-test-build`): retries `scripts/ops/smoke.ts --expect-commit $GITHUB_SHA` up to 24 times, 15 s apart (~12 min), then fails. The commit check is a 7-character prefix match. It exits **green** when the only failing check is the cron dead-man in a known alarm state (never/stale/failed — `failed` is only a `::warning::`), so a green job does not mean all 16 checks passed.
@@ -343,7 +343,7 @@ Do not report these as defects without new evidence; you may of course challenge
 
 ## 13. How the team verifies changes — and what the tests exercise
 
-- Before any push: `npm run typecheck` (runs `next typegen` first — bare `tsc` misses route types), `npm run lint`, `npm test`. Integration suites run locally against the UAT branch by practice (`scripts/qa/run-with-env.mjs` loads `.env` and refuses production); CI runs 36 of them.
+- Before any push: `npm run typecheck` (runs `next typegen` first — bare `tsc` misses route types), `npm run lint`, `npm test`. Integration suites run locally against the UAT branch by practice (`scripts/qa/run-with-env.mjs` loads `.env` and refuses production); CI runs all but the five that `tests/unit/ci-gates-guard.test.ts` names with the reason; until 2026-12-19 ten more were skipped there without a word, for want of their flag.
 - **Structural guards** assert on source or configuration where the historical defect was "a correct helper nobody called": `submit-wiring-guard`, `audit-guard` and `branch-address-guard` read comment-stripped source; `ci-gates-guard` executes the workflow's shell steps under `bash -e` with stubs; `typed-routes-guard` compiles probe files; `pii-classification` parses the schema. 11 test files still strip comments with a naive regex that `tests/support/strip-comments.ts` documents as wrong.
 - **Mutation testing by hand**, recorded in commit messages (e.g. `efe3729` 11/11 unit mutants; `ab5867f` 20/20; `2d1e702` 11/11). No Stryker config.
 - **Adversarial review after merges**: three to six lenses, each finding put to one or two independent skeptics; confirmed findings are fixed in a follow-up commit whose message lists them.
