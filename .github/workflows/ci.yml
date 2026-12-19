@@ -303,6 +303,12 @@ jobs:
           # the same rows again) and the drill-down's Reviewed marks
           # (temix-daily-finalize). Names are hashed with the AUTH_SECRET above.
           RUN_TEMIX_DAILY_FINALIZE: '1'
+          # Owner decision 2026-12-19: the nightly photo clean-up deletes files
+          # for good. The real route on Postgres with R2 as a double: what it
+          # deletes, and above all what it must not (in use, recent, put back,
+          # named by a live slot or an open draft, a seal, another database on
+          # production's bucket, a storage error, two runs at once) (photo-gc).
+          RUN_PHOTO_GC: '1'
           # Renewed credit papers: the filters that tell a paper from an update,
           # returned work of each kind, the pages a decision is bound to (read
           # without a lock) and their release, the Accountant's queue

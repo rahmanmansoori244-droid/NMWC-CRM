@@ -102,6 +102,17 @@ describe('the --check-only argument contract', () => {
   });
 });
 
+describe('it sends nobody to a setting R2 does not have', () => {
+  it('names the missing versioning, and never tells a person to turn it on or to add a rule', () => {
+    // R2 has no object versioning (2026-12-19). Before that this script told the
+    // reader to turn it on in the dashboard and to add a rule deleting old versions.
+    // With no versions to look for, such a rule deletes the photographs themselves.
+    expect(argvIssue([])).toMatch(/R2 has no object\s+versioning/);
+    expect(script).toContain('Add no rule that deletes files to this bucket');
+    expect(script).not.toMatch(/Turn Object Versioning on|in the Cloudflare dashboard: docs|suggested name/i);
+  });
+});
+
 describe('what narrows a lifecycle rule', () => {
   it('reads an unfiltered rule as covering the whole bucket', () => {
     for (const rule of [{}, { Prefix: '' }, { Filter: {} }, { Filter: { Prefix: '' } }]) {

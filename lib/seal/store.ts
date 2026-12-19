@@ -8,10 +8,10 @@
  * object holds the seal's body only — table names, key ranges, counts and
  * digests — never a row's content.
  *
- * Photo keys are `<ymd>/<user>/…`, so nothing collides with seals/, and the
- * photos' lifecycle rule expires only objects photo-gc TAGGED (gc-marked), which
- * a seal never is. OPERATIONS.md asks the owner to confirm no lifecycle rule on
- * the bucket expires seals/.
+ * Photo keys are `<ymd>/<user>/…`, so nothing collides with seals/. The nightly
+ * photo clean-up deletes files from this bucket for good, and refuses any key that
+ * is not a whole photo key (lib/photo-key.ts), so never a seal. OPERATIONS.md asks
+ * the owner to confirm no lifecycle rule on the bucket expires seals/.
  *
  * Owner note, not configured here: until the bucket (or a separate one) locks
  * seals/, the application's own R2 token can overwrite these objects, so they

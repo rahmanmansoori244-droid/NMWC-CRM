@@ -45,7 +45,7 @@ and it says where they are out of date ([§2.5](#25-read-first-and-what-is-stale
 |---|---|---|
 | Application | Vercel project `nmwc-cm` on the Pro plan, with functions in `iad1` ([`vercel.json`](../../vercel.json)). The production URL is `https://nmwc-cm.vercel.app`. | Vercel runs Node 24 ([OPERATIONS §11](../OPERATIONS.md#11-stack-snapshot-current)). The function limit is 60 s. |
 | Database | Neon Postgres. The production endpoint is `ep-sweet-haze`; the UAT endpoint is `ep-lucky-bar` ([SECRETS-INVENTORY §1](../SECRETS-INVENTORY.md#1-the-accounts)). | `DIRECT_URL` is the owner connection, used by migrations and operator scripts. `DATABASE_URL` is the pooled connection the app uses. It is *designed* to be the least-privilege role `nmwc_app` (`CLAUDE.md`, "The code"). Whether production uses it is recorded in `PRIVATE-HANDOVER.md`; it is a Vercel setting the repository cannot show. |
-| Photos | Cloudflare R2 bucket `nmwc-photos` | There is only one copy ([OPERATIONS §6.1](../OPERATIONS.md#61-what-exists)) and no working cleanup or recovery design yet (owner decision F02, [§15](#15-operational-items-that-are-not-done)). |
+| Photos | Cloudflare R2 bucket `nmwc-photos` | There is only one copy ([OPERATIONS §6.1](../OPERATIONS.md#61-what-exists)) and no recovery design yet (owner decision F02, backup half, [§15](#15-operational-items-that-are-not-done)). |
 | Database backups | Cloudflare R2 bucket `nmwc-backups`, objects `db/<timestamp>.sql.gz.age` | Encrypted with age. See [§8](#8-backups-and-restores). |
 | Errors and traces | Sentry (`NEXT_PUBLIC_SENTRY_DSN`) | See [§10](#10-health-and-monitoring). |
 | CI, backups, drills, checks | GitHub Actions in this repository ([`.github/workflows/`](../../.github/workflows)) | See [§4.4](#44-what-ci-does-and-what-green-means) and [§9](#9-scheduled-jobs). |
@@ -218,7 +218,6 @@ This page links into it, so know these before you trust it:
 | §5c: the running app uses `nmwc_app` | Not confirmable from the repository; the current state is in `PRIVATE-HANDOVER.md`. |
 | §6.4 step 1, and one bullet in §6.8: there is no maintenance mode | There is one (the other §6.8 bullet; [`lib/maintenance.ts`](../../lib/maintenance.ts); [§6](#6-rolling-back)). |
 | §5d's opening lists three heartbeat jobs | There are five ([`lib/heartbeat.ts`](../../lib/heartbeat.ts); [§9](#9-scheduled-jobs)). |
-| §6.13 and "R2 backup & versioning": tag objects for expiry, turn on versioning. §6.13 also says the tag-scoped `gc-marked-7d` rule is already on the production bucket | Cloudflare R2 supports neither object versioning nor object tagging ([HANDOVER §6.1](../HANDOVER.md#61-waiting-on-the-owners-decision), F02). §6.13 is stale on this point. A tag-scoped rule has nothing to act on, because `photo-gc`'s tag call is refused ([§9](#9-scheduled-jobs)). The design is open as F02. |
 | §6.12: the restore drill "has never run", and `gh run list` returns nothing | Its scheduled run on 2026-10-01 **failed at preflight**, because the `NEON_API_KEY` and `NEON_PROJECT_ID` repository secrets are missing. It has never succeeded ([§8](#8-backups-and-restores)). |
 | §5: `npm run db:migrate` to "apply to Neon" | It runs `prisma migrate dev`. It is banned against any shared database ([§3](#3-rules-that-are-never-bent) rule 3). |
 
@@ -509,7 +508,8 @@ The procedure is [OPERATIONS §4](../OPERATIONS.md#4-deploy). In short:
 1. Run `npm run smoke` and note what fails.
 2. **Instant Rollback:** Vercel → project `nmwc-cm` → Deployments → the last production
    deployment known to be good → ⋯ → **Instant Rollback**. Nothing is built and no
-   migration runs. Run smoke again.
+   migration runs. Run smoke again. After a database move, never a deployment built
+   before it ([OPERATIONS §6.3a](../OPERATIONS.md)).
 3. **Revert through a PR.** Run `git revert` on a branch, wait for green CI, then merge as in
    [§4](#4-deploying-moving-main). If the bad change contains a migration, keep the migration
    out of the revert:
@@ -761,9 +761,9 @@ commit. Either way, delete the file when you are done.
   print counts only. Keep your own scripts that way.
 - Never run `ops:visit-days` and `ops:rescore-completeness` at the same time
   ([OPERATIONS §7](../OPERATIONS.md#7-common-operations)).
-- Do not run `npm run ops:r2-setup` against the photos bucket. It **replaces** the bucket's
-  whole lifecycle configuration
-  ([OPERATIONS §6.13](../OPERATIONS.md#613-photographs--bucket-versioning-owner-cloudflare-dashboard) step 0).
+- `npm run ops:r2-setup` only prints a notice since 2026-12-19. Do not run it from an older
+  checkout: there it **replaces** the photos bucket's whole lifecycle configuration
+  ([OPERATIONS §5b C](../OPERATIONS.md)).
 - An `AuditLog` delete refused with `B4: … append-only` is expected. The only override is
   the owner-only maintenance window in
   [OPERATIONS §5e](../OPERATIONS.md#5e-opening-an-audit-maintenance-window-owner-only).
@@ -863,7 +863,7 @@ full picture, with recovery objectives and runbooks.
 | Retention | 30 days, enforced by an R2 lifecycle rule on `db/` | `npx tsx scripts/ops/r2-backups-lifecycle.ts --check` (needs an admin token). The **R2 bucket settings** workflow runs it daily. |
 | CI rehearsal | Dump, encrypt, restore and verify, on throw-away databases | The `restore-chain` job, on every push |
 | Monthly **Restore drill** ([`restore-drill.yml`](../../.github/workflows/restore-drill.yml)) | Restores the newest real dump into a throw-away Neon branch and verifies it. Runs at `0 4 1 * *` UTC, or on demand. **It has never succeeded** (see below). | **Not the green tick.** Read the four evidence lines in [OPERATIONS §6.12](../OPERATIONS.md#612-turning-the-restore-drill-on-owner-neon-console) step 5. |
-| Photos | **No backup.** The planned versioning and tag-then-expire design depends on two features Cloudflare R2 does not support: object versioning and object tagging. Open as F02. | [HANDOVER §6.1](../HANDOVER.md#61-waiting-on-the-owners-decision); [AUDITOR-BRIEF §6](../../AUDITOR-BRIEF.md#6-domain-the-flows) "Photos" |
+| Photos | **No backup.** The planned versioning is a feature Cloudflare R2 does not have. Where a second copy goes is open as F02's backup half. A photo the nightly clean-up deleted (30 days after it was removed) cannot come back either ([OPERATIONS §5n](../OPERATIONS.md)). | [HANDOVER §6.1](../HANDOVER.md#61-waiting-on-the-owners-decision); [AUDITOR-BRIEF §6](../../AUDITOR-BRIEF.md#6-domain-the-flows) "Photos" |
 
 Things to know:
 
@@ -903,8 +903,8 @@ Things to know:
 - **R2 bucket settings** ([`r2-config.yml`](../../.github/workflows/r2-config.yml)) is a
   separate workflow on purpose, so that its red can never hide a failed backup. It stays
   red until the two per-bucket admin tokens exist. Its photo-versioning check will stay red
-  even after that, because Cloudflare R2 does not support object versioning, until F02 is
-  redesigned and the check changed with it.
+  even after that, because Cloudflare R2 does not support object versioning, until F02's
+  backup half is decided and the check changed with it.
 - **Take a fresh dump before any risky database change:** Actions → **DB Backup** → Run
   workflow, or `gh workflow run db-backup.yml`.
 - **A restore does not bring back** the `nmwc_app` role or its grants, the photographs, or
@@ -929,7 +929,7 @@ Times are UTC. Oman is UTC+4, so `3-14` means 07:00–18:59 in Oman.
 |---|---|---|---|---|---|
 | `keep-warm` | Keeps the app warm. Its probes are the availability measurement. | `*/4 3-14 * * *` | `keep-warm.yml`, same schedule (a late, sparse backup) | Yes, until retired (not visible from the repository) | warning |
 | `sla-escalate` | Notifies about approvals that are past their SLA. A Supervisor-step breach goes to the Managers of the request's regions. When no active regional Manager covers it, the route sends it to the GM ([`app/api/cron/sla-escalate/route.ts`](../../app/api/cron/sla-escalate/route.ts)); the header comment in [`lib/escalation.ts`](../../lib/escalation.ts), "all active MANAGERs", is stale | `15,45 3-14 * * *` | `sla-escalate.yml`, same schedule | Yes, until retired | **critical** |
-| `photo-gc` | Takes photos soft-deleted more than 30 days ago, tags their objects for an R2 expiry rule, then deletes their rows. R2 does not implement object tagging (F02). When R2 refuses the tag, the row is kept and the run records a failure ([`app/api/cron/photo-gc/route.ts`](../../app/api/cron/photo-gc/route.ts)). Do not rely on it to remove photo bytes. | `0 3 * * *` | — | — | warning |
+| `photo-gc` | **Deletes for good** the files of photos soft-deleted more than 30 days ago, then their rows (owner decision 2026-12-19). When R2 refuses a delete, the row is kept and the run records a failure. On a database that is not production's but with production's bucket it deletes nothing and records a skipped, healthy run ([`app/api/cron/photo-gc/route.ts`](../../app/api/cron/photo-gc/route.ts); [OPERATIONS §5n](../OPERATIONS.md)). | `0 3 * * *` | — | — | warning |
 | `retention-sweep` | The personal-data retention sweep | `30 3 * * *` | — | — | warning |
 | `email-drain` | F1 (2026-10-05, not yet merged): sends the notification e-mail digests; does nothing until `NOTIFY_EMAIL_ENABLED=on` ([OPERATIONS §5i](../OPERATIONS.md)) | `*/10 3-14 * * *` | — | — | warning |
 | `db-backup` | The nightly encrypted dump | — | `db-backup.yml`, `0 2 * * *` | — | **critical**; `stale` after 40 h |
@@ -1110,7 +1110,7 @@ start:
 | Photo upload fails | Vercel logs for the presign route | OPERATIONS §8 |
 | **DB Backup** run is red | The failed step: Validate (`DIRECT_URL`), the encryption refusal (`BACKUP_AGE_RECIPIENTS`), Upload (R2 secrets), or the last step (`ALLOW_PLAINTEXT_BACKUP` is set) | [§8](#8-backups-and-restores); [OPERATIONS §6.8](../OPERATIONS.md#68-what-can-still-go-wrong-and-is-not-fixed) |
 | **DB Backup** is green, but `db-backup` is `stale` or `never` | The warning from the run's "Report the outcome" step | `PROD_CRON_SECRET` is unset or does not match Vercel's `CRON_SECRET` ([SECRETS-INVENTORY §5](../SECRETS-INVENTORY.md#5-rotation-dependencies)) |
-| **R2 bucket settings** run is red | Which of its two checks failed | Expected until the admin tokens exist. The photo-versioning check stays red after that too, because R2 does not support versioning, until F02 is redesigned ([§8](#8-backups-and-restores)). It never means a backup failed. |
+| **R2 bucket settings** run is red | Which of its two checks failed | Expected until the admin tokens exist. The photo-versioning check stays red after that too, because R2 does not support versioning, until F02's backup half is decided ([§8](#8-backups-and-restores)). It never means a backup failed. |
 | A user quotes an error Reference | Vercel Logs and a Sentry search | [OPERATIONS §5g](../OPERATIONS.md#5g-finding-what-happened--logs-and-the-error-reference-item-10-2026-09-27) |
 | A script fails with `B4: DELETE on "AuditLog" is forbidden` | Nothing is wrong: the audit tables are append-only | [OPERATIONS §5e](../OPERATIONS.md#5e-opening-an-audit-maintenance-window-owner-only) |
 | Bad data written | Stop the cause first | [OPERATIONS §6.2](../OPERATIONS.md#62-recovery-objectives), path A |
@@ -1162,7 +1162,7 @@ fill-in list is in PRIVATE-HANDOVER.md.
 | An external uptime monitor on the bearer probe | A dead job or an outage is noticed only when someone looks | OPERATIONS §5d (not recorded either way) |
 | Retire cron-job.org and rotate `CRON_SECRET` | A third party still holds the cron secret | OPERATIONS §5d |
 | R2 admin tokens (one per bucket) | **R2 bucket settings** stays red | OPERATIONS §6.13 step 4 |
-| Photo cleanup and recovery design (F02) | Photos are a single copy. `photo-gc` relies on object tagging and the plan relied on versioning, and Cloudflare R2 supports neither | HANDOVER §6.1; AUDITOR-BRIEF §6, §18 |
+| A second copy of the photos (F02, backup half) | Photos are a single copy. The plan relied on versioning, and Cloudflare R2 does not support it | HANDOVER §6.1; AUDITOR-BRIEF §6, §18 |
 | Confirm the app's database role (item 14) | Whether production uses the restricted `nmwc_app` role is recorded in PRIVATE-HANDOVER.md. Switching is an owner-side action ([CREDENTIAL-ROTATION.md](../CREDENTIAL-ROTATION.md)) | CREDENTIAL-ROTATION step 1; HANDOVER §6.2 |
 | Confirm Vercel Observability Plus | Logs may be kept for 1 day instead of 30 | OPERATIONS §5g |
 | Decide about search terms kept unredacted in Vercel request logs | Customer search text stays in the logs for as long as they are kept | HANDOVER §6.2 (DATA-RETENTION gap 7) |

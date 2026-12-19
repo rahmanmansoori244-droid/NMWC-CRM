@@ -30,7 +30,7 @@ export function r2(): S3Client {
     // Fix: opt out of automatic checksum calculation so the SDK signs the URL
     // without the bogus pre-computed CRC32. We still sign content-length and
     // host (R2 verifies those server-side). Server-to-server S3 calls in this
-    // app (`HeadObjectCommand`, `GetObjectCommand`) don't send a body, so
+    // app (`HeadObjectCommand`, `GetObjectCommand`, `DeleteObjectCommand`) don't send a body, so
     // they're unaffected.
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
@@ -82,4 +82,12 @@ export function r2(): S3Client {
   return _client;
 }
 
-export const R2_BUCKET = process.env.R2_BUCKET ?? 'nmwc-photos';
+/**
+ * The bucket production's photos (and the ledger seals, under seals/) live in. UAT
+ * uses the same one. lib/photo-gc.ts compares with it before the nightly clean-up
+ * deletes a file, so if production ever moves to another bucket, change it here in
+ * the same step as R2_BUCKET in Vercel: until then the clean-up refuses to run.
+ */
+export const PRODUCTION_PHOTO_BUCKET = 'nmwc-photos';
+
+export const R2_BUCKET = process.env.R2_BUCKET ?? PRODUCTION_PHOTO_BUCKET;

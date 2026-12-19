@@ -74,7 +74,10 @@ one complete list: OPERATIONS.md §3 used to be that list and had fallen behind.
 Set by the platform, never by hand: `NODE_ENV`, `NEXT_RUNTIME`, `VERCEL_ENV`, `VERCEL_URL`
 (a preview's own address; the e-mail links' default off production),
 `VERCEL_GIT_COMMIT_SHA`. `next.config.ts` maps the last two into `NEXT_PUBLIC_SENTRY_ENV`
-and `NEXT_PUBLIC_SENTRY_RELEASE` at build time.
+and `NEXT_PUBLIC_SENTRY_RELEASE` at build time. It also writes in `PRODUCTION_DATABASE_HOST`,
+the first line of `config/production-hosts.txt` (`lib/photo-gc.ts`: the nightly photo clean-up
+deletes files from production's bucket only when the app is on that database). That one is not a
+setting: a variable of the same name in Vercel changes nothing.
 
 ---
 

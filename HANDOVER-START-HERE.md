@@ -91,8 +91,9 @@ says:
   succeeded. OPERATIONS §6.12, AUDITOR-BRIEF §7 and its Appendix A still say it has never
   run.
 - **Photo versioning.** Cloudflare R2 supports neither object versioning nor object
-  tagging ([HANDOVER §6.1](docs/HANDOVER.md), F02). OPERATIONS §6.13 is stale on this
-  point.
+  tagging, so each photo has one copy ([HANDOVER §6.1](docs/HANDOVER.md), F02's backup
+  half). The nightly clean-up deletes a removed photo's file itself, for good, after 30
+  days (owner decision 2026-12-19; [OPERATIONS §5n](docs/OPERATIONS.md)).
 - **SLA escalation.** When no regional Manager covers a Supervisor-step breach,
   `app/api/cron/sla-escalate/route.ts` sends it to the GM. The header comment in
   `lib/escalation.ts` ("all active MANAGERs") is stale.

@@ -349,7 +349,7 @@ documentation on project transfer before you do that. Billing is a separate step
 | Errors | `NEXT_PUBLIC_SENTRY_DSN` (sent to the browser by design) | No |
 | Switches | `DEMO_ACCOUNTS_DISABLED`, `MAINTENANCE_MODE`, `INSIGHTS_DASHBOARD_DISABLED`, `SALESMAN_SUBMIT_GATE`, `RATE_LIMIT_BACKEND`, `LOG_LEVEL` | No |
 | Tuning | `PROMOTE_SLICE_BUDGET_MS`, `BULK_BUDGET_MS`, `WORK_TZ_OFFSET_MIN`, `WORK_DAYS`, `WORK_HOUR_START`, `WORK_HOUR_END`, `SLA_SUPERVISOR_MIN`, `SLA_ACCOUNTANT_MIN`, `SLA_MANAGER_MIN`, `SLA_FINANCE_MIN`, `SLA_GM_MIN`, `SLA_SALES_DIRECTOR_MIN`, `SLA_SIGNED_FORM_MIN` (the credit chain’s Sales Director and signed-application steps, owner decisions 2026-10-11; defaults 16 working hours and 3 working days) | No |
-| Set by the platform | `NODE_ENV`, `NEXT_RUNTIME`, `VERCEL_ENV`, `VERCEL_GIT_COMMIT_SHA`. `next.config.ts` derives `NEXT_PUBLIC_SENTRY_ENV` and `NEXT_PUBLIC_SENTRY_RELEASE` from the last two | Never set by hand |
+| Set by the platform | `NODE_ENV`, `NEXT_RUNTIME`, `VERCEL_ENV`, `VERCEL_GIT_COMMIT_SHA`. `next.config.ts` derives `NEXT_PUBLIC_SENTRY_ENV` and `NEXT_PUBLIC_SENTRY_RELEASE` from the last two, and `PRODUCTION_DATABASE_HOST` from the first line of `config/production-hosts.txt` | Never set by hand |
 
 An optional name that is not set falls back to the code's default. Two of these must
 stay as they are in production:
@@ -455,7 +455,7 @@ once ([CREDENTIAL-ROTATION step 2](../CREDENTIAL-ROTATION.md)).
 | App photo token | Object Read & Write, `nmwc-photos` | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Vercel |
 | Backup token | Object Read & Write, backups bucket only | `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` | GitHub |
 | Backups admin token | Admin Read & Write, backups bucket only | `BACKUP_R2_ADMIN_ACCESS_KEY_ID`, `BACKUP_R2_ADMIN_SECRET_ACCESS_KEY` | GitHub. Also needed locally for `npx tsx scripts/ops/r2-backups-lifecycle.ts`, which applies the backup retention rule, and its `--check` mode ([OPERATIONS §6.9](../OPERATIONS.md)) |
-| Photos admin token | Admin Read & Write, `nmwc-photos` only | `R2_ADMIN_ACCESS_KEY_ID`, `R2_ADMIN_SECRET_ACCESS_KEY` | GitHub. Also needed locally for `npx tsx scripts/ops/r2-photos-versioning.ts --check` ([OPERATIONS §6.13](../OPERATIONS.md) step 5) and for `npm run ops:r2-setup`. Read the warning in [OPERATIONS §5b C](../OPERATIONS.md) before you run `ops:r2-setup`: it replaces the bucket's lifecycle rules |
+| Photos admin token | Admin Read & Write, `nmwc-photos` only | `R2_ADMIN_ACCESS_KEY_ID`, `R2_ADMIN_SECRET_ACCESS_KEY` | GitHub. Also needed locally for `npx tsx scripts/ops/r2-photos-versioning.ts --check` ([OPERATIONS §6.13](../OPERATIONS.md) step 5). Never use it with `npm run ops:r2-setup` from a checkout older than 2026-12-19: there that script replaces the bucket's lifecycle rules; now it only prints a notice ([OPERATIONS §5b C](../OPERATIONS.md)) |
 
   [OPERATIONS §6.9](../OPERATIONS.md) still calls the `R2_ADMIN_*` pair
   "account-wide". [OPERATIONS §6.13](../OPERATIONS.md) scopes it to `nmwc-photos`
@@ -469,9 +469,8 @@ once ([CREDENTIAL-ROTATION step 2](../CREDENTIAL-ROTATION.md)).
   versioning nor object tagging (F02 in [HANDOVER §6.1](../HANDOVER.md)). The
   workflow's photos check (`r2-photos-versioning.ts --check`) passes only when
   versioning is enabled, so that half of the workflow stays red even with both tokens,
-  until F02 is decided and the check is changed to match. On this point
-  [OPERATIONS §6.13](../OPERATIONS.md), which treats versioning as a dashboard setting,
-  is stale.
+  until the owner decides where a second copy of the photos goes (F02's backup half) and
+  the check is changed to match. [OPERATIONS §6.13](../OPERATIONS.md) says the same.
 - **The photographs exist in one place only.** They have no backup copy
   ([OPERATIONS §6.2](../OPERATIONS.md); F02 in [HANDOVER §6.1](../HANDOVER.md)).
   Whoever holds this Cloudflare account holds the only copy.
@@ -985,7 +984,7 @@ These come from the repository's own records. Check each one before acting on it
 | `NEON_API_KEY` and `NEON_PROJECT_ID` for the restore drill. The scheduled run on 2026-10-01 failed at preflight because they are missing; the drill has never succeeded. Until they exist, it cannot prove any backup can be restored | [HANDOVER §6.2](../HANDOVER.md); [OPERATIONS §6.12](../OPERATIONS.md) (which still says it has never run) |
 | `ALERT_WEBHOOK_URL` is not set | [HANDOVER §6.2](../HANDOVER.md) |
 | cron-job.org is not retired | [HANDOVER §6.2](../HANDOVER.md); [OPERATIONS §5d](../OPERATIONS.md) |
-| The R2 admin tokens. The R2 bucket settings workflow stays red without them. Its photos check stays red even with them, because R2 supports no versioning, until F02 is decided and the check is changed (§2.5) | [AUDITOR-BRIEF §10](../../AUDITOR-BRIEF.md); [HANDOVER §6.1](../HANDOVER.md) F02; [OPERATIONS §6.13](../OPERATIONS.md) (stale on versioning) |
+| The R2 admin tokens. The R2 bucket settings workflow stays red without them. Its photos check stays red even with them, because R2 supports no versioning, until F02's backup half is decided and the check is changed (§2.5) | [AUDITOR-BRIEF §10](../../AUDITOR-BRIEF.md); [HANDOVER §6.1](../HANDOVER.md) F02; [OPERATIONS §6.13](../OPERATIONS.md) |
 | Vercel Observability Plus (30-day logs) is not confirmed on | [HANDOVER §6.2](../HANDOVER.md) |
 | Branch protection on `main` was recorded as unavailable on 2026-09-14, before the repository went public. Not re-checked | [AUDITOR-BRIEF §10](../../AUDITOR-BRIEF.md) |
 | Scheduled-workflow failure e-mails still go to the owner until the new person takes them over | §2.1 check 6 |

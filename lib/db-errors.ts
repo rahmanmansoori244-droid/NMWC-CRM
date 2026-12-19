@@ -111,6 +111,22 @@ export function dbRuleViolated(err: unknown): DbRule | null {
 }
 
 /**
+ * What a LOG line may say about a raw statement the database refused: PostgreSQL's
+ * SQLSTATE and, when a rule was broken, the constraint's name. Never the message:
+ * its DETAIL line holds the values of the refused row ("Failing row contains (…)":
+ * a name, an address, a phone number), in Prisma's message and in its meta alike. So
+ * each is read by its own shape, and only from the words before that line.
+ */
+export function dbRefusal(err: unknown): { sqlstate?: string; rule?: string } {
+  if (!err || typeof err !== 'object') return {};
+  const { message, meta } = err as { message?: unknown; meta?: { code?: unknown; message?: unknown } | null };
+  const words = [meta?.message, message].map((t) => (typeof t === 'string' ? t.split('DETAIL')[0]! : '')).join('\n');
+  const state = typeof meta?.code === 'string' ? meta.code : /Code: `(\w+)`/.exec(words)?.[1];
+  const rule = /\b(?:check|foreign key|unique|exclusion) constraint "(\w{1,63})"/.exec(words)?.[1];
+  return { ...(state && /^[0-9A-Z]{5}$/.test(state) ? { sqlstate: state } : {}), ...(rule ? { rule } : {}) };
+}
+
+/**
  * Owner decision 2026-10-25 (migration 20261025120000_temix_code_unique): one live
  * customer per Temix code, compared upper case with the ends trimmed. A partial
  * index on an expression, so Prisma cannot describe it (schema.prisma) and CI's

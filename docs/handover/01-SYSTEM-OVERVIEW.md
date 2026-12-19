@@ -501,26 +501,23 @@ live branch is in his regions, can archive a customer. Archive is a soft delete
 - Only `SALESMAN`, `STEWARD` and `MANAGER` may upload (`PHOTO_WRITER_ROLES`). A
   `GUARANTEE` document is for a salesman's new-customer request only.
 - Photos are **served only** through `app/api/photos/[id]`, after a scope check.
-- Removing a photo soft-deletes it. The `photo-gc` cron processes rows soft-deleted
-  more than 30 days ago.
+- Removing a photo soft-deletes it. 30 days later the `photo-gc` cron **deletes the file
+  for good**, and then its row (owner decision 2026-12-19). It skips a photo something
+  live still shows, refuses any key that is not a photo's, and deletes nothing when the
+  app is not on production's database but uses production's bucket, as UAT does
+  (`lib/photo-gc.ts`; [OPERATIONS §5n](../OPERATIONS.md)).
 - Photos held by an abandoned new-customer draft are never swept; a sweep needs an
   owner-chosen period first (comment on `Attachment.editId` in `prisma/schema.prisma`).
-- **Open item: photo cleanup and recovery (finding F02).** `photo-gc` relies on R2
-  object tags and lifecycle expiry, and photo recovery was planned on bucket
-  versioning. **Cloudflare R2 supports neither object versioning nor object tagging**
-  ([`docs/HANDOVER.md` §6.1](../HANDOVER.md#61-waiting-on-the-owners-decision), F02;
-  [AUDITOR-BRIEF §6](../../AUDITOR-BRIEF.md#6-domain-the-flows), "Photos"), so the
-  design has to change. The recommendation and the owner decision it waits on are in
-  HANDOVER §6.1. Until then, each photo has a single copy.
-  [`docs/OPERATIONS.md` §6.13](../OPERATIONS.md#613-photographs--bucket-versioning-owner-cloudflare-dashboard)
-  is stale on this point: it treats versioning as a Cloudflare dashboard setting the
-  owner can turn on. Current status:
+- **Open item: a second copy of the photos (finding F02, backup half).** Photo recovery
+  was planned on bucket versioning, and **Cloudflare R2 supports neither object
+  versioning nor object tagging**. The recommendation and the owner decision it waits on
+  are in [`docs/HANDOVER.md` §6.1](../HANDOVER.md#61-waiting-on-the-owners-decision).
+  Until then, each photo has a single copy. Current status:
   [AUDITOR-BRIEF §18](../../AUDITOR-BRIEF.md#18-known-gaps-and-open-items).
-- **Do not run `npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`) against the
-  production photo bucket. It **replaces the bucket's whole lifecycle configuration**
-  and deletes any rule added in the dashboard
-  ([`docs/OPERATIONS.md` §6.13](../OPERATIONS.md#613-photographs--bucket-versioning-owner-cloudflare-dashboard),
-  step 0).
+- **`npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`) only prints a notice since
+  2026-12-19, and nothing needs it. Do not run it from an older checkout: there it
+  **replaces the photo bucket's whole lifecycle configuration**
+  ([`docs/OPERATIONS.md` §6.13](../OPERATIONS.md#613-photographs--bucket-versioning-owner-cloudflare-dashboard)).
 
 ### 4.6 GPS
 
@@ -724,7 +721,7 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
 |---|---|---|
 | `/api/cron/sla-escalate` | :15 and :45, 03:00–14:59 | Marks approval steps that broke their working-hours budget. Level 1 at the breach, level 2 at twice the budget. Writes `escalationLevel`, an `ESCALATE` audit row, notifications and an alert. **Never changes workflow state.** |
 | `/api/cron/keep-warm` | every 4 minutes, 03:00–14:59 | Keeps the function and the database pool warm. Each run is also the availability probe for the service levels. |
-| `/api/cron/photo-gc` | 03:00 daily | Processes photos soft-deleted more than 30 days ago (see the F02 item in 4.5). |
+| `/api/cron/photo-gc` | 03:00 daily | Deletes for good the files and rows of photos soft-deleted more than 30 days ago (see 4.5). |
 | `/api/cron/retention-sweep` | 03:30 daily | Prunes stale rate-limit rows, notifications, cron-run rows and old import payloads, per [`docs/compliance/DATA-RETENTION-SCHEDULE.md`](../compliance/DATA-RETENTION-SCHEDULE.md). Never touches the audit ledgers. |
 | `/api/cron/email-drain` | every 10 minutes, 03:00–14:59 | F1: sends the notification e-mail digests (above). Does nothing until `NOTIFY_EMAIL_ENABLED=on`. Warning-tier heartbeat. |
 
@@ -761,7 +758,7 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
 | `ci.yml` | every push | Typecheck, lint, unit tests, `next build`, `npm audit` gate, Postgres integration suites, Playwright login test, backup restore chain, secrets scan; on `main`, post-deploy smoke. |
 | `db-backup.yml` | 02:00 UTC daily | `pg_dump` → integrity gates → age encryption → `nmwc-backups`; reports to `/api/ops/backup-report`. Decrypting a dump needs the age private key (see below the table). |
 | `restore-drill.yml` | 04:00 UTC on the 1st | Monthly restore drill. **It has never succeeded:** its scheduled run on 2026-10-01 failed at preflight because the `NEON_API_KEY` and `NEON_PROJECT_ID` GitHub secrets are missing. See [`docs/OPERATIONS.md` §6.12](../OPERATIONS.md#612-turning-the-restore-drill-on-owner-neon-console). |
-| `r2-config.yml` | 05:00 UTC daily | Checks the backup bucket's 30-day expiry and the photo bucket's versioning. It needs R2 admin tokens. The photo half cannot pass as written, because R2 does not support versioning (F02, section 4.5). Current status: [AUDITOR-BRIEF §10](../../AUDITOR-BRIEF.md#10-deployment-and-operations) and [§18](../../AUDITOR-BRIEF.md#18-known-gaps-and-open-items). |
+| `r2-config.yml` | 05:00 UTC daily | Checks the backup bucket's 30-day expiry and the photo bucket's versioning. It needs R2 admin tokens. The photo half cannot pass as written, because R2 does not support versioning (F02's backup half, section 4.5). Current status: [AUDITOR-BRIEF §10](../../AUDITOR-BRIEF.md#10-deployment-and-operations) and [§18](../../AUDITOR-BRIEF.md#18-known-gaps-and-open-items). |
 | `keep-warm.yml`, `sla-escalate.yml` | same grid as Vercel | Backup callers of the same endpoints; GitHub's scheduled runs are sparse. Duplicate calls are harmless: the sweep is claim-guarded and idempotent. |
 | `cron-scheduler.yml`, `provision-app-role.yml` | manual only | Check or fix the external cron-job.org jobs; provision the `nmwc_app` role (asks for the target endpoint id). |
 
@@ -892,7 +889,7 @@ from `lib/compliance/pii-classification.ts`.
 | `scripts/golive/` | `build-masters.ts` (builds the go-live master files from the business sources), `bootstrap-accounts.ts`, `audit-accounts.ts`, `verify-credentials.ts`. They read or write `golive-data/`, which is gitignored and private. |
 | `scripts/dev/` | Merge-loop and safety helpers: `ci-watch-sha.sh` (waits for CI on an exact commit), `deploy-watch.sh`, `build-id.cjs`, `prod-run.cjs` (runs a script against production without printing the connection string; an operator script copied into a checkout for it as `*.tmp.ts` is gitignored, and is still deleted after use), `env-check.cjs` (is `.env` production?), `leak-check.cjs` (no known password literal in the public docs). See [`docs/HANDOVER.md` §2](../HANDOVER.md#2-how-a-change-is-made-verified-and-merged-here). |
 | `scripts/qa/`, `scripts/ci/`, `scripts/compliance/` | `run-with-env.mjs` (loads `.env` for integration runs; refuses production since 2026-10-11, [OPERATIONS §5j](../OPERATIONS.md)), synthetic data, CI's action-worker check (`check-action-workers.ts`), the PII inventory builder (`build-pii-inventory.ts`). |
-| `scripts/*.ts` (root) | A mix; check each file's header before running it. **Current tools:** `print-required-secrets.ts` (`npm run ops:print-secrets`, the secret-name checklist that OPERATIONS and the backup workflow point to), `build-import-templates.ts` (regenerates `docs/import-templates/*.xlsx`), `build-role-guides.ts` (`npm run guide:roles`; the role guides in `docs/guide/` are out of date, see the `docs/` row), `guide-html-to-pdf.ts` (`npm run guide:pdf`); `npm run guide:build` renders every guide PDF from the committed HTML on your computer (owner item 21). The scripts that wrote with no production check (`wipe-synthetic-data.ts`, `flatten-customer-branches.ts`, `cleanup-synthetic-test.ts`, `seed-demo-edit.ts`), and `synthetic-launch-test.ts`, which simulated a day of activity on the live site, were deleted on 2026-10-11 (owner decisions; git history keeps them), and every script left that opens a database refuses production unless `--expect-host` names it ([OPERATIONS §5j](../OPERATIONS.md)). **Act on the live app or on accounts:** `bulk-reset-credentials.ts` (resets passwords behind `CONFIRM_CREDENTIAL_RESET=yes`), `capture-guide-screenshots.ts` and `capture-steward-screenshots.ts` (`npm run guide:capture`, `guide:capture:steward`; sign in to the live app; they refuse to start without `--expect-host ep-sweet-haze`, owner decisions 2026-10-11, and take their accounts from `GUIDE_*_USERNAME` / `GUIDE_*_PASSWORD` set for the run, owner item 20 — no credential is written in them). **Do not run on production:** `r2-setup-lifecycle.ts` (`npm run ops:r2-setup`; section 4.5). |
+| `scripts/*.ts` (root) | A mix; check each file's header before running it. **Current tools:** `print-required-secrets.ts` (`npm run ops:print-secrets`, the secret-name checklist that OPERATIONS and the backup workflow point to), `build-import-templates.ts` (regenerates `docs/import-templates/*.xlsx`), `build-role-guides.ts` (`npm run guide:roles`; the role guides in `docs/guide/` are out of date, see the `docs/` row), `guide-html-to-pdf.ts` (`npm run guide:pdf`); `npm run guide:build` renders every guide PDF from the committed HTML on your computer (owner item 21). The scripts that wrote with no production check (`wipe-synthetic-data.ts`, `flatten-customer-branches.ts`, `cleanup-synthetic-test.ts`, `seed-demo-edit.ts`), and `synthetic-launch-test.ts`, which simulated a day of activity on the live site, were deleted on 2026-10-11 (owner decisions; git history keeps them), and every script left that opens a database refuses production unless `--expect-host` names it ([OPERATIONS §5j](../OPERATIONS.md)). **Act on the live app or on accounts:** `bulk-reset-credentials.ts` (resets passwords behind `CONFIRM_CREDENTIAL_RESET=yes`), `capture-guide-screenshots.ts` and `capture-steward-screenshots.ts` (`npm run guide:capture`, `guide:capture:steward`; sign in to the live app; they refuse to start without `--expect-host ep-sweet-haze`, owner decisions 2026-10-11, and take their accounts from `GUIDE_*_USERNAME` / `GUIDE_*_PASSWORD` set for the run, owner item 20 — no credential is written in them). **Does nothing any more:** `r2-setup-lifecycle.ts` (`npm run ops:r2-setup`) prints why and stops (section 4.5). |
 | `tests/unit/` | Vitest + jsdom. Includes the structural `*-guard.test.ts` files: do not delete or loosen them. |
 | `tests/integration/` | Postgres-backed suites, each gated by a `RUN_*` flag. **Never point them at production.** |
 | `tests/e2e/` | Playwright: `login.spec.ts` runs in CI; `golive-update-flow.spec.ts` needs a live R2 bucket. |
