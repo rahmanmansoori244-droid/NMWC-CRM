@@ -850,20 +850,27 @@ owner's twelve rules of that day
 1. The salesman of the route, or a Manager of the region, opens a **credit** customer and
    sends new photos of one or more of the four credit papers: ID card, membership
    certificate, VAT certificate, tax card. It is always the whole paper, 1 to 4 pages. A
-   salesman must first have the customer's channel, phone and contact person in place.
+   salesman must first have the customer's channel, phone and contact person in place. A
+   photo that did not go up holds Submit until he sends it again, takes another or leaves it
+   out, so a paper cannot arrive one page short by accident. What he took is kept on his
+   phone for seven days, until it is sent: the photos' ids, never a picture.
 2. Nothing on the customer changes yet. A salesman's request goes to the Supervisor step
-   (the region's Manager), then to the region's Accountant; a Manager's own goes straight to
-   the Accountant. The approver sees the new pages beside the pages on file and decides one
-   request at a time, never in bulk.
+   (the region's Manager; the sender reads "Manager"), then to the region's Accountant; a
+   Manager's own goes straight to the Accountant. The approver sees the new pages beside the
+   pages on file and decides one request at a time, never in bulk.
 3. At the last approval the new pages go on the customer's file and the old pages of those
    papers leave it. The old ones are deleted 30 days later.
 4. A paper that is sent back stays on its sender's list until he sends that paper again or
-   clears it. If he does neither, its photos are deleted 30 days after the day it was sent
-   back.
+   clears it, so several sent-back requests of one customer can wait on him at once. A request
+   that a merge closed does not count as sending it again. If he does nothing, or clears it,
+   its photos are deleted 30 days after the day it was sent back. New photos of another paper
+   that he took on the same form are not cleared with it: they wait in the customer's empty
+   form on his phone.
 
 It is one `CustomerEdit` row and needed no database change. A build from before 2026-12-19
-does not know it and would approve it as an update with no changes, so before going back to
-one, read [OPERATIONS §4](../OPERATIONS.md). What the owner was not asked is in
+does not know it. Its approval steps are stored in a form such a build cannot read, so it
+refuses every decision on one; before going back to it, read
+[OPERATIONS §4](../OPERATIONS.md). What the owner was not asked is in
 [04 A10](04-PENDING-WORK.md).
 
 ---

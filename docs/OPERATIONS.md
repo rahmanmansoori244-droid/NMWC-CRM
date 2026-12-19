@@ -114,6 +114,11 @@ have no step at all and could not be decided. So:
   (or of anything in `lib/approval-chains.ts`) must keep `readFrozenChain` and
   `parseChain`'s object reader. To go back, revert only the enable commit: the reader stays
   and new requests are written as arrays again; the objects already written stay readable.
+- **Renewed credit papers write an object already** (2026-12-19), in a form of their own that
+  needs no switch: `{ paper, calendar, steps }`, with the version under `paper`. Every build from
+  `claude/audit-gaps-final` on refuses a form it does not know, and that is meant (below).
+  a454239 and older read it as one Supervisor step. So from the day renewed papers are in
+  production, the Instant Rollback floor above holds, with the switch on or off.
 
 | Step | Who | When | Done (date, in the go-live log) |
 |---|---|---|---|
@@ -121,15 +126,25 @@ have no step at all and could not be decided. So:
 | 2. The enable commit, deployed; smoke; the next request sent reads `{ "v": 2, "calendar": …, "steps": [ … ] }` in its `approvalChain` (read-only, through `prod-run.cjs`, §5j) | operator | the first working day after step 1 has served production and passed smoke — **the owner sets the date** (04-PENDING A9) | |
 | 3. From here, the Instant Rollback floor is the step-1 build: write it in the go-live log | operator | with step 2 | |
 
-**Renewed credit papers (2026-12-19): before going back to a build that does not have them.**
-A renewed paper is stored as a change request that changes no field, with its new pages named
-on it. A build from before `claude/renewed-papers` does not know what those names mean. It
-shows such a request as an ordinary one ("No field changes were captured on this edit."), lets
-the Manager and the Accountant approve it, also in bulk, writes nothing to the customer, and
-tells the sender that his changes are live. The new paper is then not on file and nobody is
-warned. There is no migration, so nothing in the database stands in the way of going back; only
-the requests that wait do. So, before an Instant Rollback to such a build, or a revert of that
-branch:
+**Renewed credit papers (2026-12-19): going back to a build that does not have them.** There is no
+migration, and a waiting paper is safe: such a build can decide nothing on it. To it the request is
+a change that changes no field, and approving that would put nothing on file. So the request's
+approval steps are stored in a form that build does not read (above). It refuses every approval, a
+bulk one too, and every send-back, with "This request's stored approval steps cannot be read, so
+nothing was done", and it writes nothing. Its lists, its Work page and its deadline job go on as
+usual; only that request's own page answers with the error page. This was tried with the build that
+production ran on 2026-12-19 (142701b). The paper waits as it is until the newer build is back, and
+is then decided as usual. Meanwhile:
+
+- no other request can be sent for that customer, as while any request waits;
+- a paper that was sent back is on its sender's list there as an ordinary sent-back change, and
+  he cannot send it again. If he sends an ordinary change it leaves that list, and is back when
+  the newer build is; if he clears it, it stays cleared. Tell him to wait.
+
+**The same words in a browser tab that was open before the deployment:** Vercel can go on serving
+such a tab with the build it was opened with. Reload the page.
+
+Tell the Managers and the Accountants concerned that those papers wait. To see which regions:
 
 1. List the renewed papers that wait for a decision (read-only, through `prod-run.cjs`, §5j; it
    names no customer). `SUPERVISOR` is the region's Manager, and the times are UTC:
@@ -143,14 +158,10 @@ branch:
     ORDER BY e."submittedAt";
    ```
 
-2. No row: go back. Otherwise ask the Managers and Accountants of those regions to approve them
-   or send them back first, on the build that still runs: in Approvals their cards say "Renewed
-   paper: …". A paper that was sent back already is safe, because no build approves one.
-3. If production cannot wait, go back, and tell those Managers and Accountants at once not to
-   approve a request that says "No field changes were captured on this edit." They can reject
-   it there.
-4. One approved there by mistake has to be sent again when the newer build is back. Its request
-   reads approved, its paper is not on file, and its photos stay in storage.
+2. When renewed papers are to be given up for good (a revert of that branch, not a short step
+   back), have them decided first, on the build that still runs: in Approvals their cards say
+   "Renewed paper: …". After the revert nobody can decide one, or send anything else for that
+   customer.
 
 ## 5. Database migrations
 
@@ -1165,6 +1176,8 @@ These are measured, not aspirational. Two different RPOs apply and conflating th
 
 **A photo the nightly clean-up deleted cannot come back either, and no restore needs it to.** It deletes a file only 30 days after the photo was replaced or removed (§5n), and dumps are kept 30 days: in any dump still held, a photo that was in use then still has its file. Rows that were already "removed" in the restored database may point at files that are gone; nothing shows them, and the next clean-up finishes them.
 
+**One exception: the pages of a renewed credit paper that was sent back.** They are in use until the very night they are deleted, 30 days after the send-back (§5n). Put the database back to a day before that night, and the sender's form lists them again without their files: he could send a paper nobody can see. So after any restore run the clean-up once before people sign in (§6.3a step 5). It removes those pages, and the form then asks for new ones.
+
 ### 6.3 What a restore does not bring back
 
 `pg_dump` carries tables, data, indexes, constraints, triggers, functions and the `_prisma_migrations` ledger. It does **not** carry:
@@ -1191,6 +1204,7 @@ Do these steps, in this order, as soon as the new host serves production:
 2. **Update the GitHub `DIRECT_URL` secret** (Settings → Secrets and variables → Actions) to the new host's owner connection string — the same value as Vercel Production's `DIRECT_URL`.
 3. **Run the backup by hand:** Actions → **DB Backup** → Run workflow.
 4. **Check its newest-record time is today.** Open the run's summary: "newest record in this database (UTC, checked after the upload)" must be today's date (UTC). That is the database's newest record when the check ran, after the dump and the upload, which is what tells a live database from a dead one; the line below it, "newest record before the dump (UTC, from the manifest; the backup holds at least this)", is the newest record the backup is sure to contain (third round of the review). If it is older, the app has not written to the new database since the switch: sign in to the app once (a sign-in writes an audit row), or wait for the next scheduled job (keep-warm runs every 4 minutes from 03:00 to 15:00 UTC), and run the backup again. If it is still old, `DIRECT_URL` (the secret) and Vercel's `DATABASE_URL` name different databases — stop and compare them. A run by hand only warns about an old record; the nightly run fails on it.
+5. **Run the photo clean-up once, before people sign in** (why: §6.2, "One exception"): Vercel → Settings → Cron Jobs → `/api/cron/photo-gc` → **Run**, once the deployment of step 1 is live. `photo-gc` on the bearer health probe must then show a run of today with no `lastError`.
 
 The repository variable `PROD_DB_HOST_MARKER` is no longer read by any workflow (the list replaced it); it can be deleted.
 
@@ -1204,7 +1218,7 @@ Use when the damage is recent and the database itself is healthy.
 4. Re-create the runtime role on it: `ALLOW_PRODUCTION=1 DIRECT_URL='<branch owner URL>' NMWC_APP_PASSWORD='<new>' npx tsx scripts/ops/app-role.ts create` then `grant`, then `verify` with `NMWC_APP_URL`.
 5. Verify the restore properly: `npx tsx scripts/ops/restore-verify.ts --url '<branch owner URL>' --expect-app-role`.
 6. Promote the branch to the primary in the Neon console, or repoint Vercel Production `DATABASE_URL` / `DIRECT_URL` at it and redeploy.
-6a. **Point the guards and the backup at the new host — §6.3a, every step:** the new marker first in `config/production-hosts.txt` (the old one kept), `git pull` of that list into every clone and worktree on every computer (the production `.env` clone first, then `env-check` there), the GitHub `DIRECT_URL` secret to the new host, the backup run by hand, and its newest-record time checked to be today. Do it before anything else runs on the new production: until then `prod-run.cjs` refuses it and the other guards do not see it as production.
+6a. **Point the guards and the backup at the new host — §6.3a, every step:** the new marker first in `config/production-hosts.txt` (the old one kept), `git pull` of that list into every clone and worktree on every computer (the production `.env` clone first, then `env-check` there), the GitHub `DIRECT_URL` secret to the new host, the backup run by hand, its newest-record time checked to be today, and the photo clean-up run once. Do it before anything else runs on the new production: until then `prod-run.cjs` refuses it and the other guards do not see it as production.
 7. **Revoke sessions.** Set `sessionsRevokedAt = now()` on every user, or rotate `AUTH_SECRET`; otherwise a JWT issued before the restore still authenticates against the restored user table.
 8. Confirm: `curl -H "Authorization: Bearer $HEALTH_BEARER" https://nmwc-cm.vercel.app/api/health` — `checks.db: ok` and no cron alarms.
 
@@ -1217,7 +1231,7 @@ Use when the damage predates the PITR window, or PITR cannot reach a good state.
 3. Fetch the newest dump and its manifest from `nmwc-backups`, decrypt with the age identity, and load it with `BACKUP_AGE_RECIPIENTS="$(age-keygen -y <identity file>)" RESTORE_TARGET_URL='<branch owner URL>' RESTORE_DUMP=./dump.sql.gz bash scripts/ops/restore-load.sh` from the repository root (it needs `psql`, `age` and `shred`; it refuses a production URL, owner decisions 2026-10-11). Set `BACKUP_AGE_RECIPIENTS` as shown — it is a repository variable, not in your shell — or the script keeps no log at all, and the summary is all you will have. It runs `psql -f - -v ON_ERROR_STOP=1 -v VERBOSITY=verbose --echo-errors` (`-f -` is what makes psql number the dump line on every error), prints a summary of phase, dump line, SQLSTATE and table, keeps the full log only as `restore.log.age` encrypted to `BACKUP_AGE_RECIPIENTS`, and shreds the plaintext. **The full log can quote customer rows** — a failed COPY or constraint prints the row it failed on — so decrypt it (`age -d -i <identity> restore.log.age`) only on your own machine, and never paste it into an issue, a chat, a CI log or anything else in this public repository.
 4. Re-create the runtime role (Runbook A step 4).
 5. `npx tsx scripts/ops/restore-verify.ts --url '<branch owner URL>' --manifest manifest.json --expect-app-role`. This is the step that catches the dangerous failure: pg_dump writes triggers **after** the data, so a truncated restore comes back with every customer row present and the append-only audit triggers missing.
-6. Steps 6–8 from Runbook A — **including step 6a** (§6.3a: the marker list, `git pull` of it into every clone, the GitHub `DIRECT_URL` secret, the backup by hand, its newest-record time today).
+6. Steps 6–8 from Runbook A — **including step 6a** (§6.3a: the marker list, `git pull` of it into every clone, the GitHub `DIRECT_URL` secret, the backup by hand, its newest-record time today, the photo clean-up once).
 
 The monthly drill (`.github/workflows/restore-drill.yml`) performs exactly steps 2–5 against a throw-away branch, with the same load script, and publishes the timings. Run it on demand before you ever need it for real: **Actions → Restore drill → Run workflow**.
 
@@ -1226,7 +1240,7 @@ The monthly drill (`.github/workflows/restore-drill.yml`) performs exactly steps
 1. Provision PostgreSQL 17 anywhere, with the `pg_trgm` extension available.
 2. Runbook B steps 3–5 against it.
 3. Repoint Vercel Production at the new host and redeploy. The build runs `prisma migrate deploy`, which will be a no-op on a correctly restored database.
-3a. **Point the guards and the backup at the new host — §6.3a, every step** (the new host's marker first in `config/production-hosts.txt`, the old kept; `git pull` of it into every clone and worktree, the production `.env` clone first; the GitHub `DIRECT_URL` secret; the backup by hand; its newest-record time today). On another provider the marker is the start of the new host name, at least 6 characters.
+3a. **Point the guards and the backup at the new host — §6.3a, every step** (the new host's marker first in `config/production-hosts.txt`, the old kept; `git pull` of it into every clone and worktree, the production `.env` clone first; the GitHub `DIRECT_URL` secret; the backup by hand; its newest-record time today; the photo clean-up once). On another provider the marker is the start of the new host name, at least 6 characters.
 4. Runbook A steps 7–8.
 5. Photographs: if R2 is also gone, they are gone. Record what was lost.
 
@@ -2058,6 +2072,13 @@ curl -fsSL -H "Authorization: Bearer $HEALTH_BEARER" https://nmwc-cm.vercel.app/
 ### Symptom: Salesman cannot see a customer
 - Verify the customer has a branch on the salesman's `ownedRouteId` (Manager can check from `/users`).
 - If the customer is multi-route, only branches on his route show up; he should still be able to open the customer profile.
+
+### Symptom: "This request's stored approval steps cannot be read, so nothing was done."
+For a renewed credit paper (2026-12-19) this means that the page came from a build that does not have renewed papers: a browser tab that was open before the deployment, or production put back to an older build (§4, "Renewed credit papers"). Nothing is wrong with the request.
+1. Reload the page. In the current build it opens as "Renewed paper: …" and can be decided.
+2. If it still says so, look at which build production runs. After a step back the paper waits until the newer build is back.
+
+For any other request the stored steps are not what the app writes. The log line `approval_chain.unreadable` says what is wrong with them. Nobody can act on the request until an engineer repairs the row, with the owner's OK (§5e).
 
 ### Symptom: "This renewed-paper request cannot be read, so nothing was done."
 A renewed credit paper (2026-12-19) whose record is not exactly what this build writes for one. Its page shows that sentence and no buttons, and its card in Approvals says "Renewed paper: cannot be read". Neither an approval nor a rejection is taken: one that is sent all the same is refused, and the log line `renewed_paper.unreadable` holds the request's id (`editId`, §5g). Only such a decision writes that line, not opening the page. Until the request is repaired no other request can be sent for that customer, and the customer cannot be archived.

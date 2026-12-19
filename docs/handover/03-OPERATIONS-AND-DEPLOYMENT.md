@@ -567,12 +567,14 @@ be decided. That build ships the flag off; the enable commit comes after it has 
 production. To undo the object form, revert only the enable commit, never the reader
 ([OPERATIONS §4](../OPERATIONS.md#4-deploy), "The approval chain's stored form").
 
-**Once renewed credit papers are in production (`claude/renewed-papers`, 2026-12-19), have
-the waiting ones decided before you go back to a build that does not have them.** They need
-no migration, so the check above prints nothing for them. An older build shows such a
-request as an update with no changes: approving it there writes nothing and tells the sender
-that his changes are live. The read-only query that lists them and the steps are in
-[OPERATIONS §4](../OPERATIONS.md#4-deploy), "Renewed credit papers".
+**Once renewed credit papers are in production (`claude/renewed-papers`, 2026-12-19), a step
+back to a build without them is safe for the ones that wait, but nobody can decide them
+there.** They need no migration, so the check above prints nothing for them. Their approval
+steps are stored in a form the older build refuses to read, so it decides nothing on them,
+and they wait until the newer build is back. Two things to know: the same refusal appears in
+a browser tab that was open before the deployment (reload it), and the floor of the paragraph
+above holds from that day on, with the switch on or off. The read-only query that lists the
+waiting ones is in [OPERATIONS §4](../OPERATIONS.md#4-deploy), "Renewed credit papers".
 
 **Redeploying without a laptop:** Vercel → Deployments → the current production deployment
 → **Redeploy** ([CREDENTIAL-ROTATION.md](../CREDENTIAL-ROTATION.md) step 1.4). A changed
