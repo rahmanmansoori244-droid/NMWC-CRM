@@ -128,9 +128,9 @@ function roundDecisions(cycle: number, decisions: readonly DecisionRow[] | null 
     .map((x) => x.d);
 }
 
-function sendBackOf(d: DecisionRow): SendBack {
+function sendBackOf(d: DecisionRow, nameOf: (role: string) => string = stepName): SendBack {
   return {
-    step: stepName(d.role),
+    step: nameOf(d.role),
     stepIndex: d.stepIndex,
     by: d.actor?.fullName ?? null,
     at: d.at,
@@ -183,10 +183,14 @@ export function requestReasonOf(
 }
 
 /** Every rejection of one round, oldest first. */
-export function roundSendBacks(cycle: number, decisions: readonly DecisionRow[] | null | undefined): SendBack[] {
+export function roundSendBacks(
+  cycle: number,
+  decisions: readonly DecisionRow[] | null | undefined,
+  nameOf: (role: string) => string = stepName
+): SendBack[] {
   return roundDecisions(cycle, decisions)
     .filter((d) => d.decision === DECISION_REJECTED)
-    .map(sendBackOf);
+    .map((d) => sendBackOf(d, nameOf));
 }
 
 /**
@@ -198,12 +202,16 @@ export function roundSendBacks(cycle: number, decisions: readonly DecisionRow[] 
  * row's own decisionReason is that same latest send-back's reason, so it stands
  * in when the decision row carries none, and a row with no decision rows at all
  * (an older row, a seeded fixture) is read off the request itself.
+ *
+ * `nameOf`: what a step is called to this reader. The sender of a renewed paper
+ * reads "Manager" for the first one (lib/approval-chains.ts renewedPaperStepName).
  */
 export function sentBackTrail(
   edit: Pick<ReasonEdit, 'cycle' | 'decisionReason' | 'reviewedAt' | 'reviewedBy'>,
-  decisions: readonly DecisionRow[] | null | undefined
+  decisions: readonly DecisionRow[] | null | undefined,
+  nameOf: (role: string) => string = stepName
 ): { latest: SendBack; earlier: SendBack[] } {
-  const sendBacks = roundSendBacks(edit.cycle, decisions);
+  const sendBacks = roundSendBacks(edit.cycle, decisions, nameOf);
   const note = text(edit.decisionReason);
   const latest = sendBacks.at(-1);
   if (!latest) return { latest: sendBackFromRow(edit, note), earlier: [] };
@@ -227,7 +235,7 @@ export type CurrentReason =
 
 export function currentReason(edit: ReasonEdit, decisions: readonly DecisionRow[] | null | undefined): CurrentReason {
   const round = roundDecisions(edit.cycle, decisions);
-  const sendBacks = round.filter((d) => d.decision === DECISION_REJECTED).map(sendBackOf);
+  const sendBacks = round.filter((d) => d.decision === DECISION_REJECTED).map((d) => sendBackOf(d));
   const lastIsRejection = round.at(-1)?.decision === DECISION_REJECTED;
   const note = text(edit.decisionReason);
   const latest = sendBacks.at(-1);

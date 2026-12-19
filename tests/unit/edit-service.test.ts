@@ -104,7 +104,7 @@ vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 
 import { clearReturnedEditAction, submitEditAction } from '@/services/edits';
 import { renewedPaperEntries } from '@/lib/renewed-papers';
-import { RETURNED_CLEARED_REASON } from '@/lib/returned-work';
+import { RETURNED_CLEARED_BY_SENDER_REASON, RETURNED_CLEARED_REASON } from '@/lib/returned-work';
 
 // cuids, as the schema requires.
 const CUST = 'ckcustomer0000000000000001';
@@ -1138,8 +1138,12 @@ describe('launch fix (review) — he clears a sent-back request he has nothing t
   });
 
   describe('a renewed paper (owner decisions 2026-12-19)', () => {
+    const SENT_BACK = new Date('2026-12-02T06:30:00.000Z');
     const paper = () =>
-      sentBack({ attachmentChanges: renewedPaperEntries([{ kind: 'TAX_CARD', attachmentIds: ['p1', 'p2'] }]) });
+      sentBack({
+        reviewedAt: SENT_BACK,
+        attachmentChanges: renewedPaperEntries([{ kind: 'TAX_CARD', attachmentIds: ['p1', 'p2'] }]),
+      });
     /** The customer's lock, then whether it still waits on him. */
     const waiting = (ids: string[]) =>
       tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
@@ -1164,11 +1168,27 @@ describe('launch fix (review) — he clears a sent-back request he has nothing t
         deletedAt: null,
         customerId: null,
       });
+      // Their 30 days run from the day it was sent back, not from today.
+      expect(tx.attachment.updateManyAndReturn.mock.calls[0]![0].data).toEqual({ deletedAt: SENT_BACK });
       expect(audit.writeAudit.mock.calls.map((c) => [c[2].action, c[2].entityId, c[2].reason])).toEqual([
         ['UPDATE', 'e-returned', RETURNED_CLEARED_REASON],
         ['SOFT_DELETE', 'p1', 'page of a sent-back renewed paper that its sender cleared'],
         ['SOFT_DELETE', 'p2', 'page of a sent-back renewed paper that its sender cleared'],
       ]);
+    });
+
+    it('a Manager’s own: the permanent record does not say that a salesman cleared it', async () => {
+      h.user = { id: 'u-sales', role: 'MANAGER', username: 'mgr' };
+      db.customerEdit.findUnique.mockResolvedValue(paper());
+      waiting(['e-returned']);
+      expect(await clear()).toEqual({ ok: true, data: { editId: 'e-returned' } });
+      expect(audit.writeAudit.mock.calls[0]![2]).toMatchObject({
+        entityId: 'e-returned',
+        reason: RETURNED_CLEARED_BY_SENDER_REASON,
+      });
+      // Either of the two takes it off the lists.
+      const asked = tx.$queryRaw.mock.calls.map((c: unknown[]) => sqlOf(c)).find((q) => q.text.includes('"AuditLog" a'))!;
+      expect(asked.values).toEqual(expect.arrayContaining([RETURNED_CLEARED_REASON, RETURNED_CLEARED_BY_SENDER_REASON]));
     });
 
     it('one he sent again in the meantime keeps them: nothing is written', async () => {

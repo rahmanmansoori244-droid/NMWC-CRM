@@ -9,15 +9,17 @@ import {
   DEVICE_DRAFT_PREFIXES,
   announceRequestClosed,
   clearDeviceDrafts,
+  clearPaperPagesCopy,
   countDeviceDrafts,
   createDraftKey,
   deviceDraftExpired,
   draftAgeText,
   onRequestClosed,
+  paperPagesDraftKey,
   signedFormDraftKey,
   sweepExpiredDeviceDrafts,
 } from '@/lib/device-drafts';
-import { emptyCreateBranch, emptyCreateForm, serializeCreateCopy } from '@/lib/create-draft';
+import { emptyCreateBranch, emptyCreateForm, parsePaperPagesCopy, serializeCreateCopy } from '@/lib/create-draft';
 import { enrichmentBase } from '@/lib/enrichment-draft';
 import { draftBranchStates, loadedFormState, type LoadedCustomer } from '@/lib/enrichment-patch';
 
@@ -217,8 +219,22 @@ describe('the keys: each names the user and the form it belongs to', () => {
     expect(signedFormDraftKey('u1', 'ckedit2')).not.toBe(signedFormDraftKey('u1', 'ckedit1'));
   });
 
+  it('renewed credit papers: per customer, and per sent-back request he corrects', () => {
+    expect(paperPagesDraftKey('u1', 'c1', null)).toBe('nmwc:create:u1:papers:c1:new');
+    expect(paperPagesDraftKey('u1', 'c1', 'ckedit1')).toBe('nmwc:create:u1:papers:c1:ckedit1');
+    expect(paperPagesDraftKey('u1', 'c2', null)).not.toBe(paperPagesDraftKey('u1', 'c1', null));
+    // Never the new-customer form's one slot: a list of pages is no form of his.
+    expect(paperPagesDraftKey('u1', 'c1', null)).not.toBe(createDraftKey('u1', null));
+  });
+
   it('all under the prefixes Sign out clears', () => {
-    for (const k of [createDraftKey('u1', null), createDraftKey('u1', 'e'), signedFormDraftKey('u1', 'e')]) {
+    for (const k of [
+      createDraftKey('u1', null),
+      createDraftKey('u1', 'e'),
+      signedFormDraftKey('u1', 'e'),
+      paperPagesDraftKey('u1', 'c1', null),
+      paperPagesDraftKey('u1', 'c1', 'e'),
+    ]) {
       expect(DEVICE_DRAFT_PREFIXES.some((p) => k.startsWith(`${p}u1:`)), k).toBe(true);
     }
   });
@@ -254,6 +270,95 @@ describe('Sign out counts the new-customer copies that hold unsent work', () => 
     window.localStorage.setItem(signedFormDraftKey('u1', 'e1'), JSON.stringify({ v: 1, savedAt: NOW - HOUR, token: 't', ids: ['p1'] }));
     window.localStorage.setItem(signedFormDraftKey('u1', 'e2'), JSON.stringify({ v: 1, savedAt: NOW - 8 * DAY, token: 't', ids: ['p1'] }));
     expect(countDeviceDrafts('u1'), 'the one past its keep time is not counted').toBe(2);
+  });
+});
+
+// Independent review 2026-12-19: Clear, beside the form that corrects a sent-back renewal,
+// threw away photos he had just taken on that form of another paper.
+describe('a sent-back renewal he clears', () => {
+  const BACK = paperPagesDraftKey('u1', 'c1', 'e-back');
+  const EMPTY = paperPagesDraftKey('u1', 'c1', null);
+  const put = (key: string, papers: unknown[], savedAt = NOW - HOUR) =>
+    window.localStorage.setItem(key, JSON.stringify({ v: 1, savedAt, papers }));
+  const read = (key: string) => parsePaperPagesCopy(window.localStorage.getItem(key));
+  /** It still waits for his ID card and tax card. */
+  const clear = () =>
+    clearPaperPagesCopy('e-back', { userId: 'u1', customerId: 'c1', kinds: ['ID_CARD', 'TAX_CARD'] });
+  const ID_CARD = { kind: 'ID_CARD', chosen: true, ids: ['i1', 'i-new'] };
+  const VAT = { kind: 'VAT_CERT', chosen: true, ids: ['v1', 'v2'] };
+
+  it('its own papers go from the phone, the pages he took of them again included', () => {
+    expect(clear()).toBe(false);
+    put(BACK, [ID_CARD, { kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    expect(clear()).toBe(false);
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('pages of a paper it did not wait for move to the empty form, as he left them', () => {
+    put(BACK, [
+      ID_CARD,
+      { kind: 'MEMBERSHIP_CERT', chosen: true, ids: [] },
+      { ...VAT, chosen: false },
+    ]);
+    expect(clear()).toBe(true);
+    expect(read(EMPTY)).toEqual({ savedAt: NOW, papers: [{ ...VAT, chosen: false }] });
+    expect(window.localStorage.getItem(BACK)).toBeNull();
+    // A retried Clear, or one from another screen, changes nothing more.
+    expect(clear()).toBe(true);
+    expect(read(EMPTY)!.papers).toEqual([{ ...VAT, chosen: false }]);
+  });
+
+  it('after what the empty form holds already; a paper still has four pages at most', () => {
+    put(EMPTY, [
+      { kind: 'ID_CARD', chosen: true, ids: [] },
+      { kind: 'VAT_CERT', chosen: false, ids: ['v-old-1', 'v-old-2', 'v-old-3'] },
+    ]);
+    put(BACK, [{ kind: 'MEMBERSHIP_CERT', chosen: true, ids: ['m1'] }, VAT]);
+    expect(clear()).toBe(true);
+    expect(read(EMPTY)!.papers).toEqual([
+      { kind: 'ID_CARD', chosen: true, ids: [] },
+      { kind: 'MEMBERSHIP_CERT', chosen: true, ids: ['m1'] },
+      { kind: 'VAT_CERT', chosen: true, ids: ['v-old-1', 'v-old-2', 'v-old-3', 'v1'] },
+    ]);
+  });
+
+  it('nothing moves: the empty form stays as it is, and says whether it has pages', () => {
+    put(BACK, [ID_CARD]);
+    put(EMPTY, [{ kind: 'VAT_CERT', chosen: true, ids: [] }]);
+    expect(clear(), 'a paper he only opened is no page').toBe(false);
+    put(EMPTY, [VAT]);
+    expect(clear()).toBe(true);
+    expect(read(EMPTY)).toEqual({ savedAt: NOW - HOUR, papers: [VAT] });
+  });
+
+  it('a copy past its keep time gives nothing, and takes nothing with it', () => {
+    put(BACK, [VAT], NOW - 8 * DAY);
+    expect(clear()).toBe(false);
+    expect(window.localStorage.length).toBe(0);
+    put(EMPTY, [{ ...VAT, ids: ['v-old'] }], NOW - 8 * DAY);
+    expect(clear()).toBe(false);
+    put(BACK, [VAT]);
+    expect(clear()).toBe(true);
+    expect(read(EMPTY)).toEqual({ savedAt: NOW, papers: [VAT] });
+  });
+
+  it('another request, customer or user keeps its own', () => {
+    const others = [
+      paperPagesDraftKey('u1', 'c1', 'e-other'),
+      paperPagesDraftKey('u1', 'c2', 'e-back'),
+      paperPagesDraftKey('u2', 'c1', 'e-back'),
+      paperPagesDraftKey('u2', 'c1', null),
+    ];
+    for (const key of others) put(key, [VAT]);
+    expect(clear()).toBe(false);
+    for (const key of others) expect(read(key)!.papers, key).toEqual([VAT]);
+  });
+
+  it('a browser that refuses storage has nothing to move', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError');
+    });
+    expect(clear()).toBe(false);
   });
 });
 

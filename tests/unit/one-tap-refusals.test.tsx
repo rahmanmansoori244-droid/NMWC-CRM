@@ -8,7 +8,7 @@
  * The real components, with their server actions mocked to what runAction returns.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({ withdraw: vi.fn(), clear: vi.fn(), archive: vi.fn(), replace: vi.fn() }));
 vi.mock('@/services/creates', () => ({ withdrawCreateAction: h.withdraw }));
@@ -20,6 +20,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: h.replace, refr
 import { WithdrawRequest } from '@/app/(app)/customers/new/WithdrawRequest';
 import { ClearReturned } from '@/app/(app)/rejected/ClearReturned';
 import { ArchiveCustomerButton } from '@/app/(app)/customers/[id]/ArchiveCustomerButton';
+import { onRequestClosed, paperPagesDraftKey } from '@/lib/device-drafts';
+import { hardReplace } from '@/lib/navigate';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -55,6 +57,75 @@ describe('a refused one-tap decision is read out', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
     confirm();
     expect((await screen.findByRole('alert')).textContent).toBe('This request is no longer waiting on you.');
+  });
+
+  // A renewed credit paper is cleared beside the form that corrects it, which keeps a
+  // list of its pages on the phone until this says the request is closed.
+  const paper = { userId: 'u1', customerId: 'c1', kinds: ['TAX_CARD'] as const };
+  it('a cleared one is announced before the page leaves; a refused one is not', async () => {
+    const closed: string[] = [];
+    const off = onRequestClosed('e1', () => closed.push(`e1, ${vi.mocked(hardReplace).mock.calls.length} loads`));
+    const clearIt = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+      confirm();
+    };
+    h.clear.mockResolvedValue({ ok: false, code: 'STATE_CHANGED', message: 'This request is no longer waiting on you.' });
+    const view = render(<ClearReturned editId="e1" then="/customers/c1" paper={paper} />);
+    clearIt();
+    await screen.findByRole('alert');
+    expect(closed).toEqual([]);
+    h.clear.mockResolvedValue({ ok: true, data: { editId: 'e1' } });
+    clearIt();
+    await waitFor(() => expect(hardReplace).toHaveBeenCalledWith('/customers/c1'));
+    expect(closed).toEqual(['e1, 0 loads']);
+    view.unmount();
+    off();
+  });
+
+  it('new photos of another paper are not lost with it: he goes on with them, where the page has the form', async () => {
+    const own = paperPagesDraftKey('u1', 'c1', 'e1');
+    const empty = paperPagesDraftKey('u1', 'c1', null);
+    const onPhone = (kind: string, ids: string[]) =>
+      window.localStorage.setItem(
+        own,
+        JSON.stringify({ v: 1, savedAt: Date.now(), papers: [{ kind, chosen: true, ids }] })
+      );
+    const clearIt = async (form?: string) => {
+      vi.mocked(hardReplace).mockClear();
+      const view = render(<ClearReturned editId="e1" then="/customers/c1" paper={paper} form={form} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+      confirm();
+      await waitFor(() => expect(hardReplace).toHaveBeenCalledTimes(1));
+      view.unmount();
+      return vi.mocked(hardReplace).mock.calls[0]![0];
+    };
+    window.localStorage.clear();
+    h.clear.mockResolvedValue({ ok: true, data: { editId: 'e1' } });
+    // Only its own paper: nothing is left to send.
+    onPhone('TAX_CARD', ['t2']);
+    expect(await clearIt('/customers/c1/renew-papers')).toBe('/customers/c1');
+    expect(window.localStorage.length).toBe(0);
+    // Another paper's page: on the form, else where he was.
+    onPhone('VAT_CERT', ['v1']);
+    expect(await clearIt('/customers/c1/renew-papers')).toBe('/customers/c1/renew-papers');
+    expect(window.localStorage.getItem(own)).toBeNull();
+    expect(window.localStorage.getItem(empty)).toContain('v1');
+    expect(await clearIt()).toBe('/customers/c1');
+    window.localStorage.clear();
+  });
+
+  it('a refused Clear leaves what his phone has of the request', async () => {
+    const own = paperPagesDraftKey('u1', 'c1', 'e1');
+    const copy = JSON.stringify({ v: 1, savedAt: Date.now(), papers: [{ kind: 'TAX_CARD', chosen: true, ids: ['t2'] }] });
+    window.localStorage.setItem(own, copy);
+    h.clear.mockResolvedValue({ ok: false, code: 'EDIT_LOCKED', message: 'This request is no longer waiting on you.' });
+    render(<ClearReturned editId="e1" then="/customers/c1" paper={paper} form="/customers/c1/renew-papers" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+    confirm();
+    await screen.findByRole('alert');
+    expect(window.localStorage.getItem(own)).toBe(copy);
+    expect(hardReplace).not.toHaveBeenCalled();
+    window.localStorage.clear();
   });
 
   it('Archive', async () => {

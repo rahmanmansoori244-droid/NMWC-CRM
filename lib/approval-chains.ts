@@ -9,8 +9,9 @@
  * reads the row's snapshot, never this constant. Since gap 37 close and
  * reactivation freeze theirs too, and the snapshot can be `{ v, calendar,
  * steps }` (freezeChain; written only once CHAIN_OBJECT_FORM_ENABLED is on); the
- * bare array reads as version 0 (readFrozenChain). parseChain fails closed on a
- * stored value that is not a chain.
+ * bare array reads as version 0 (readFrozenChain). A renewed credit paper's has a
+ * form of its own (freezePaperChain). parseChain fails closed on a stored value that
+ * is not a chain.
  *
  * Owner-confirmed (2026-07-15):
  *   - UPDATE:        Salesman → Supervisor (one step; but a renewed credit paper,
@@ -230,6 +231,9 @@ export type FrozenChain = { v: number; calendar: WorkingCalendar | null; steps: 
 /** What is written to `approvalChain`: the bare array (version 0), or the object. */
 export type StoredChain = ApprovalStep[] | FrozenChain;
 
+/** What is written there for a renewed credit paper (freezePaperChain says why). */
+export type StoredPaperChain = Omit<FrozenChain, 'v'> & { paper: number };
+
 /**
  * The object form is a two-step change (review of gap 37, 2026-10-25). The build
  * production rolls back to before this one (a454239) reads only the bare array:
@@ -275,6 +279,22 @@ export function freezeChain(steps: ApprovalStep[], objectForm: boolean = CHAIN_O
   return objectForm ? { v: CHAIN_VERSION, calendar: workingCalendar(), steps } : steps;
 }
 
+/**
+ * The chain to store on a renewed credit paper (renewedPaperChain): always the object,
+ * with its version under `paper`, not `v`.
+ *
+ * On purpose a form that no build before renewed papers can read (independent review
+ * 2026-12-19). To such a build the request is an update that changes nothing, and it
+ * would approve it: closed, the sender told that his changes are live, and the new
+ * paper on nobody's file. Its parseChain refuses a chain without a version instead, so
+ * nothing is decided until this build has it again. It still answers after an Instant
+ * Rollback, and in a tab that was open before the deployment.
+ */
+export function freezePaperChain(steps: ApprovalStep[]): StoredPaperChain {
+  const { v, ...chain } = freezeChain(steps, /* objectForm */ true) as FrozenChain;
+  return { paper: v, ...chain };
+}
+
 const STEP_SCOPES: ReadonlySet<string> = new Set<StepScope>(['SUPERVISOR_OF_SUBMITTER', 'REGION_OVERLAP', 'GLOBAL', 'SUBMITTER']);
 
 /**
@@ -294,9 +314,10 @@ type ChainRead = { kind: 'none' } | { kind: 'frozen'; chain: FrozenChain } | { k
 /**
  * Read the stored value: nothing stored (null: a request sent before chains
  * were frozen, or a close or reactivation sent before gap 37); the bare array
- * (version 0, taken as it is, as every build has taken it); or the object,
- * which is checked: a whole version from 1 and at least one step, each with a
- * role and a known scope. A calendar that is not an object reads as none (it is
+ * (version 0, taken as it is, as every build has taken it); or the object, a
+ * renewed paper's included (its version is under `paper`), which is checked: a
+ * whole version from 1 and at least one step, each with a role and a known scope.
+ * A calendar that is not an object reads as none (it is
  * a record; nothing is decided on it). Anything else is malformed.
  */
 function readStoredChain(approvalChain: unknown): ChainRead {
@@ -306,13 +327,14 @@ function readStoredChain(approvalChain: unknown): ChainRead {
   }
   if (typeof approvalChain !== 'object') return { kind: 'malformed', why: `a ${typeof approvalChain}` };
   const o = approvalChain as Record<string, unknown>;
-  if (typeof o.v !== 'number' || !Number.isInteger(o.v) || o.v < 1) return { kind: 'malformed', why: 'no version' };
+  const v = o.v ?? o.paper;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return { kind: 'malformed', why: 'no version' };
   if (!Array.isArray(o.steps) || o.steps.length === 0) return { kind: 'malformed', why: 'no steps' };
   const at = o.steps.findIndex((s) => !isStep(s));
   if (at >= 0) return { kind: 'malformed', why: `step ${at} has no role or no known scope` };
   const cal = o.calendar;
   const calendar = cal && typeof cal === 'object' && !Array.isArray(cal) ? (cal as WorkingCalendar) : null;
-  return { kind: 'frozen', chain: { v: o.v, calendar, steps: o.steps as ApprovalStep[] } };
+  return { kind: 'frozen', chain: { v, calendar, steps: o.steps as ApprovalStep[] } };
 }
 
 /**
@@ -369,6 +391,17 @@ export function reactivationChain(): ApprovalStep[] {
  */
 export function renewedPaperChain(role: 'SALESMAN' | 'MANAGER'): ApprovalStep[] {
   return role === Role.MANAGER ? [ACCOUNTANT_STEP] : [SUPERVISOR_STEP, ACCOUNTANT_STEP];
+}
+
+/**
+ * What a step of that chain is called to the one who SENT the paper: "Manager",
+ * then "Accountant", as the owner named them. stepName says "Supervisor" for the
+ * first, and there are no Supervisor accounts: he would look for a person who does
+ * not exist. Every other request, and the approvers' own pages, keep stepName.
+ */
+export function renewedPaperStepName(step: Parameters<typeof stepName>[0]): string {
+  const name = stepName(step);
+  return name === STEP_NAMES.SUPERVISOR ? stepName(Role.MANAGER) : name;
 }
 
 /**

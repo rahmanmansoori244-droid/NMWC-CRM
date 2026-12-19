@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db';
 import { omanDateTime } from '@/lib/tz';
 import { Role, type Prisma } from '@prisma/client';
 import { loadScope, canSeeCustomer, filterBranchesByScope } from '@/lib/access';
+import { renewedPaperStepName } from '@/lib/approval-chains';
 import { PageHeader } from '@/components/nmwc/PageHeader';
 import { CompletenessRing } from '@/components/nmwc/CompletenessRing';
 import { BRANCH_MAX_SCORE } from '@/lib/completeness';
@@ -192,7 +193,7 @@ export default async function CustomerProfilePage({
     ]);
     return inIdOrder(ids, edits).map((edit) => ({
       editId: edit.id,
-      sentBack: sentBackTrail(edit, edit.steps).latest,
+      sentBack: sentBackTrail(edit, edit.steps, renewedPaperStepName).latest,
       toSend: stillToSendWords(edit, toSend.get(edit.id)),
     }));
   };

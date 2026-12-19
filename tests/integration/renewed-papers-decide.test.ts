@@ -156,7 +156,7 @@ describe.skipIf(!ENABLED)('renewed credit papers: deciding one', () => {
         attachmentChanges: papersLib.renewedPaperEntries(papers) as unknown as Prisma.InputJsonValue,
         paymentTermsAtSubmit: 'CREDIT',
         submitGate: { v: 1, branchIds: [c.branch] },
-        approvalChain: chains.freezeChain(chain) as unknown as Prisma.InputJsonValue,
+        approvalChain: chains.freezePaperChain(chain) as unknown as Prisma.InputJsonValue,
         currentStepIndex: 0,
         pendingRole: step.role,
         stageEnteredAt: now,
@@ -748,6 +748,10 @@ describe.skipIf(!ENABLED)('renewed credit papers: deciding one', () => {
     const advanced = await told(r, () => approve(w.manager, r));
     expect(to(advanced, 'Approval waiting on you')).toEqual([who.accountant, who.accountant2].sort());
     expect(to(advanced, 'Request advanced')).toEqual([w.salesman]);
+    // To its sender the first step is the Manager's: there are no Supervisor accounts.
+    expect(advanced.find((x) => x.title === 'Request advanced')!.body).toContain(
+      'approved at the Manager step; now with the Accountant.'
+    );
     expect(advanced).toHaveLength(3);
     for (const note of advanced) expect(note).toMatchObject({ kind: 'EDIT_STAGE_ADVANCED', ...about });
 

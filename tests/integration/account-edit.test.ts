@@ -1130,5 +1130,57 @@ describe.skipIf(!ENABLED)(
       });
       expect((await user(ids.mA)).sessionsRevokedAt).toBeInstanceOf(Date);
     });
+
+    // Owner decisions 2026-12-19: a Manager sends renewed credit papers himself.
+    it('a salesman who becomes a Manager: the Steward is told that the papers sent back to him stay his work', async () => {
+      const made = await prisma.user.create({
+        data: {
+          username: `papers.${sfx}`,
+          fullName: 'Paper Salesman',
+          role: 'SALESMAN',
+          passwordHash: 'x',
+          ownedRouteId: ids.A4,
+          supervisorId: ids.mS,
+        },
+      });
+      const shop = await prisma.customer.create({
+        data: { nmwcCode: `${sfx}-papers`, legalName: `ZZ Papers ${sfx}`, paymentTerms: 'CREDIT' },
+      });
+      const sentBack = (attachmentChanges: object[]) =>
+        prisma.customerEdit.create({
+          data: {
+            process: 'UPDATE',
+            target: 'CUSTOMER',
+            customerId: shop.id,
+            state: 'NEEDS_CORRECTION',
+            submittedById: made.id,
+            submittedAt: new Date(Date.now() - 120_000),
+            reviewedAt: new Date(Date.now() - 60_000),
+            fieldChanges: [],
+            attachmentChanges,
+          },
+        });
+      const edits = [
+        await sentBack([{ v: 1, action: 'RENEWED_PAPER', kind: 'TAX_CARD', attachmentId: 'zzp1' }]),
+        await sentBack([]),
+      ];
+      try {
+        as(ids.stw, 'STEWARD');
+        const res = await users.updateUserAccountAction(
+          fd({ userId: made.id, role: 'MANAGER', regionId: [ids.A] })
+        );
+        expect(res.ok, JSON.stringify(res)).toBe(true);
+        const notes = res.ok ? res.data.notes : [];
+        expect(notes).toContain(
+          'Paper Salesman has 1 renewed credit paper request(s) sent back to him. As a Manager he finds them on Work: he can send one again if the customer is in his region, or clear it.'
+        );
+        expect(notes).toContainEqual(
+          expect.stringMatching(/^Paper Salesman has 1 request\(s\) sent back to him, which nobody will send again/)
+        );
+      } finally {
+        await purgeCustomerEdits(prisma, { where: { id: { in: edits.map((e) => e.id) } } });
+        await prisma.customer.delete({ where: { id: shop.id } });
+      }
+    });
   }
 );

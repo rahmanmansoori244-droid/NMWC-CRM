@@ -1,6 +1,7 @@
 /**
- * The new-customer form's copy on the phone (`nmwc:create:<userId>:<editId|new>`
- * and, for the signed-application pages, `nmwc:create:<userId>:signed:<editId>`).
+ * The new-customer form's copy on the phone (`nmwc:create:<userId>:<editId|new>`,
+ * for the signed-application pages `nmwc:create:<userId>:signed:<editId>`, and for
+ * renewed credit papers `nmwc:create:<userId>:papers:<customerId>:<editId|new>`).
  *
  * Code review 2026-11-10, finding 4: the copy held only the thirteen typed
  * boxes. A reload — Android discarding the tab while the camera is open, a pull
@@ -430,4 +431,39 @@ export function parseSignedPagesCopy(raw: string | null | undefined, max: number
   const d = parsed as Record<string, unknown>;
   if (typeof d.token !== 'string') return null;
   return { savedAt: d.savedAt, token: d.token, ids: idList(d.ids, max) };
+}
+
+/* ── The pages of renewed credit papers (RenewPapersForm) ────────────────── */
+
+export type PaperPagesCopy = {
+  savedAt: unknown;
+  /** Each paper he opened or took a page of, once, in the papers' own order. */
+  papers: Array<{ kind: CreditDocumentKind; chosen: boolean; ids: string[] }>;
+};
+
+/**
+ * Reads the renewed-papers copy: the four papers only, each at most once, no more pages
+ * than a paper may have, and no page in two places. Null when nothing of it is left.
+ */
+export function parsePaperPagesCopy(raw: string | null | undefined): PaperPagesCopy | null {
+  if (typeof raw !== 'string' || raw === '') return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const d = parsed as Record<string, unknown>;
+  const list = (Array.isArray(d.papers) ? d.papers : []) as Array<Record<string, unknown> | null>;
+  const seen = new Set<string>();
+  const papers = CREDIT_DOCUMENT_KINDS.flatMap((kind) => {
+    const p = list.find((x) => x?.kind === kind);
+    if (!p) return [];
+    const ids = idList(p.ids, MAX_PAGES_PER_DOCUMENT).filter((id) => !seen.has(id));
+    for (const id of ids) seen.add(id);
+    const chosen = p.chosen === true;
+    return chosen || ids.length > 0 ? [{ kind, chosen, ids }] : [];
+  });
+  return papers.length > 0 ? { savedAt: d.savedAt, papers } : null;
 }

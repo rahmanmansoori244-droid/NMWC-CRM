@@ -49,8 +49,13 @@ import { isRenewedPaperSql } from './renewed-papers-db';
 
 type Db = Pick<PrismaClient, '$queryRaw'> | Prisma.TransactionClient;
 
-/** The reason on the audit row that clears a sent-back request he will not send again. */
+/**
+ * The reason on the audit row that clears a sent-back request he will not send again,
+ * in the permanent record, so it has to be true of who cleared it: a salesman, or
+ * since 2026-12-19 a Manager with a renewed paper of his own. The lists know both.
+ */
 export const RETURNED_CLEARED_REASON = 'cleared by the salesman: nothing to send again';
+export const RETURNED_CLEARED_BY_SENDER_REASON = 'cleared by its sender: nothing to send again';
 
 export type ReturnedFilter = {
   /** Only this customer's. */
@@ -61,7 +66,12 @@ export type ReturnedFilter = {
   papersOnly?: boolean;
 };
 
-/** `n` is a request of the same kind its sender sent after `e` was sent back to him. */
+/**
+ * `n` is a request of the same kind its sender sent after `e` was sent back to him.
+ * One kind of them answers nothing: a renewed paper that was closed. Only a merge
+ * closes one (services/duplicates.ts), undecided and with its pages taken away, so
+ * the paper he still owes is not on its way (owner rule 12).
+ */
 const SENT_LATER = Prisma.sql`
             n."customerId" = e."customerId"
         AND n."submittedById" = e."submittedById"
@@ -71,6 +81,7 @@ const SENT_LATER = Prisma.sql`
         AND n."branchId" IS NOT DISTINCT FROM e."branchId"
         AND ${isRenewedPaperSql('n')} = ${isRenewedPaperSql('e')}
         AND n."state" <> 'DRAFT'
+        AND NOT (n."state" = 'REJECTED' AND ${isRenewedPaperSql('n')})
         AND n."submittedAt" > COALESCE(e."reviewedAt", e."submittedAt", e."createdAt")`;
 
 /**
@@ -114,7 +125,7 @@ function openReturnedWhere(userId: string, f: ReturnedFilter): Prisma.Sql {
        FROM "AuditLog" a
       WHERE a."entityType" = 'CustomerEdit'
         AND a."entityId" = e."id"
-        AND a."reason" = ${RETURNED_CLEARED_REASON})`;
+        AND a."reason" IN (${RETURNED_CLEARED_REASON}, ${RETURNED_CLEARED_BY_SENDER_REASON}))`;
 }
 
 /** The ids of his sent-back requests still waiting on him, latest decision first. */

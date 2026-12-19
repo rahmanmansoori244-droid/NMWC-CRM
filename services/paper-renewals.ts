@@ -23,7 +23,7 @@
 import { EditProcess, EditState, EditTarget, PaymentTerms, Role, type Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { assertCanEditCustomer, loadScope } from '@/lib/access';
-import { freezeChain, renewedPaperChain, stepDeadline } from '@/lib/approval-chains';
+import { freezePaperChain, renewedPaperChain, stepDeadline } from '@/lib/approval-chains';
 import { getAuditEnvelope, writeAudit } from '@/lib/audit';
 import { setChangeContext, src, withChangeContext } from '@/lib/change-context';
 import { prisma } from '@/lib/db';
@@ -80,8 +80,8 @@ const DETAILS_FIRST_MESSAGE =
   "The customer's own details must be complete before a renewed paper can be sent.";
 const RETURNED_GONE_MESSAGE =
   'The request that was sent back is no longer waiting for you, so nothing was sent. Open the customer again and start from there.';
-// Not "reload": the form keeps no copy, so his new pages would be gone. Sent again,
-// the checks before the transaction name the paper.
+// Not "reload": his pages stand on the form as they are. Sent again, the checks before
+// the transaction name the paper.
 const PAGES_CHANGED_MESSAGE =
   'A page was just used or removed elsewhere, so nothing was sent. Submit again to see which paper needs a new page.';
 
@@ -258,9 +258,6 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
       entityId: customer.id,
       path: 'paper.submit',
     });
-  if (returnedEditId && !(await openReturnedIds(prisma, me.id, returnedPapers)).includes(returnedEditId)) {
-    throw returnedGone();
-  }
 
   // Every page: live, his own capture, taken as this paper, and on nothing else,
   // or on the request he corrects.
@@ -277,6 +274,11 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
       editId: true,
     },
   });
+  // After the pages, not before: a Clear on his other phone between the two reads takes
+  // them too, and he was told to take a page again for a request that is gone.
+  if (returnedEditId && !(await openReturnedIds(prisma, me.id, returnedPapers)).includes(returnedEditId)) {
+    throw returnedGone();
+  }
   const byId = new Map(pages.map((p) => [p.id, p] as const));
   for (const { kind, attachmentIds } of papers) {
     for (const id of attachmentIds) {
@@ -348,7 +350,7 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
         // F05: the branches that made it his: its home, for who may decide it.
         submitGate: submitGateRecord(homeIds),
         ...scope,
-        approvalChain: freezeChain(chain) as unknown as Prisma.InputJsonValue,
+        approvalChain: freezePaperChain(chain) as unknown as Prisma.InputJsonValue,
         currentStepIndex: 0,
         cycle: 1,
         pendingRole: firstStep.role,

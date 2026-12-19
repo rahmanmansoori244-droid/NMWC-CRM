@@ -1466,3 +1466,145 @@ describe('a photo that fails is read out (launch browser suite follow-up)', () =
     expect((await screen.findByRole('alert')).textContent).toBe(HEIC_PHOTO_MESSAGE);
   });
 });
+
+/**
+ * Owner decisions 2026-12-19: renewed credit papers. Their pages take the place of every
+ * page on file, so a page that did not go up must not pass unnoticed: the form that asks
+ * (onUnsentChange) is told, and the slot offers to leave the photo out.
+ */
+describe('a form that asks is told of a photo that did not go up', () => {
+  const earlier = { attachmentId: 'att-0', remoteUrl: '/photo/att-0' };
+  const leaveOut = () => screen.queryByRole('button', { name: 'Leave it out' });
+  const keepEarlier = () => screen.queryByRole('button', { name: 'Keep the earlier photo' });
+
+  it('a failed upload, until Retry upload starts; then nothing more when it lands', async () => {
+    uploadable();
+    presignPlan = ['refuse'];
+    const told: boolean[] = [];
+    const onChange = vi.fn();
+    const view = render(
+      <PhotoCaptureSlot kind="TAX_CARD" onChange={onChange} onUnsentChange={(u) => told.push(u)} />
+    );
+    expect(told).toEqual([]);
+    pick(view.container);
+    const retry = await screen.findByRole('button', { name: /Retry upload/ });
+    await waitFor(() => expect(told).toEqual([true]));
+    fireEvent.click(retry);
+    await waitFor(() => expect(told).toEqual([true, false]));
+    await waitFor(() => expect(xhrs).toHaveLength(1));
+    act(() => xhrs[0]!.answer());
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'att-1' }))
+    );
+    expect(told).toEqual([true, false]);
+  });
+
+  it('left out: the slot is empty again, as before he took it, and the form is told', async () => {
+    uploadable();
+    presignPlan = ['refuse'];
+    const told: boolean[] = [];
+    const onChange = vi.fn();
+    const view = render(
+      <PhotoCaptureSlot kind="TAX_CARD" onChange={onChange} onUnsentChange={(u) => told.push(u)} />
+    );
+    pick(view.container);
+    await screen.findByRole('button', { name: /Retry upload/ });
+    expect(keepEarlier()).toBeNull();
+    fireEvent.click(leaveOut()!);
+    await waitFor(() => expect(told).toEqual([true, false]));
+    expect(retryButton()).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(view.container.firstElementChild!.className).not.toMatch(/border-red-300/);
+    expect(screen.getByLabelText('Capture photo')).toBeTruthy();
+    // No photo came and none went: the form's pages are as they were.
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Another one goes up as any other.
+    pick(view.container);
+    await waitFor(() => expect(xhrs).toHaveLength(1));
+    act(() => xhrs[0]!.answer());
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  });
+
+  it('on a Retake the photo on the slot stays, and the button says so', async () => {
+    uploadable();
+    presignPlan = ['refuse'];
+    const told: boolean[] = [];
+    const onChange = vi.fn();
+    const view = render(
+      <PhotoCaptureSlot
+        kind="TAX_CARD"
+        initial={earlier}
+        onChange={onChange}
+        onUnsentChange={(u) => told.push(u)}
+      />
+    );
+    pick(view.container);
+    await screen.findByRole('button', { name: /Retry upload/ });
+    await waitFor(() => expect(told).toEqual([true]));
+    expect(leaveOut()).toBeNull();
+    fireEvent.click(keepEarlier()!);
+    await waitFor(() => expect(told).toEqual([true, false]));
+    expect(view.container.firstElementChild!.className).toMatch(/border-emerald-300/);
+    expect(screen.getByRole('button', { name: 'Remove photo' })).toBeTruthy();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('a photo this phone cannot read, in an empty slot: told, and it can be left out', async () => {
+    decode = 'fail';
+    const told: boolean[] = [];
+    const view = render(<PhotoCaptureSlot kind="TAX_CARD" onUnsentChange={(u) => told.push(u)} />);
+    pick(view.container);
+    expect(await screen.findByText(PHOTO_UNREADABLE_MESSAGE)).toBeTruthy();
+    await waitFor(() => expect(told).toEqual([true]));
+    expect(retryButton()).toBeNull();
+    fireEvent.click(leaveOut()!);
+    await waitFor(() => expect(told).toEqual([true, false]));
+    expect(screen.queryByText(PHOTO_UNREADABLE_MESSAGE)).toBeNull();
+  });
+
+  it('the slot gone with the photo: told once, so the form does not wait for it for good', async () => {
+    uploadable();
+    presignPlan = ['refuse'];
+    const told: boolean[] = [];
+    const view = render(<PhotoCaptureSlot kind="TAX_CARD" onUnsentChange={(u) => told.push(u)} />);
+    pick(view.container);
+    await waitFor(() => expect(told).toEqual([true]));
+    view.unmount();
+    expect(told).toEqual([true, false]);
+  });
+
+  it('locked while a submit is on its way: the photo cannot be left out', async () => {
+    uploadable();
+    presignPlan = ['refuse'];
+    const view = render(<PhotoCaptureSlot kind="TAX_CARD" onUnsentChange={() => {}} />);
+    pick(view.container);
+    await screen.findByRole('button', { name: /Retry upload/ });
+    view.rerender(<PhotoCaptureSlot kind="TAX_CARD" onUnsentChange={() => {}} disabled />);
+    expect(leaveOut()).toBeNull();
+    expect(screen.getByText('Could not get upload URL.')).toBeTruthy();
+  });
+
+  it('a form that does not ask has the slot as it always was', async () => {
+    uploadable();
+    presignPlan = ['refuse'];
+    const view = render(<PhotoCaptureSlot kind="SHOP" initial={earlier} />);
+    pick(view.container);
+    await screen.findByRole('button', { name: /Retry upload/ });
+    expect(leaveOut()).toBeNull();
+    expect(keepEarlier()).toBeNull();
+  });
+
+  // Review of 2026-12-19: laid over the bottom of the slot, the first words of a long
+  // message were cut off in a half-width slot on a 360 px phone.
+  it('the message and Retry upload stand in the slot, which grows with them', async () => {
+    uploadable();
+    presignPlan = ['refuse'];
+    const view = render(<PhotoCaptureSlot kind="SHOP" />);
+    pick(view.container);
+    const message = await screen.findByText('Could not get upload URL.');
+    const block = message.parentElement!;
+    expect(block.parentElement).toBe(view.container.firstElementChild);
+    expect(block.className).not.toMatch(/(^|\s)absolute(\s|$)/);
+  });
+});

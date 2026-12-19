@@ -221,6 +221,18 @@ const sentBack = (over: Row = {}): Row => ({
   ...over,
 });
 
+/** Sent back at the first step, which a Manager holds. */
+const byTheManager = (over: Row = {}): Row => {
+  const back = sentBack(over);
+  return {
+    ...back,
+    reviewedBy: { fullName: 'Manager Muna' },
+    steps: [
+      { ...(back.steps as Row[])[0], stepIndex: 0, role: 'SUPERVISOR', actor: { fullName: 'Manager Muna' } },
+    ],
+  };
+};
+
 const as = (role: string, id = role === 'SALESMAN' ? 'u-sales' : 'u-mgr') => {
   h.user = { id, role, username: id };
 };
@@ -254,8 +266,13 @@ async function profile(over: Row = {}) {
 }
 const card = (name: string) => screen.getByText(name).closest('a')!;
 const CLEAR = 'Nothing to send again — clear this';
+/** New pages that were taken on the form of a sent-back request, as the phone keeps them. */
+const onPhone = (key: string, papers: unknown[]) =>
+  window.localStorage.setItem(key, JSON.stringify({ v: 1, savedAt: Date.now(), papers }));
+const phoneKeys = () => Object.keys(window.localStorage);
 
 beforeEach(() => {
+  window.localStorage.clear();
   as('SALESMAN');
   h.regions = ['g1'];
   h.returned = [];
@@ -385,6 +402,10 @@ describe('Work, for a Manager who sent a paper himself', () => {
     h.clear.mockResolvedValue({ ok: true, data: undefined });
     h.returned = [request(sentBack({ id: 'e-back' }))];
     h.waiting = [request({ id: 'e-wait', pendingRole: 'ACCOUNTANT' })];
+    onPhone('nmwc:create:u-mgr:papers:c1:e-back', [
+      { kind: 'TAX_CARD', chosen: true, ids: ['t-new'] },
+      { kind: 'VAT_CERT', chosen: true, ids: ['v-new'] },
+    ]);
     await work();
     // Only the one that was sent back, beside its card and not inside its link.
     const button = screen.getByRole('button', { name: CLEAR });
@@ -396,6 +417,10 @@ describe('Work, for a Manager who sent a paper himself', () => {
     fireEvent.click(within(asked).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/work'), { timeout: 10_000 });
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
+    // His phone's copy of it went too; a page of a paper it did not wait for is not its own.
+    expect(phoneKeys()).toEqual(['nmwc:create:u-mgr:papers:c1:new']);
+    expect(window.localStorage.getItem(phoneKeys()[0]!)).toContain('v-new');
+    expect(window.localStorage.getItem(phoneKeys()[0]!)).not.toContain('t-new');
   });
 
   it('a salesman’s paper that waited over three days on him is named among his stale approvals', async () => {
@@ -472,6 +497,10 @@ describe('Needs correction', () => {
       request(sentBack({ id: 'e-back', attachmentChanges: TWO_PAPERS })),
       change(sentBack({ id: 'e-upd' })),
     ];
+    onPhone('nmwc:create:u-sales:papers:c1:e-back', [
+      { kind: 'ID_CARD', chosen: true, ids: ['i-new'] },
+      { kind: 'VAT_CERT', chosen: true, ids: ['v-new'] },
+    ]);
     await rejected();
     const paper = card('Al Noor Trading');
     expect(paper.getAttribute('href')).toBe('/customers/c1/renew-papers?returned=e-back');
@@ -498,6 +527,20 @@ describe('Needs correction', () => {
       timeout: 10_000,
     });
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
+    expect(phoneKeys()).toEqual(['nmwc:create:u-sales:papers:c1:new']);
+    expect(window.localStorage.getItem(phoneKeys()[0]!)).toContain('v-new');
+    expect(window.localStorage.getItem(phoneKeys()[0]!)).not.toContain('i-new');
+  });
+
+  it('sent back at the first step: the Manager’s to the sender of a paper, the Supervisor’s as ever on a change', async () => {
+    h.returned = [
+      request(byTheManager({ id: 'e-back', attachmentChanges: TWO_PAPERS })),
+      change(byTheManager({ id: 'e-upd' })),
+    ];
+    await rejected();
+    expect(within(card('Al Noor Trading')).getByText('At the Manager step')).toBeTruthy();
+    expect(card('Al Noor Trading').textContent).not.toMatch(/Supervisor/);
+    expect(within(card('Bahja Stores')).getByText('At the Supervisor step')).toBeTruthy();
   });
 
   it('one that was sent again in part says what is left of it, and what is on its way', async () => {
@@ -574,6 +617,15 @@ describe('the customer’s page', () => {
       expect(screen.queryByText(/Your changes were sent back/)).toBeNull();
     }
   );
+
+  it('sent back by the Manager: his step is called so', async () => {
+    as('SALESMAN');
+    h.returned = [request(byTheManager({ id: 'e-back' }))];
+    await profile();
+    const said = screen.getByText(/^Your renewed paper was sent back by Manager Muna, /).closest('div')!;
+    expect(said.textContent).toContain('At the Manager step.');
+    expect(said.textContent).not.toMatch(/Supervisor/);
+  });
 
   it('several papers sent back: a banner for each, latest first, with what each still waits for', async () => {
     h.returned = [

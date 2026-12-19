@@ -23,6 +23,7 @@ import { stalledDailyLoadItem, stalledDailyLoadWhere } from '@/lib/temix-daily-a
 import { loadPilotWaiting } from '@/lib/temix-daily-check-load';
 import { paperWaitsFor, papersOf, stillToSendWords } from '../customers/[id]/renew-papers/words';
 import { ClearReturned } from '../rejected/ClearReturned';
+import type { ClearedPapers } from '@/lib/device-drafts';
 
 export const metadata = { title: 'Work items · NMWC' };
 
@@ -153,7 +154,7 @@ export default async function WorkPage() {
     state?: string;
     when?: Date | null;
     /** His own sent-back paper: "Nothing to send again" stands beside it. */
-    canClear?: boolean;
+    clears?: ClearedPapers;
   }> = [];
 
   if (role === Role.SALESMAN) {
@@ -354,7 +355,10 @@ export default async function WorkPage() {
             take: 50,
           });
     items = [
-      ...returnedPapers.map((e) => ({ ...returnedPaperItem(e, toSend), canClear: true })),
+      ...returnedPapers.map((e) => ({
+        ...returnedPaperItem(e, toSend),
+        clears: { userId, customerId: e.customerId ?? '', kinds: toSend.get(e.id) ?? [] },
+      })),
       ...stale.map((e) => ({
         id: e.id,
         category: 'Stale approval (>3 days)',
@@ -501,9 +505,9 @@ export default async function WorkPage() {
                 </Link>
                 {/* A Manager has no Needs correction page, and the customer may have
                     left his regions since: without this he could never clear it. */}
-                {it.canClear && (
+                {it.clears && (
                   <div className="mt-2">
-                    <ClearReturned paper editId={it.id} then="/work" />
+                    <ClearReturned editId={it.id} then="/work" paper={it.clears} />
                   </div>
                 )}
               </li>

@@ -16,6 +16,7 @@ import {
   emptyCreateBranch,
   emptyCreateForm,
   parseCreateCopy,
+  parsePaperPagesCopy,
   parseSignedPagesCopy,
   serializeCreateCopy,
   typedAnything,
@@ -377,4 +378,60 @@ describe('parseSignedPagesCopy — the signed-application pages kept on the phon
       expect(parseSignedPagesCopy(raw, MAX_SIGNED_FORM_PAGES)).toBeNull();
     }
   );
+});
+
+describe('parsePaperPagesCopy — the pages of renewed credit papers kept on the phone', () => {
+  const copy = (papers: unknown) => JSON.stringify({ v: 1, savedAt: 9, papers });
+
+  it('reads each paper once, in the papers’ own order, and the save time', () => {
+    expect(
+      parsePaperPagesCopy(
+        copy([
+          { kind: 'TAX_CARD', chosen: false, ids: ['t1'] },
+          { kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2'] },
+          { kind: 'TAX_CARD', chosen: true, ids: ['again'] },
+          { kind: 'VAT_CERT', chosen: true, ids: [] },
+        ])
+      )
+    ).toEqual({
+      savedAt: 9,
+      papers: [
+        { kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2'] },
+        { kind: 'VAT_CERT', chosen: true, ids: [] },
+        { kind: 'TAX_CARD', chosen: false, ids: ['t1'] },
+      ],
+    });
+  });
+
+  it('only ids, no more than a paper may have, and no page in two papers', () => {
+    const many = ['a', 'a', '../x', 7, null, 'b', 'c', 'd', 'e'];
+    expect(
+      parsePaperPagesCopy(
+        copy([
+          { kind: 'ID_CARD', chosen: true, ids: many },
+          { kind: 'TAX_CARD', chosen: true, ids: ['b', 't1'] },
+        ])
+      )!.papers
+    ).toEqual([
+      { kind: 'ID_CARD', chosen: true, ids: ['a', 'b', 'c', 'd'].slice(0, MAX_PAGES_PER_DOCUMENT) },
+      { kind: 'TAX_CARD', chosen: true, ids: ['t1'] },
+    ]);
+  });
+
+  it.each([
+    null,
+    '',
+    '{oops',
+    '[]',
+    '"x"',
+    '{"savedAt":9}',
+    copy([]),
+    copy('ID_CARD'),
+    copy([null, 7, 'x']),
+    // A paper that is none of the four, and one he neither opened nor took a page of.
+    copy([{ kind: 'GUARANTEE', chosen: true, ids: ['g1'] }]),
+    copy([{ kind: 'ID_CARD', chosen: 'yes', ids: [] }]),
+  ])('%s → no copy', (raw) => {
+    expect(parsePaperPagesCopy(raw)).toBeNull();
+  });
 });

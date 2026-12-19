@@ -18,7 +18,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Role } from '@prisma/client';
-import { freezeChain, renewedPaperChain, stepDeadline } from '@/lib/approval-chains';
+import { freezePaperChain, renewedPaperChain, stepDeadline } from '@/lib/approval-chains';
 import { ROUTE_INACTIVE_MESSAGE, registerConflictRecorder } from '@/lib/errors';
 import { CUSTOMER_ARCHIVED_MESSAGE } from '@/lib/locks';
 import { RENEWED_PAPER_NOT_CREDIT_MESSAGE, readRenewedPapers } from '@/lib/renewed-papers';
@@ -555,7 +555,7 @@ describe('what a send writes', () => {
       submitGate: { v: 1, branchIds: ['b1'] },
       routeIdAtSubmit: 'r1',
       regionIdsAtSubmit: ['g1'],
-      approvalChain: freezeChain(chain),
+      approvalChain: freezePaperChain(chain),
       currentStepIndex: 0,
       cycle: 1,
       pendingRole: 'SUPERVISOR',
@@ -580,7 +580,7 @@ describe('what a send writes', () => {
     expect(sentRow()).toMatchObject({
       submittedById: 'u-mgr',
       pendingRole: 'ACCOUNTANT',
-      approvalChain: freezeChain(chain),
+      approvalChain: freezePaperChain(chain),
       submitGate: { v: 1, branchIds: ['b2'] },
       routeIdAtSubmit: null,
       regionIdsAtSubmit: ['g2'],
@@ -907,6 +907,22 @@ describe('one that was sent back, sent again', () => {
     // Gap 22: both refusals are kept as lost races.
     const race = { actorId: 'u-sales', entityType: 'Customer', entityId: CUST, path: 'paper.submit' };
     expect(lost).toEqual([race, race]);
+
+    // Cleared on his other phone while this was checked, before either of the two reads:
+    // its pages went with it, and he is not asked to take one again for a request that is gone.
+    h.returnedUnderLock = null;
+    for (const read of [db.attachment.findMany, db.$queryRaw]) {
+      h.returned = [BACK];
+      h.pages = h.pages.map((p) => ({ ...p, deletedAt: null }));
+      const answer = read.getMockImplementation()!;
+      read.mockImplementationOnce(async (q: never) => {
+        h.returned = [];
+        for (const p of h.pages) if (p.editId === BACK) p.deletedAt = new Date();
+        return answer(q);
+      });
+      expect(await again()).toEqual(gone);
+    }
+    expect(called('create')).toEqual([]);
   });
   afterEach(() => registerConflictRecorder(null));
 });

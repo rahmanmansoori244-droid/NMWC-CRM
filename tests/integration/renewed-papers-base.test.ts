@@ -200,7 +200,7 @@ describe.skipIf(!ENABLED)('renewed credit papers: the foundation', () => {
       expect(await mine({ updatesOnly: true })).toEqual([]);
       // Another update sent back, then a later paper: the paper is answered, the update is not.
       const update2 = await sentBack({ fieldChanges: note('z') }, 35);
-      const laterPaper = await request({ state: 'REJECTED', submittedAt: minutesAgo(30), ...idPaper() });
+      const laterPaper = await request({ state: 'APPROVED', submittedAt: minutesAgo(30), ...idPaper() });
       expect(await mine()).toEqual([update2]);
       expect(await mine({ papersOnly: true })).toEqual([]);
       expect(await returned.countOpenReturned(prisma, w.salesman)).toBe(1);
@@ -241,7 +241,7 @@ describe.skipIf(!ENABLED)('renewed credit papers: the foundation', () => {
         expect(kinds.has(old)).toBe(list.includes(old));
         return kinds.get(old);
       };
-      const later = (over: EditData, at: number) => request({ customerId, state: 'REJECTED', submittedAt: minutesAgo(at), ...over });
+      const later = (over: EditData, at: number) => request({ customerId, state: 'APPROVED', submittedAt: minutesAgo(at), ...over });
       expect(await left()).toEqual(['ID_CARD', 'VAT_CERT', 'TAX_CARD']);
 
       await later(carrying('MEMBERSHIP_CERT'), 50);
@@ -251,9 +251,11 @@ describe.skipIf(!ENABLED)('renewed credit papers: the foundation', () => {
       await later(carrying('ID_CARD', 'VAT_CERT', 'TAX_CARD'), 61);
       await later({ customerId: w.customer, ...carrying('ID_CARD', 'VAT_CERT', 'TAX_CARD') }, 47);
       await later({ fieldChanges: note('x') }, 46);
+      // Nor one that a merge closed: undecided, and its pages were taken away with it.
+      await later({ state: 'REJECTED', ...carrying('ID_CARD', 'VAT_CERT', 'TAX_CARD') }, 46);
       expect(await left()).toEqual(['ID_CARD', 'VAT_CERT', 'TAX_CARD']);
 
-      // Whatever became of the later one: refused, approved, waiting, sent back.
+      // Whatever became of the later one: approved, waiting, sent back.
       await later(carrying('VAT_CERT', 'MEMBERSHIP_CERT'), 45);
       expect(await left()).toEqual(['ID_CARD', 'TAX_CARD']);
       await later({ state: 'SUBMITTED', ...carrying('TAX_CARD') }, 44);
@@ -320,7 +322,7 @@ describe.skipIf(!ENABLED)('renewed credit papers: the foundation', () => {
     const editId = await request({
       state: 'SUBMITTED',
       attachmentChanges: stored(papers),
-      approvalChain: chains.freezeChain(chain) as never,
+      approvalChain: chains.freezePaperChain(chain) as never,
       currentStepIndex: 0,
       pendingRole: chain[0]!.role,
       slaDueAt: chains.stepDeadline(new Date(), chain[0]!.slaHours),

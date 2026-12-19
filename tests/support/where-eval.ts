@@ -7,6 +7,18 @@
  */
 type Where = Record<string, unknown>;
 
+/**
+ * Postgres `list @> asked`, as Prisma's `array_contains` on a JSON list of records: each
+ * record asked for is in the list with at least those values. One level deep, which is
+ * all the app asks (lib/renewed-papers-db.ts renewedPaperWhere, proven on Postgres by
+ * tests/integration/renewed-papers-base.test.ts).
+ */
+const listHolds = (list: unknown, asked: Where[]) =>
+  Array.isArray(list) &&
+  asked.every((want) =>
+    list.some((x) => Object.entries(want).every(([k, v]) => (x as Where | null)?.[k] === v))
+  );
+
 export function matchesWhere(row: Record<string, unknown>, where: Where): boolean {
   return Object.entries(where).every(([key, cond]) => {
     if (key === 'AND') return (cond as Where[]).every((w) => matchesWhere(row, w));
@@ -31,6 +43,8 @@ export function matchesWhere(row: Record<string, unknown>, where: Where): boolea
           return (arg as unknown[]).includes(value);
         case 'not':
           return arg === null ? value !== null : value !== x;
+        case 'array_contains':
+          return listHolds(value, arg as Where[]);
         default:
           throw new Error(`where-eval: operator "${op}" is not modelled`);
       }

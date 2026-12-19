@@ -92,6 +92,8 @@ function dice(seed: number) {
 type Dice = ReturnType<typeof dice>;
 
 const CLEARED = 'cleared by the salesman: nothing to send again';
+/** What a Manager's clear of his own paper writes: no salesman had part in it. */
+const CLEARED_BY_SENDER = 'cleared by its sender: nothing to send again';
 
 type Filter = { customerId?: string; updatesOnly?: boolean; take?: number };
 /**
@@ -152,6 +154,7 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
   let returned: typeof import('@/lib/returned-work');
   let service: typeof import('@/services/paper-renewals');
   let edits: typeof import('@/services/edits');
+  let duplicates: typeof import('@/services/duplicates');
   let w: World;
   let accountant = '';
   let channelId = '';
@@ -295,6 +298,7 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
     returned = await import('@/lib/returned-work');
     service = await import('@/services/paper-renewals');
     edits = await import('@/services/edits');
+    duplicates = await import('@/services/duplicates');
     w = await buildWorld(prisma, 'twelve');
     const channel = await prisma.channel.findFirst({ where: { isActive: true } });
     if (!channel) throw new Error('No channel seeded.');
@@ -422,7 +426,7 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
     }
 
     /** Rows, and on some of the sent-back ones the mark that he cleared them, or another line of their history. */
-    async function store(roll: Dice, rows: Made[]) {
+    async function store(roll: Dice, rows: Made[], clearedWith: string[] = [CLEARED]) {
       await prisma.customerEdit.createMany({ data: rows });
       const sentBack = rows.filter((r) => r.state === 'NEEDS_CORRECTION');
       await prisma.auditLog.createMany({
@@ -433,7 +437,9 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
             action: 'UPDATE',
             entityType: 'CustomerEdit',
             entityId: r.id!,
-            reason: roll.chance(0.4) ? CLEARED : 'resubmitted: answered by a new request',
+            reason: roll.chance(0.4)
+              ? roll.pick(clearedWith)
+              : 'resubmitted: answered by a new request',
           })),
       });
     }
@@ -462,6 +468,8 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
               later.isReactivation === e.isReactivation &&
               later.branchId === e.branchId &&
               later.state !== 'DRAFT' &&
+              // Closed by a merge: undecided, its pages taken away, so nothing was sent.
+              later.state !== 'REJECTED' &&
               later.submittedAt !== null &&
               later.submittedAt > (e.reviewedAt ?? e.submittedAt ?? e.createdAt) &&
               mine.kind !== undefined &&
@@ -528,7 +536,8 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
       // As many papers among them, of the same people on the same customers, at the same times.
       await store(
         roll,
-        Array.from({ length: 260 }, () => paper(roll, place))
+        Array.from({ length: 260 }, () => paper(roll, place)),
+        [CLEARED, CLEARED_BY_SENDER]
       );
       const all = await prisma.customerEdit.findMany({ where: { submittedById: { in: people } } });
       const byId = new Map(all.map((r) => [r.id, r]));
@@ -537,7 +546,7 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
           await prisma.auditLog.findMany({
             where: {
               entityType: 'CustomerEdit',
-              reason: CLEARED,
+              reason: { in: [CLEARED, CLEARED_BY_SENDER] },
               entityId: { in: all.map((r) => r.id) },
             },
           })
@@ -630,6 +639,96 @@ describe.skipIf(!ENABLED)('owner rule 12: what still waits on the sender', () =>
       for (const [what, count] of Object.entries(seen))
         expect(count, `${what} of ${JSON.stringify(seen)}`).toBeGreaterThan(20);
     });
+  });
+
+  describe('what a merge closes was not sent again', () => {
+    /** A paper of this customer that the region's Manager sent back, its page still on it. */
+    async function sentBackPaper(customerId: string) {
+      const page = (await pages(1, 'ID_CARD'))[0]!;
+      const res = await send({ customerId, papers: [{ kind: 'ID_CARD', attachmentIds: [page] }] });
+      if (!res.ok) throw new Error(JSON.stringify(res));
+      await decide(w.manager, 'reject', res.data.editId);
+      return { id: res.data.editId, page };
+    }
+    const list = (customerId: string) =>
+      returned.openReturnedIds(prisma, w.salesman, { customerId, papersOnly: true });
+
+    it.each(['on the customer that stays', 'on the one that goes'] as const)(
+      'the sent-back paper was %s: it stays on his list, and can be sent',
+      async (where) => {
+        const [winner, loser] = [await customer(), await customer()];
+        const old = await sentBackPaper(where === 'on the one that goes' ? loser.id : winner.id);
+        // The same paper again, of the customer that goes: it waits when the merge comes.
+        const waits = await send({
+          customerId: loser.id,
+          papers: [{ kind: 'ID_CARD', attachmentIds: await pages(1, 'ID_CARD') }],
+        });
+        if (!waits.ok) throw new Error(JSON.stringify(waits));
+        // While it waits, a paper of the same customer is on its way; of the other it is not.
+        expect(await list(winner.id)).toEqual(where === 'on the one that goes' ? [] : [old.id]);
+        expect(await list(loser.id)).toEqual([]);
+
+        const fd = new FormData();
+        fd.set('winnerId', winner.id);
+        fd.set('loserId', loser.id);
+        fd.set('reason', 'Same shop registered twice');
+        const merged = await as(w.steward, () => duplicates.mergeCustomersAction(fd));
+        expect(merged.ok, JSON.stringify(merged)).toBe(true);
+        expect(
+          await prisma.customerEdit.findUniqueOrThrow({ where: { id: waits.data.editId } })
+        ).toMatchObject({ state: 'REJECTED', customerId: winner.id });
+
+        expect(await list(winner.id)).toEqual([old.id]);
+        expect(await returned.papersStillToSend(prisma, w.salesman, [old.id])).toEqual(
+          new Map([[old.id, ['ID_CARD']]])
+        );
+        // Its own page is still there, unless the later one took its place when it was sent.
+        const kept = await livePages({ editId: old.id });
+        expect(kept).toEqual(where === 'on the one that goes' ? [] : [old.page]);
+        const again = await send({
+          customerId: winner.id,
+          papers: [
+            {
+              kind: 'ID_CARD',
+              attachmentIds: kept.length > 0 ? kept : await pages(1, 'ID_CARD'),
+            },
+          ],
+          returnedEditId: old.id,
+        });
+        expect(again, JSON.stringify(again)).toMatchObject({ ok: true });
+        expect(await list(winner.id)).toEqual([]);
+      }
+    );
+  });
+
+  it('a Manager clears his own: it leaves his list, and the record does not say a salesman did it', async () => {
+    const c = await customer();
+    const { id: own } = await prisma.customerEdit.create({
+      data: {
+        process: 'UPDATE',
+        target: 'CUSTOMER',
+        customerId: c.id,
+        state: 'NEEDS_CORRECTION',
+        submittedById: w.manager,
+        submittedAt: new Date(Date.now() - 120_000),
+        reviewedAt: new Date(Date.now() - 60_000),
+        fieldChanges: [],
+        attachmentChanges: [{ v: 1, action: 'RENEWED_PAPER', kind: 'TAX_CARD', attachmentId: 'zzp1' }],
+        paymentTermsAtSubmit: 'CREDIT',
+      },
+      select: { id: true },
+    });
+    const list = () => returned.openReturnedIds(prisma, w.manager, { customerId: c.id });
+    expect(await list()).toEqual([own]);
+    const res = await as(w.manager, () => edits.clearReturnedEditAction({ editId: own }));
+    expect(res, JSON.stringify(res)).toMatchObject({ ok: true });
+    expect(await list()).toEqual([]);
+    expect(
+      await prisma.auditLog.findMany({
+        where: { entityType: 'CustomerEdit', entityId: own },
+        select: { actorId: true, reason: true },
+      })
+    ).toEqual([{ actorId: w.manager, reason: CLEARED_BY_SENDER }]);
   });
 
   describe('many steps through the real services', () => {

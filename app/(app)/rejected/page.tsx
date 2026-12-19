@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/nmwc/EmptyState';
 import Link from 'next/link';
 import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
 import { carriesRenewedPaper } from '@/lib/renewed-papers';
+import { renewedPaperStepName } from '@/lib/approval-chains';
 import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
 import { EarlierSendBacks, atStepText } from '@/components/nmwc/SendBackTrail';
 import { stillToSendWords } from '../customers/[id]/renew-papers/words';
@@ -48,7 +49,7 @@ export default async function RejectedPage() {
   const items = inIdOrder(ids, rows).map((e) => ({
     e,
     isPaper: isPaper(e),
-    ...sentBackTrail(e, e.steps),
+    ...(isPaper(e) ? sentBackTrail(e, e.steps, renewedPaperStepName) : sentBackTrail(e, e.steps)),
   }));
 
   return (
@@ -113,7 +114,15 @@ export default async function RejectedPage() {
                     new-customer request is withdrawn from its own page instead. */}
                 {e.process !== 'CREATE' && (
                   <div className="px-4 pb-3">
-                    <ClearReturned paper={isPaper} editId={e.id} then="/rejected" />
+                    <ClearReturned
+                      editId={e.id}
+                      then="/rejected"
+                      paper={
+                        isPaper && e.customerId
+                          ? { userId: session.user.id, customerId: e.customerId, kinds: toSend.get(e.id) ?? [] }
+                          : undefined
+                      }
+                    />
                   </div>
                 )}
               </li>

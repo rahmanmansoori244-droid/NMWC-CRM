@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { EditProcess, PaymentTerms, Role } from '@prisma/client';
-import { freezeChain, renewedPaperChain, resolveChain } from '@/lib/approval-chains';
+import { freezePaperChain, renewedPaperChain, resolveChain } from '@/lib/approval-chains';
 import { canActOnStep } from '@/lib/permissions';
 import {
   escalationReaches,
@@ -324,7 +324,7 @@ describe('rowVerdict, in order', () => {
 
 describe('owner decisions 2026-12-19: a renewed credit paper', () => {
   const paper = (over: Partial<RequestNow> = {}) =>
-    req({ renewedPaper: true, approvalChain: freezeChain(renewedPaperChain('SALESMAN')), pendingRole: Role.SUPERVISOR, ...over });
+    req({ renewedPaper: true, approvalChain: freezePaperChain(renewedPaperChain('SALESMAN')), pendingRole: Role.SUPERVISOR, ...over });
   const atAccountant = { currentStepIndex: 1, pendingRole: Role.ACCOUNTANT };
   const accountant = who(Role.ACCOUNTANT);
 
@@ -349,7 +349,7 @@ describe('owner decisions 2026-12-19: a renewed credit paper', () => {
   });
 
   it('a Manager’s own goes straight to the Accountant, and never back to him', () => {
-    const own = paper({ approvalChain: freezeChain(renewedPaperChain('MANAGER')), pendingRole: Role.ACCOUNTANT, submittedById: 'm1' });
+    const own = paper({ approvalChain: freezePaperChain(renewedPaperChain('MANAGER')), pendingRole: Role.ACCOUNTANT, submittedById: 'm1' });
     expect(rowVerdict(row(), accountant, own, NOW)).toEqual({
       send: true,
       item: { kind: 'EDIT_SUBMITTED', editId: 'e1', requestType: 'PAPER' },

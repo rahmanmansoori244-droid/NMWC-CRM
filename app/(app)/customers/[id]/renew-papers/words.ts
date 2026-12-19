@@ -7,7 +7,7 @@
  * For server pages only: the step names come with the approval chains.
  */
 import type { EditTarget, Role } from '@prisma/client';
-import { stepName } from '@/lib/approval-chains';
+import { renewedPaperStepName } from '@/lib/approval-chains';
 import type { CreditDocumentKind } from '@/lib/credit-documents';
 import { readRenewedPapers, renewedPapersLabel, type RenewedPaperEdit } from '@/lib/renewed-papers';
 import { omanWhen } from '@/lib/submission';
@@ -49,9 +49,7 @@ export function stillToSendWords(
  * supervisor" is never said of a renewed paper, at either step.
  */
 export function paperWaitsFor(pendingRole: Role | null): string {
-  return pendingRole === null || pendingRole === 'SUPERVISOR'
-    ? 'the Manager'
-    : `the ${stepName(pendingRole)}`;
+  return `the ${renewedPaperStepName(pendingRole)}`;
 }
 
 /** A customer has one open request at a time: this one is it. */

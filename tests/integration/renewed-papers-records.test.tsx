@@ -93,7 +93,7 @@ describe.skipIf(!ENABLED)('renewed credit papers: the approver’s screens and t
   beforeAll(async () => {
     assertNotProductionEnv();
     ({ prisma } = await import('@/lib/db'));
-    const { freezeChain, renewedPaperChain, stepDeadline } = await import('@/lib/approval-chains');
+    const { freezePaperChain, renewedPaperChain, stepDeadline } = await import('@/lib/approval-chains');
     const { renewedPaperEntries, renewedPaperIds } = await import('@/lib/renewed-papers');
     w = await buildWorld(prisma, 'records');
     const user = async (name: string, role: Role, regionId: string): Promise<Viewer> => {
@@ -153,7 +153,7 @@ describe.skipIf(!ENABLED)('renewed credit papers: the approver’s screens and t
         attachmentChanges: renewedPaperEntries(papers) as unknown as Prisma.InputJsonValue,
         paymentTermsAtSubmit: 'CREDIT',
         submitGate: { v: 1, branchIds: [w.branch] },
-        approvalChain: freezeChain(chain) as unknown as Prisma.InputJsonValue,
+        approvalChain: freezePaperChain(chain) as unknown as Prisma.InputJsonValue,
         currentStepIndex: 0,
         pendingRole: chain[0]!.role,
         stageEnteredAt: now,

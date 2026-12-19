@@ -136,7 +136,7 @@ vi.mock('@/app/(app)/approvals/BulkApprovalQueue', async (importOriginal) => {
 
 import ApprovalDetailPage from '@/app/(app)/approvals/[id]/page';
 import ApprovalsPage from '@/app/(app)/approvals/page';
-import { DECISION_APPROVED, DECISION_REJECTED, freezeChain, renewedPaperChain } from '@/lib/approval-chains';
+import { DECISION_APPROVED, DECISION_REJECTED, freezeChain, freezePaperChain, renewedPaperChain } from '@/lib/approval-chains';
 import {
   STALE_VIEW_CODE,
   assertDecisionView,
@@ -219,7 +219,7 @@ function request(papers: RenewedPaper[], over: Row = {}): Row {
     cycle: 1,
     currentStepIndex: 0,
     pendingRole: 'SUPERVISOR',
-    approvalChain: freezeChain(renewedPaperChain('SALESMAN')),
+    approvalChain: freezePaperChain(renewedPaperChain('SALESMAN')),
     stageEnteredAt: STAGE,
     submittedAt: new Date('2026-12-19T07:00:00Z'),
     slaDueAt: null,
@@ -576,7 +576,7 @@ describe('the words say what the decision does', () => {
     ]);
     const own = {
       submittedBy: MANAGER,
-      approvalChain: freezeChain(renewedPaperChain('MANAGER')),
+      approvalChain: freezePaperChain(renewedPaperChain('MANAGER')),
       pendingRole: 'ACCOUNTANT',
     };
     expect(await refuse(ACCOUNTANT, request([ID_CARD], own))).toEqual(['Reason for the Manager *', '✗ Send back to Manager']);
@@ -653,7 +653,7 @@ describe('once decided', () => {
       onFile('later-1', 'ID_CARD', { editId: 'e2' }),
     ];
     await open(request([ID_CARD], atAccountant(approved)));
-    expect(within(section()).getByText('Put on file (0)')).toBeTruthy();
+    expect(within(section()).getByText('Put on file (2)')).toBeTruthy();
     expect(section().textContent).toContain('2 pages are no longer on file: replaced or removed since.');
     expect(srcIds(section())).toEqual([]);
   });
@@ -674,6 +674,21 @@ describe('once decided', () => {
     // In the decision at the top, and in the chain's history.
     expect(screen.getAllByText(/Page 2 is blurred\./)).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /Approve|Reject/ })).toBeNull();
+  });
+
+  it('sent back, and sent again since in a newer request: it still says how many pages it was sent with', async () => {
+    h.attachments = idCardPages().filter((a) => a.id !== 'new-2');
+    await open(
+      request([ID_CARD], {
+        state: 'NEEDS_CORRECTION',
+        pendingRole: null,
+        reviewedAt: new Date('2026-12-19T10:00:00Z'),
+        reviewedBy: { fullName: 'Manager One' },
+        steps: [decided(0, DECISION_REJECTED, '2026-12-19T10:00:00Z', { reason: 'Page 2 is blurred.' })],
+      })
+    );
+    expect(within(section()).getByText('Sent (2)')).toBeTruthy();
+    expect(section().textContent).toContain('1 page is no longer with this request.');
   });
 });
 
@@ -700,7 +715,7 @@ describe('a customer with shops in two regions', () => {
       request([TAX_CARD], {
         id: 'e2',
         submittedBy: MANAGER,
-        approvalChain: freezeChain(renewedPaperChain('MANAGER')),
+        approvalChain: freezePaperChain(renewedPaperChain('MANAGER')),
         pendingRole: 'ACCOUNTANT',
         submitGate: { v: 1, branchIds: ['b2'] },
       }),

@@ -261,6 +261,18 @@ describe('what the Steward is told about open requests (routeMoveNotes)', () => 
     ]);
   });
 
+  // Owner decisions 2026-12-19: a Manager sends renewed credit papers himself.
+  it('a salesman who becomes a Manager keeps the renewed papers sent back to him; the rest nobody sends again', () => {
+    const became = { who: 'Ali', fromRoute: 'C4', inReview: 0, leaver: true };
+    expect(routeMoveNotes({ ...became, sentBack: 3, sentBackPapersOfManager: 2 })).toEqual([
+      'Ali has 2 renewed credit paper request(s) sent back to him. As a Manager he finds them on Work: he can send one again if the customer is in his region, or clear it.',
+      expect.stringMatching(/^Ali has 1 request\(s\) sent back to him, which nobody will send again/),
+    ]);
+    const papersOnly = routeMoveNotes({ ...became, sentBack: 2, sentBackPapersOfManager: 2 });
+    expect(papersOnly).toHaveLength(1);
+    expect(papersOnly[0]).not.toMatch(/nobody will send again/);
+  });
+
   it('says nothing when there is nothing open', () => {
     expect(routeMoveNotes({ who: 'Ali', fromRoute: 'C4', inReview: 0, sentBack: 0 })).toEqual([]);
   });

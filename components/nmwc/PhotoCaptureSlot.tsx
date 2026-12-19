@@ -557,6 +557,7 @@ export function PhotoCaptureSlot({
   attachTo,
   disabled,
   onBusyChange,
+  onUnsentChange,
 }: {
   kind: PhotoSlotKind;
   required?: boolean;
@@ -586,6 +587,16 @@ export function PhotoCaptureSlot({
    * only once the photo is attached.
    */
   onBusyChange?: (busy: boolean) => void;
+  /**
+   * true when the slot comes to show a photo that did not get on (its upload failed, or
+   * this phone could not read it), then exactly one false when that ends: sent, another
+   * one taken, left out, or the slot gone and the photo with it. Asked for by the form
+   * whose pages take the place of every page on file (renew-papers/RenewPapersForm.tsx):
+   * sent one page short, the paper would look whole. Where it is asked for, the slot
+   * also offers to leave that photo out, or the form could never go without it. Not with
+   * `attachTo`: an attach that got no answer may have landed.
+   */
+  onUnsentChange?: (unsent: boolean) => void;
 }) {
   const inputId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -884,12 +895,41 @@ export function PhotoCaptureSlot({
       void running.then(ended, ended);
     };
   }, [busy]);
+  const unsent = progress === 'error';
+  const onUnsentChangeRef = useRef(onUnsentChange);
+  useEffect(() => {
+    onUnsentChangeRef.current = onUnsentChange;
+  });
+  useEffect(() => {
+    if (!unsent) return;
+    const report = onUnsentChangeRef.current;
+    report?.(true);
+    return () => report?.(false);
+  }, [unsent]);
+  /** The photo that did not get on goes. On a Retake the one on the slot stays. */
+  function leaveOut() {
+    if (disabled) return;
+    setRetainedBlob(null);
+    setRetainedHash(null);
+    setError(null);
+    setUploadPct(0);
+    setProgress(photo ? 'done' : 'idle');
+  }
   const imgSrc = photo?.previewUrl ?? photo?.remoteUrl;
   // A photo already on the server, drawn from the photo route: through the
   // tab's photo queue. A blob: preview is a plain <img> and never queues.
   const remoteId =
     photo && !photo.previewUrl && photo.remoteUrl === `/api/photos/${photo.attachmentId}` ? photo.attachmentId : null;
-  const canRetry = progress === 'error' && retainedBlob != null && retainedHash != null;
+  const canRetry = unsent && retainedBlob != null && retainedHash != null;
+  const leaveOutButton = unsent && onUnsentChange && !disabled && (
+    <button
+      type="button"
+      onClick={leaveOut}
+      className="min-h-11 px-3 text-xs font-semibold text-slate-700 underline underline-offset-2"
+    >
+      {photo ? 'Keep the earlier photo' : 'Leave it out'}
+    </button>
+  );
 
   return (
     // isolate: the z-10/z-20/z-30 layers below stay inside this slot. Without
@@ -1017,9 +1057,12 @@ export function PhotoCaptureSlot({
       {/* B-08: retry overlay. After 3 attempts on each step we land here.
           Salesman taps once and the same compressed blob is re-pushed —
           no re-photograph needed (which on a phone with degraded battery
-          would cost 30+ seconds). */}
+          would cost 30+ seconds). In the slot's flow, so the slot grows with it:
+          laid over the bottom, the first words of a long message ("No connection,
+          so the photo is not sent yet") were cut off in a half-width slot at
+          360 px (review, 2026-12-19). */}
       {canRetry && (
-        <div className="absolute inset-x-1 bottom-1 z-20 flex flex-col items-center gap-1 rounded-md bg-white/95 p-2 text-center text-xs text-slate-900 shadow-sm">
+        <div className="relative z-20 m-1 flex flex-col items-center gap-1 self-stretch rounded-md bg-white/95 p-2 text-center text-xs text-slate-900 shadow-sm">
           {/* The message stays while locked: in 'error' this is the only place
               it shows. The button does not — tapped during a submit, it
               started an upload that the page load after the answer cut off
@@ -1042,7 +1085,12 @@ export function PhotoCaptureSlot({
               Retry upload
             </button>
           )}
+          {leaveOutButton}
         </div>
+      )}
+      {/* A photo this phone could not read: nothing to retry, and its message is above. */}
+      {!canRetry && leaveOutButton && (
+        <div className="relative z-20 m-1 rounded-md bg-white/95">{leaveOutButton}</div>
       )}
       {/* UXI-001: confirm dialog overlay. Required photos get a stronger
           warning because losing one mid-pilot means a return field visit. */}

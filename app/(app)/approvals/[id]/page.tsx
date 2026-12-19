@@ -883,7 +883,12 @@ export default async function ApprovalDetailPage({ params }: { params: Promise<{
                     emptyText={
                       isPending
                         ? `None on file: removed since the request was sent. ${refusedHere[0]!.toUpperCase()}${refusedHere.slice(1)} — reject it and say which document is missing.`
-                        : 'None on file'
+                        : edit.submittedAt
+                          ? // It was sent with one: no request goes without. A renewed paper
+                            // takes its place (owner decisions 2026-12-19), and "None on
+                            // file" read as if the credit had been approved without it.
+                            'No longer on file: replaced or removed since.'
+                          : 'None on file'
                     }
                   />
                 ))}
@@ -1334,6 +1339,10 @@ function PaperRow({
   mode: PhotoMode;
 }) {
   const heading = 'mb-1.5 text-[10px] font-semibold uppercase tracking-wide';
+  // What the request did stays true when a newer paper has taken its pages' place since:
+  // "Put on file (2)" over the line that says where they went. While it waits, the
+  // number is of the pages to look at.
+  const pages = stage === 'waiting' ? sent.length : sent.length + gone;
   const pagesWere = gone === 1 ? '1 page was' : `${gone} pages were`;
   const pagesAre = gone === 1 ? '1 page is' : `${gone} pages are`;
   return (
@@ -1353,7 +1362,7 @@ function PaperRow({
       )}
       <div className="rounded-md bg-emerald-50 px-2 py-1.5 text-emerald-700 ring-1 ring-emerald-200">
         <div className={heading}>
-          {`${stage === 'waiting' ? 'New' : stage === 'filed' ? 'Put on file' : 'Sent'} (${sent.length})`}
+          {`${stage === 'waiting' ? 'New' : stage === 'filed' ? 'Put on file' : 'Sent'} (${pages})`}
         </div>
         <Thumbnails
           ids={sent}

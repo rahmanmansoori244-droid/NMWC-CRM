@@ -99,6 +99,7 @@ const NOTHING_BEFORE = new Date('2025-12-31T00:00:00.000Z');
 
 const REASON = 'system: page of a renewed paper that was sent back more than 30 days ago and not sent again';
 const CLEARED = 'cleared by the salesman: nothing to send again';
+const CLEARED_PAGE = 'page of a sent-back renewed paper that its sender cleared';
 
 describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again', () => {
   let prisma: PrismaClient;
@@ -289,8 +290,8 @@ describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again
     }
     expect(await ledgerOf(pages), about).toEqual([]);
   }
-  /** Gone for good, the file with the row, each with the one row that says who the clean-up removed it from. */
-  async function deletedForGood(pages: Page[], about = '') {
+  /** Gone for good, the file with the row, each with the one row that says who removed it and why. */
+  async function deletedForGood(pages: Page[], about = '', reason = REASON) {
     expect(await rowsOf(pages), about).toEqual([]);
     for (const p of pages) {
       expect(h.objects.has(p.r2Key), about).toBe(false);
@@ -298,7 +299,7 @@ describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again
     }
     const ledger = await ledgerOf(pages);
     expect(ledger.map((r) => [r.entityId, r.action, r.reason]).sort(), about).toEqual(
-      idsOf(pages).map((id) => [id, 'SOFT_DELETE', REASON]).sort()
+      idsOf(pages).map((id) => [id, 'SOFT_DELETE', reason]).sort()
     );
   }
   /** Removed by a person on the night of the run: its file stays for 30 days of its own. */
@@ -461,6 +462,18 @@ describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again
         expect(await returned.openReturnedIds(prisma, w.salesman, { customerId: p.customerId })).toEqual([]);
         expect(await run()).toMatchObject({ released: 2, deleted: 2 });
         await deletedForGood(p.pages);
+      });
+
+      it('he cleared it on day 29: its pages go when the 30 days of the send-back are over, not 30 after the Clear', async () => {
+        const p = await paper(['ID_CARD', 'TAX_CARD'], { daysAgo: 31 });
+        const res = await at(ago(2), () => clear(p.id));
+        expect(res, JSON.stringify(res)).toMatchObject({ ok: true });
+        // He gets them back no more, but that night their files are still there.
+        expect((await rowsOf(p.pages)).map((r) => r.deletedAt)).toEqual(p.pages.map(() => p.sentBackAt));
+        expect(await run(ago(2))).toMatchObject({ released: 0, deleted: 0 });
+        for (const x of p.pages) expect(h.objects.has(x.r2Key)).toBe(true);
+        expect(await run()).toMatchObject({ released: 0, deleted: 4, dbErrors: 0 });
+        await deletedForGood(p.pages, '', CLEARED_PAGE);
       });
 
       it('its customer was archived', async () => {
@@ -828,22 +841,21 @@ describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again
       both(seen);
     });
 
-    /** What a Clear and a run leave, whichever was first. Says whether his Clear removed the pages. */
-    async function clearedOrDeleted(p: Paper, cleared: Awaited<ReturnType<typeof clear>>, ran: Result, about: string) {
+    /** What a Clear and a run leave: the pages are gone that night, whichever was first. Says whether his Clear removed them. */
+    async function clearedAndDeleted(p: Paper, cleared: Awaited<ReturnType<typeof clear>>, ran: Result, about: string) {
       expect(cleared, about).toMatchObject({ ok: true });
       const rows = await prisma.auditLog.count({ where: { entityType: 'CustomerEdit', entityId: p.id, reason: CLEARED } });
       expect(rows, about).toBe(1);
       expect(await returned.openReturnedIds(prisma, w.salesman, { customerId: p.customerId }), about).toEqual([]);
-      const byHim = (await rowsOf(p.pages)).length > 0;
-      if (byHim) await removedByHim(p.pages, about);
-      else await deletedForGood(p.pages, about);
-      const count = byHim ? 0 : p.pages.length;
-      expect(ran, about).toMatchObject({ released: count, deleted: count, ...quiet });
+      const byHim = (await ledgerOf(p.pages)).some((r) => r.reason === CLEARED_PAGE);
+      await deletedForGood(p.pages, about, byHim ? CLEARED_PAGE : REASON);
+      const count = p.pages.length;
+      expect(ran, about).toMatchObject({ released: byHim ? 0 : count, deleted: count, ...quiet });
       return byHim;
     }
 
     it.each([
-      ['he clears it first: the pages are his to have removed, with 30 days of their own', true],
+      ['he clears it first: the record says that he removed the pages, and the run deletes them', true],
       ['the run is first: he waits for it, and his Clear finds no page left', false],
     ])('%s', async (_what, hisFirst) => {
       const p = await paper(['ID_CARD', 'TAX_CARD']);
@@ -857,7 +869,7 @@ describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again
         })
       );
       const [cleared, ran] = (hisFirst ? done : done.reverse()) as [Awaited<ReturnType<typeof clear>>, Result];
-      expect(await clearedOrDeleted(p, cleared, ran, JSON.stringify(done))).toBe(hisFirst);
+      expect(await clearedAndDeleted(p, cleared, ran, JSON.stringify(done))).toBe(hisFirst);
     });
 
     it('Clear against a run, at every timing: each page is removed once, by one of the two', async () => {
@@ -867,7 +879,7 @@ describe.skipIf(!ENABLED)('a renewed paper that was sent back and not sent again
         await noLimit();
         const [ran, cleared] = await at(NOW, () => together(lag(round, -80, 40), night, () => clear(p.id)));
         const about = `round ${round}: ${JSON.stringify([ran, cleared])}`;
-        seen[(await clearedOrDeleted(p, cleared, ran, about)) ? 'cleared' : 'deleted'] += 1;
+        seen[(await clearedAndDeleted(p, cleared, ran, about)) ? 'cleared' : 'deleted'] += 1;
       }
       both(seen);
     });

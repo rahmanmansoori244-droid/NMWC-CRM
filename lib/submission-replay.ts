@@ -201,9 +201,14 @@ export function ownOpenRequestMessage(
   const ofCustomer = openKind === 'update' || openKind === 'paper';
   const sameRequest = openKind === sending.kind && (ofCustomer || open.branchId === sending.branchId);
   if (sameRequest) {
-    return openKind === 'update'
-      ? `Your changes sent${at} already arrived and are waiting for approval. Anything you changed since was not sent — send it once they are decided.`
-      : `Your ${kindPhrase(open)}, sent${at}, already arrived and is waiting for review. It must be decided before you can send another.`;
+    if (openKind === 'update')
+      return `Your changes sent${at} already arrived and are waiting for approval. Anything you changed since was not sent — send it once they are decided.`;
+    const arrived = `Your ${kindPhrase(open)}, sent${at}, already arrived and is waiting for review.`;
+    // A page or a paper added since the first try, or a paper sent from another tab, is
+    // not in it: "already arrived" alone read as if it were (review, 2026-12-19).
+    return openKind === 'paper'
+      ? `${arrived} Any page or paper you added or changed since was NOT sent. Send it once that request is decided.`
+      : `${arrived} It must be decided before you can send another.`;
   }
   const waiting = openKind === 'update' ? 'are still waiting for approval' : 'is still waiting for review';
   return `Your ${kindPhrase(open)}, sent${at}, ${waiting}, so ${NOT_SENT[sending.kind]} once that is decided.`;

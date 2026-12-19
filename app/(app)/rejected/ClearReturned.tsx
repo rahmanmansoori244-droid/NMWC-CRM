@@ -10,7 +10,10 @@
  * `paper`: a renewed credit paper (owner decisions 2026-12-19), a Manager's own
  * too. Its pages were kept so that he could send them again: clearing it removes
  * the ones it still has, and the question says so. The pages of a paper he has sent
- * again since are on the newer request, and stay there.
+ * again since are on the newer request, and stay there. New photos of another paper
+ * that he took on its form are not its own either: they wait on his phone in the
+ * customer's empty form. `form`: that form, where this page has it; he goes on there
+ * when it has photos he did not send.
  *
  * Its own component, as the edit form never imports a server action
  * (tests/unit/submit-wiring-guard.test.ts). A lost answer is retried by tapping
@@ -19,9 +22,20 @@
 import { useState, useTransition } from 'react';
 import { clearReturnedEditAction } from '@/services/edits';
 import { ConfirmModal } from '@/components/nmwc/ConfirmModal';
+import { announceRequestClosed, clearPaperPagesCopy, type ClearedPapers } from '@/lib/device-drafts';
 import { hardReplace } from '@/lib/navigate';
 
-export function ClearReturned({ editId, then, paper = false }: { editId: string; then: string; paper?: boolean }) {
+export function ClearReturned({
+  editId,
+  then,
+  paper,
+  form,
+}: {
+  editId: string;
+  then: string;
+  paper?: ClearedPapers;
+  form?: string;
+}) {
   const [pending, start] = useTransition();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,8 +50,11 @@ export function ClearReturned({ editId, then, paper = false }: { editId: string;
           setError(res.message);
           return;
         }
+        const unsent = paper ? clearPaperPagesCopy(editId, paper) : false;
+        // The form beside it, where there is one (renew-papers), writes nothing of it back.
+        announceRequestClosed(editId);
         // A document load: Today, Work and this list must not come from the router cache.
-        hardReplace(then);
+        hardReplace(unsent && form ? form : then);
       } catch {
         setError('No answer — we cannot tell if it was cleared. Tap again when you have signal.');
       }
