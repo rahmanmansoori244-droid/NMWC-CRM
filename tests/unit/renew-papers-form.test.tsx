@@ -778,7 +778,7 @@ describe('the pages on the phone', () => {
     // he has sent is as old as that, and must not cost him the pages.
     open();
     expect(note()).toBe(
-      'Restored 3 pages you had added on this phone (saved just now). Check them, then submit.'
+      'Restored 3 pages you had added on this phone (saved just now). Check the papers, then submit.'
     );
     expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
     expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
@@ -828,7 +828,7 @@ describe('the pages on the phone', () => {
     ]);
     open({ sentPages: ['x9', 'i1', 'i2'] });
     expect(note()).toBe(
-      'Restored 1 page you had added on this phone (saved 2 hours ago). 2 more were sent since and are not here. Check them, then submit.'
+      'Restored 1 page you had added on this phone (saved 2 hours ago). 2 more were sent since and are not here. Check the papers, then submit.'
     );
     expect(pagesOf(ID)).toEqual(['empty']);
     expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
@@ -856,7 +856,7 @@ describe('the pages on the phone', () => {
 
     const second = open({ returned, sentPages });
     expect(note()).toBe(
-      'Restored 1 page you had added on this phone (saved just now). Check them, then submit.'
+      'Restored 1 page you had added on this phone (saved just now). Check the papers, then submit.'
     );
     expect(pagesOf(ID)).toEqual(['i1', 'i3', 'empty']);
     expect(box(TAX).checked).toBe(false);
@@ -877,7 +877,7 @@ describe('the pages on the phone', () => {
     ]);
     open({ returned, sentPages });
     expect(note()).toBe(
-      'Restored the papers as you left them on this phone (saved 2 hours ago). Check them, then submit.'
+      'Restored the papers as you left them on this phone (saved 2 hours ago). Check the papers, then submit.'
     );
     expect(pagesOf(ID)).toEqual(['i1', 'empty']);
   });
@@ -994,7 +994,7 @@ describe('the pages on the phone', () => {
 
     open({ sentPages: ['i1', 'i2', 't1'] });
     expect(note()).toBe(
-      'Restored 2 pages you had added on this phone (saved just now). Check them, then submit.'
+      'Restored 2 pages you had added on this phone (saved just now). Check the papers, then submit.'
     );
     expect([ID, MEMBERSHIP, VAT, TAX].map((name) => box(name).checked)).toEqual([
       false,

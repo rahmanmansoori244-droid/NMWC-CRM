@@ -231,7 +231,7 @@ export function RenewPapersForm({
             gone > 0
               ? `${gone} more ${gone === 1 ? 'was' : 'were'} sent since and ${gone === 1 ? 'is' : 'are'} not here. `
               : ''
-          }Check them, then submit.`
+          }Check the papers, then submit.`
         );
       }
     }
