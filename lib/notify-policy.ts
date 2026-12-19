@@ -29,6 +29,11 @@
  *                      region; otherwise every active MANAGER of the region — the
  *                      decide gate of services/reactivations.ts. Kind
  *                      REACTIVATION_REQUESTED, linked to /reactivations.
+ *   PAPER_RENEWAL      a salesman's renewed credit paper (owner decisions
+ *                      2026-12-19): as a CLOSE, the audience of an update. A
+ *                      Manager's own is no salesman request: it starts at the
+ *                      Accountant, who is told through resolveStepAudience
+ *                      (services/paper-renewals.ts).
  * Who is told for information (REQUEST_FYI): the active ACCOUNTANT(s) of the
  * salesman's region, on every salesman request, never the must-act people or the
  * submitter. The owner: "the accountant to be updated on whatever is done".
@@ -52,7 +57,7 @@
 import { Role, type NotificationKind } from '@prisma/client';
 
 /** The salesman actions that notify. */
-export type SalesmanRequestEvent = 'UPDATE' | 'CREATE' | 'CLOSE' | 'REACTIVATION';
+export type SalesmanRequestEvent = 'UPDATE' | 'CREATE' | 'CLOSE' | 'REACTIVATION' | 'PAPER_RENEWAL';
 
 /** Who is told of a salesman's request beyond those who must act on it. */
 export const FYI_POLICY: {
@@ -61,7 +66,7 @@ export const FYI_POLICY: {
   /** Every active Manager of the region. OFF by default (Muscat's class Managers). */
   readonly regionManagers: boolean;
 } = {
-  accountants: { UPDATE: true, CREATE: true, CLOSE: true, REACTIVATION: true },
+  accountants: { UPDATE: true, CREATE: true, CLOSE: true, REACTIVATION: true, PAPER_RENEWAL: true },
   regionManagers: false,
 };
 

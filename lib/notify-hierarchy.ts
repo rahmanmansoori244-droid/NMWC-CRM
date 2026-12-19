@@ -19,7 +19,8 @@
  * PII posture as lib/notifications.ts: a title and a body with the customer's
  * legal name, its code and nothing else. The salesman's free-text reason
  * (CustomerEdit.decisionReason on a close or reactivation request) is never
- * copied into a notification.
+ * copied into a notification. A renewed credit paper's rows also say WHICH papers
+ * (renewedPaperNote), never a number, a date or a person's name.
  */
 import { Role, type NotificationKind, type Prisma } from '@prisma/client';
 import { logger } from './logger';
@@ -66,7 +67,7 @@ export function eligibleSupervisor(
 }
 
 export type RequestAudience = {
-  /** Who must act and is told so here (CLOSE and REACTIVATION; the caller tells UPDATE/CREATE's). */
+  /** Who must act and is told so here (CLOSE, REACTIVATION and PAPER_RENEWAL; the caller tells UPDATE/CREATE's). */
   mustAct: string[];
   /** Who is told for information (REQUEST_FYI). */
   fyi: string[];
@@ -90,7 +91,7 @@ export async function resolveRequestAudience(
 ): Promise<RequestAudience> {
   const { event, submitter, regionId } = input;
   let mustAct: string[] = [];
-  if (event === 'CLOSE' || event === 'REACTIVATION') {
+  if (event === 'CLOSE' || event === 'REACTIVATION' || event === 'PAPER_RENEWAL') {
     const sup = await eligibleSupervisor(db, submitter.supervisorId, regionId, {
       managerOnly: event === 'REACTIVATION',
     });
@@ -100,7 +101,7 @@ export async function resolveRequestAudience(
     // being a Supervisor is not a gap; a missing or unusable supervisor is.
     if (
       !sup &&
-      (event === 'CLOSE' || !(await eligibleSupervisor(db, submitter.supervisorId, regionId)))
+      (event !== 'REACTIVATION' || !(await eligibleSupervisor(db, submitter.supervisorId, regionId)))
     ) {
       logger.warn(
         { event, supervisorId: submitter.supervisorId, managersTold: mustAct.length },
@@ -127,7 +128,7 @@ export type RequestSubject = {
   nmwcCode: string | null;
 };
 
-const WHAT: Record<SalesmanRequestEvent, string> = {
+const WHAT: Record<Exclude<SalesmanRequestEvent, 'PAPER_RENEWAL'>, string> = {
   UPDATE: 'changes submitted for approval',
   CREATE: 'new customer request submitted',
   CLOSE: 'close-shop request submitted',
@@ -139,36 +140,68 @@ function named(subject: RequestSubject): string {
 }
 
 /**
- * Write the rows for one salesman request: the must-act rows of a close or a
- * reactivation, and the FYI rows of every request. Returns who was told.
+ * What the one who checks a renewed credit paper first is told (owner decisions
+ * 2026-12-19): the region's Manager of a salesman's, the Accountant of a
+ * Manager's own (services/paper-renewals.ts). `papersLabel` is
+ * lib/renewed-papers.ts renewedPapersLabel: "Owner's ID card and Tax card".
+ */
+export function renewedPaperNote(subject: RequestSubject, papersLabel: string): { title: string; body: string } {
+  return {
+    title: 'Renewed paper awaiting your review',
+    body: `${named(subject)}: renewed ${papersLabel} sent for approval.`,
+  };
+}
+
+/** Which request it was. A renewed paper's rows name the papers, so it cannot be told without them. */
+type RequestTold =
+  | { event: Exclude<SalesmanRequestEvent, 'PAPER_RENEWAL'> }
+  | { event: 'PAPER_RENEWAL'; papersLabel: string };
+
+/** What one request's rows say: the must-act row's title and body, and the FYI row's body. */
+function wordsOf(request: RequestTold, subject: RequestSubject): { title: string; body: string; fyi: string } {
+  if (request.event === 'PAPER_RENEWAL') {
+    const note = renewedPaperNote(subject, request.papersLabel);
+    return { ...note, fyi: note.body };
+  }
+  const reactivation = request.event === 'REACTIVATION';
+  return {
+    title: reactivation ? 'Reactivation awaiting your decision' : 'Close-shop request awaiting your review',
+    body: `${named(subject)} — ${reactivation ? 'a salesman asked to reopen a closed branch' : 'a salesman asked to close a branch'}.`,
+    fyi: `${named(subject)} — ${WHAT[request.event]}.`,
+  };
+}
+
+/**
+ * Write the rows for one salesman request: the must-act rows of a close, a
+ * reactivation or a renewed paper, and the FYI rows of every request. Returns who
+ * was told.
  *
- * Runs on the caller's client. CREATE, CLOSE and REACTIVATION pass their
- * transaction, so the rows commit with the request and a throw here fails the
- * submit (as the CREATE notification always has). UPDATE passes the pooled
+ * Runs on the caller's client. CREATE, CLOSE, REACTIVATION and PAPER_RENEWAL pass
+ * their transaction, so the rows commit with the request and a throw here fails
+ * the submit (as the CREATE notification always has). UPDATE passes the pooled
  * client inside its existing best-effort try/catch (services/edits.ts), because
  * its insert autocommits before any notification.
  */
 export async function notifySalesmanRequest(
   db: Db,
   input: {
-    event: SalesmanRequestEvent;
     submitter: { id: string; supervisorId: string | null };
     regionId: string | null;
     editId: string;
     customerId?: string | null;
     subject: RequestSubject;
     alreadyTold?: string[];
-  }
+  } & RequestTold
 ): Promise<RequestAudience> {
   const audience = await resolveRequestAudience(db, input);
   const customerId = input.customerId ?? undefined;
+  const words = wordsOf(input, input.subject);
   if (audience.mustAct.length > 0) {
-    const reactivation = input.event === 'REACTIVATION';
-    const kind: NotificationKind = reactivation ? 'REACTIVATION_REQUESTED' : 'EDIT_SUBMITTED';
+    const kind: NotificationKind = input.event === 'REACTIVATION' ? 'REACTIVATION_REQUESTED' : 'EDIT_SUBMITTED';
     await notifyUsers(db, audience.mustAct, {
       kind,
-      title: reactivation ? 'Reactivation awaiting your decision' : 'Close-shop request awaiting your review',
-      body: `${named(input.subject)} — ${reactivation ? 'a salesman asked to reopen a closed branch' : 'a salesman asked to close a branch'}.`,
+      title: words.title,
+      body: words.body,
       editId: input.editId,
       customerId,
     });
@@ -177,7 +210,7 @@ export async function notifySalesmanRequest(
     await notifyUsers(db, audience.fyi, {
       kind: 'REQUEST_FYI',
       title: 'For your information: a salesman request',
-      body: `${named(input.subject)} — ${WHAT[input.event]}.`,
+      body: words.fyi,
       editId: input.editId,
       customerId,
     });

@@ -9,6 +9,7 @@ import { submitEditAction } from '@/services/edits';
 import { submitCreateAction } from '@/services/creates';
 import { markBranchClosedAction, requestReactivationAction } from '@/services/reactivations';
 import { submitSignedFormAction } from '@/services/signed-form';
+import { submitPaperRenewalAction } from '@/services/paper-renewals';
 import type { ActionResult } from '@/lib/errors';
 import { readJsonObject, refuse, refuseCrossSite } from '@/lib/fetch-route';
 
@@ -37,6 +38,8 @@ const FORMS: Record<string, (body: Json) => Promise<ActionResult<unknown>>> = {
   // Owner decisions 2026-10-11: the salesman's signed credit application. Its
   // decision token is its replay key (services/signed-form.ts).
   'credit-form': (body) => submitSignedFormAction(body as Parameters<typeof submitSignedFormAction>[0]),
+  // Owner decisions 2026-12-19: renewed credit papers of an existing customer.
+  'paper-renewal': (body) => submitPaperRenewalAction(body as Parameters<typeof submitPaperRenewalAction>[0]),
 };
 
 /** The close / reactivate actions read FormData (their server-action shape). */

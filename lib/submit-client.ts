@@ -38,7 +38,9 @@ export type FieldForm =
   | 'branch-close'
   | 'branch-reactivate'
   // Owner decisions 2026-10-11: the signed credit application (services/signed-form.ts).
-  | 'credit-form';
+  | 'credit-form'
+  // Owner decisions 2026-12-19: renewed credit papers (services/paper-renewals.ts).
+  | 'paper-renewal';
 
 export type SubmitOutcome<T> =
   | { kind: 'answered'; result: ActionResult<T> }

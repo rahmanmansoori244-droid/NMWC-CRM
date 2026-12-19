@@ -5,8 +5,9 @@
  *
  * Structural, because the defects this guards are of the "nobody called it" and
  * "called it in the wrong place" kind (CLAUDE.md, Tests):
- *   - CREATE, CLOSE and REACTIVATION write their rows on the transaction that
- *     writes the request, so a refused insert or a lost race leaves none;
+ *   - CREATE, CLOSE, REACTIVATION and PAPER_RENEWAL write their rows on the
+ *     transaction that writes the request, so a refused insert or a lost race
+ *     leaves none;
  *   - UPDATE writes them after its autocommitted insert, inside the existing
  *     best-effort try (a notify failure must never fail a committed submit), for
  *     a salesman's non-draft submit only;
@@ -41,7 +42,8 @@ function files(dir: string): string[] {
 }
 
 describe('where the hierarchy is told of a salesman request', () => {
-  it('exactly four call sites, all in the salesman submit paths', () => {
+  // The fifth, owner decisions 2026-12-19: a salesman's renewed credit paper.
+  it('exactly five call sites, all in the salesman submit paths', () => {
     const sites = ['app', 'lib', 'services', 'components']
       .flatMap(files)
       .flatMap((f) => (src(f).match(/\bnotifySalesmanRequest\(/g) ?? []).map(() => f))
@@ -49,6 +51,7 @@ describe('where the hierarchy is told of a salesman request', () => {
     expect(sites.sort()).toEqual([
       'services/creates.ts',
       'services/edits.ts',
+      'services/paper-renewals.ts',
       'services/reactivations.ts',
       'services/reactivations.ts',
     ]);
@@ -90,6 +93,32 @@ describe('where the hierarchy is told of a salesman request', () => {
     expect(s).not.toMatch(/\bprisma\.customerEdit\.create\(/);
     // The salesman's free-text reason is the request's, never a notification's.
     expect(s.slice(call, s.indexOf('return e;', call))).not.toMatch(/\breason\b/);
+  });
+
+  it('PAPER_RENEWAL: the insert, its pages and its rows in one transaction, for a salesman only', () => {
+    const s = fnBody(src('services/paper-renewals.ts'), 'submitPaperRenewalOnce');
+    const tx = s.indexOf('withChangeContext(prisma,');
+    const insert = s.indexOf('tx.customerEdit.create(');
+    const claim = s.indexOf('tx.attachment.updateMany(');
+    const salesman = s.indexOf('if (role === Role.SALESMAN) {', claim);
+    const call = s.indexOf('notifySalesmanRequest(tx, {', salesman);
+    // A Manager's own is no salesman request: the step it starts at is told.
+    const manager = s.indexOf('resolveStepAudience(', call);
+    const told = s.indexOf('notifyUsers(tx, audience, {', manager);
+    // The P2002 is translated outside the transaction it refused.
+    const conflict = s.indexOf('}, LOCKED_SUBMIT_TX).catch(async (err: unknown) =>', told);
+    expect(tx, 'transaction').toBeGreaterThan(-1);
+    expect(insert).toBeGreaterThan(tx);
+    expect(claim).toBeGreaterThan(insert);
+    expect(salesman).toBeGreaterThan(claim);
+    expect(call).toBeGreaterThan(salesman);
+    expect(manager).toBeGreaterThan(call);
+    expect(told).toBeGreaterThan(manager);
+    expect(conflict).toBeGreaterThan(told);
+    expect(s.slice(conflict)).toContain('if (!isUniqueViolation(err)) throw err;');
+    expect(s.slice(call, call + 100)).toContain("event: 'PAPER_RENEWAL'");
+    // The pooled client never writes this request: everything goes through tx.
+    expect(s).not.toMatch(/\bprisma\.(customerEdit|attachment|notification)\.(create|createMany|update|updateMany)\(/);
   });
 
   it('UPDATE: after the insert has committed, inside the best-effort try, for a salesman only', () => {

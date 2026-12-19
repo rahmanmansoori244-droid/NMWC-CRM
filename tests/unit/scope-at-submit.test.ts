@@ -10,8 +10,8 @@
  *    (requestScopeBranches);
  *  - structural (comments stripped, per CLAUDE.md): every submit path writes it
  *    — the UPDATE submit, the direct write, the CREATE submit and resubmit,
- *    close and reactivation — and the sealed CREATE audit row carries it; a draft
- *    save does not;
+ *    close and reactivation, a renewed paper — and the sealed CREATE audit row
+ *    carries it; a draft save does not;
  *  - nothing that decides visibility reads it (the owner's open question A6).
  */
 import { describe, expect, it } from 'vitest';
@@ -96,6 +96,15 @@ describe('every submit path writes it (structural)', () => {
     expect(s.match(/\.\.\.requestScopeAtSubmit\(\{\s*branches: \[branch\],\s*fieldChanges: \[\],\s*branchId: branch\.id,\s*submitterRouteId: meRow\.ownedRouteId,/g)).toHaveLength(2);
   });
 
+  it('a renewed paper (services/paper-renewals.ts), from the branches read under the lock', () => {
+    const s = src('services/paper-renewals.ts');
+    expect(s).toMatch(
+      /const scope = requestScopeAtSubmit\(\{\s*branches: now\.branches,\s*fieldChanges: \[\],\s*homeBranchIds: homeIds,\s*submitterRouteId: me\.ownedRouteId,/
+    );
+    const insert = s.slice(s.indexOf('tx.customerEdit.create('), s.indexOf('setChangeContext(tx,'));
+    expect(insert).toContain('...scope,');
+  });
+
   it('the sealed CREATE row of a sent request carries it (lib/request-evidence.ts)', () => {
     const s = src('lib/request-evidence.ts');
     expect(s).toContain('routeIdAtSubmit: e.routeIdAtSubmit ?? null,');
@@ -121,6 +130,8 @@ describe('every submit path writes it (structural)', () => {
       'lib/scope-at-submit.ts',
       'services/creates.ts',
       'services/edits.ts',
+      // Owner decisions 2026-12-19: writes it on a renewed paper, as the submits beside it do.
+      'services/paper-renewals.ts',
       'services/reactivations.ts',
     ]);
   });

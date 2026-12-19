@@ -27,6 +27,7 @@ import {
   notifySalesmanRequest,
   regionAccountants,
   regionManagers,
+  renewedPaperNote,
   resolveRequestAudience,
 } from '@/lib/notify-hierarchy';
 import { FYI_POLICY } from '@/lib/notify-policy';
@@ -137,6 +138,16 @@ describe('resolveRequestAudience', () => {
     }
   });
 
+  it('PAPER_RENEWAL: as a CLOSE — the supervisor who can act, else the region’s Managers', async () => {
+    for (const sup of ['mgr-a', 'sup-1', null, 'mgr-off', 'mgr-c', 'gm', 'stw']) {
+      const paper = await resolveRequestAudience(db, { event: 'PAPER_RENEWAL', submitter: sal(sup), regionId: 'g1' });
+      const close = await resolveRequestAudience(db, { event: 'CLOSE', submitter: sal(sup), regionId: 'g1' });
+      expect(paper, String(sup)).toEqual(close);
+      expect(paper.mustAct.length, String(sup)).toBeGreaterThan(0);
+      expect(paper.fyi, String(sup)).toEqual(['acc-1']);
+    }
+  });
+
   it('REACTIVATION: the supervisor only if he is a Manager over the region; else the region’s Managers', async () => {
     expect((await resolveRequestAudience(db, { event: 'REACTIVATION', submitter: sal('mgr-b'), regionId: 'g1' })).mustAct).toEqual(['mgr-b']);
     expect(
@@ -148,7 +159,7 @@ describe('resolveRequestAudience', () => {
   });
 
   it('never selects the GM, a Steward, a Viewer, the Finance Manager or a salesman, for any event', async () => {
-    for (const event of ['UPDATE', 'CREATE', 'CLOSE', 'REACTIVATION'] as const) {
+    for (const event of ['UPDATE', 'CREATE', 'CLOSE', 'REACTIVATION', 'PAPER_RENEWAL'] as const) {
       for (const sup of [null, 'gm', 'stw', 'vw', 'sal-2', 'fm', 'mgr-a']) {
         const a = await resolveRequestAudience(db, { event, submitter: sal(sup), regionId: 'g1' });
         for (const id of [...a.mustAct, ...a.fyi]) expect(NEVER, `${event}/${sup}: ${id}`).not.toContain(id);
@@ -172,7 +183,13 @@ describe('resolveRequestAudience', () => {
   });
 
   it('the defaults: Accountant FYI on every event, region-wide Manager FYI off', () => {
-    expect(FYI_POLICY.accountants).toEqual({ UPDATE: true, CREATE: true, CLOSE: true, REACTIVATION: true });
+    expect(FYI_POLICY.accountants).toEqual({
+      UPDATE: true,
+      CREATE: true,
+      CLOSE: true,
+      REACTIVATION: true,
+      PAPER_RENEWAL: true,
+    });
     expect(FYI_POLICY.regionManagers).toBe(false);
   });
 });
@@ -180,13 +197,15 @@ describe('resolveRequestAudience', () => {
 describe('the gap is logged (launch fix 2026-10-07)', () => {
   const sal = (supervisorId: string | null) => ({ id: 'sal-1', supervisorId });
   const gaps =() => warn.mock.calls.filter((c) => c[1] === 'notify.request.supervisor_cannot_act').map((c) => c[0]);
-  it('a close or reactivation whose supervisor is missing or unusable is logged, ids and counts only', async () => {
+  it('a close, reactivation or renewed paper whose supervisor is missing or unusable is logged, ids and counts only', async () => {
     warn.mockClear();
     await resolveRequestAudience(db, { event: 'CLOSE', submitter: sal(null), regionId: 'g1' });
     await resolveRequestAudience(db, { event: 'REACTIVATION', submitter: sal('mgr-off'), regionId: 'g1' });
+    await resolveRequestAudience(db, { event: 'PAPER_RENEWAL', submitter: sal('mgr-c'), regionId: 'g1' });
     expect(gaps()).toEqual([
       { event: 'CLOSE', supervisorId: null, managersTold: 2 },
       { event: 'REACTIVATION', supervisorId: 'mgr-off', managersTold: 2 },
+      { event: 'PAPER_RENEWAL', supervisorId: 'mgr-c', managersTold: 2 },
     ]);
   });
 
@@ -194,6 +213,7 @@ describe('the gap is logged (launch fix 2026-10-07)', () => {
     warn.mockClear();
     await resolveRequestAudience(db, { event: 'REACTIVATION', submitter: sal('sup-1'), regionId: 'g1' });
     await resolveRequestAudience(db, { event: 'CLOSE', submitter: sal('sup-1'), regionId: 'g1' });
+    await resolveRequestAudience(db, { event: 'PAPER_RENEWAL', submitter: sal('sup-1'), regionId: 'g1' });
     expect(gaps()).toEqual([]);
   });
 });
@@ -231,6 +251,26 @@ describe('notifySalesmanRequest writes the rows', () => {
     expect(written[0]).toMatchObject({ kind: 'EDIT_SUBMITTED', ids: ['mgr-a'] });
     expect(written[0]!.body).toBe('Al Noor Trading (NMWC-000001) — a salesman asked to close a branch.');
     expect(written[1]).toMatchObject({ kind: 'REQUEST_FYI', ids: ['acc-1'] });
+  });
+
+  it('a renewed paper: EDIT_SUBMITTED to the supervisor; both rows name the papers, and nothing in them', async () => {
+    written.length = 0;
+    await notifySalesmanRequest(db, {
+      event: 'PAPER_RENEWAL',
+      papersLabel: "Owner's ID card and Tax card",
+      submitter: { id: 'sal-1', supervisorId: 'mgr-a' },
+      regionId: 'g1',
+      editId: 'e4',
+      customerId: 'c1',
+      subject,
+    });
+    const body = "Al Noor Trading (NMWC-000001): renewed Owner's ID card and Tax card sent for approval.";
+    expect(written).toEqual([
+      { ids: ['mgr-a'], kind: 'EDIT_SUBMITTED', title: 'Renewed paper awaiting your review', body, editId: 'e4', customerId: 'c1' },
+      { ids: ['acc-1'], kind: 'REQUEST_FYI', title: 'For your information: a salesman request', body, editId: 'e4', customerId: 'c1' },
+    ]);
+    // The words a Manager's own paper puts before the Accountant (services/paper-renewals.ts).
+    expect(renewedPaperNote(subject, "Owner's ID card and Tax card")).toEqual({ title: written[0]!.title, body });
   });
 
   it('a new-customer request has no code yet, and writes no must-act row of its own', async () => {

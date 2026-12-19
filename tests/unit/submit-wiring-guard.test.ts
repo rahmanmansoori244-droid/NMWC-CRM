@@ -16,6 +16,7 @@ const FORMS = [
   ['app/(app)/customers/[id]/edit/EnrichmentForm.tsx', ["'customer-edit'"]],
   ['app/(app)/customers/new/CreateCustomerForm.tsx', ["'customer-create'"]],
   ['components/nmwc/BranchStatusActions.tsx', ["'branch-close'", "'branch-reactivate'"]],
+  ['app/(app)/customers/[id]/renew-papers/RenewPapersForm.tsx', ["'paper-renewal'"]],
 ] as const;
 
 describe('every field form submits through postForm, with a submission id', () => {
@@ -34,7 +35,7 @@ describe('every field form submits through postForm, with a submission id', () =
     // What happened is said beside the button, with Try again.
     expect(s).toMatch(/<SubmitNoticeBox\b[^>]*onRetry=/s);
     // Not the server actions: a stalled one cannot be aborted, and queues the retry.
-    expect(s).not.toMatch(/from '@\/services\/(edits|creates|reactivations)'/);
+    expect(s).not.toMatch(/from '@\/services\/(edits|creates|reactivations|paper-renewals)'/);
   });
 });
 
@@ -44,6 +45,7 @@ describe('every submit path answers a replay before doing anything else', () => 
     ['services/creates.ts', 'submitCreateCore', 'submitCreateOnce'],
     ['services/reactivations.ts', 'requestReactivationCore', 'requestReactivationOnce'],
     ['services/reactivations.ts', 'markBranchClosedCore', 'markBranchClosedOnce'],
+    ['services/paper-renewals.ts', 'submitPaperRenewalCore', 'submitPaperRenewalOnce'],
   ] as const;
 
   /** The text of one top-level `async function name(` up to the next one. */
@@ -82,6 +84,7 @@ describe('every submit path answers a replay before doing anything else', () => 
   it.each([
     ['app/(app)/customers/[id]/edit/EnrichmentForm.tsx', '`/customers/${customer.id}`'],
     ['app/(app)/customers/new/CreateCustomerForm.tsx', "'/work'"],
+    ['app/(app)/customers/[id]/renew-papers/RenewPapersForm.tsx', '`/customers/${customerId}`'],
   ])('%s leaves after a submit by a document load, not the router (stale cache forward or on Back)', (path, target) => {
     const s = src(path);
     expect(s).toContain(`hardReplace(${target})`);
@@ -115,8 +118,10 @@ describe('every submit path answers a replay before doing anything else', () => 
     const served = [...route.matchAll(/^\s+'([a-z-]+)': \(body\) =>/gm)].map((m) => m[1]).sort();
     expect(served).toEqual(named);
     // Owner decisions 2026-10-11: the fifth is the salesman's signed credit application.
-    expect(named).toHaveLength(5);
+    // Owner decisions 2026-12-19: the sixth is a renewed credit paper.
+    expect(named).toHaveLength(6);
     expect(named).toContain('credit-form');
+    expect(named).toContain('paper-renewal');
   });
 });
 

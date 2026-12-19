@@ -423,7 +423,7 @@ describe('every route handler that acts for a user refuses a flagged session wit
   const params = <T>(p: T) => ({ params: Promise.resolve(p) });
 
   const ROUTES: Array<[string, () => Promise<Response>]> = [
-    ...(['customer-edit', 'customer-create', 'branch-close', 'branch-reactivate'] as const).map(
+    ...(['customer-edit', 'customer-create', 'branch-close', 'branch-reactivate', 'paper-renewal'] as const).map(
       (form) =>
         [
           `POST /api/forms/${form}`,

@@ -6,10 +6,10 @@
  *  - structural (comments stripped, per CLAUDE.md): every transaction that
  *    writes a request on an existing customer takes the customer's row lock and
  *    reads deletedAt again before its insert — the UPDATE submit, the draft
- *    save, close and reactivation through lockLiveCustomer, the direct write as
- *    it already did — and the archive checks for a request in review only after
- *    taking the same lock. A new-customer request has no customer yet, so
- *    services/creates.ts is not one of them;
+ *    save, close, reactivation and a renewed paper through lockLiveCustomer, the
+ *    direct write as it already did — and the archive checks for a request in
+ *    review only after taking the same lock. A new-customer request has no
+ *    customer yet, so services/creates.ts is not one of them;
  *  - openRequestsRecord: sorted, each id once, capped, with whole counts.
  *
  * The archive's own behaviour is in tests/unit/archive-temix-shared-code.test.ts;
@@ -23,7 +23,7 @@ import { ARCHIVE_REQUEST_LIST_CAP, openRequestsRecord } from '@/lib/archive-open
 const src = (f: string) => stripComments(readFileSync(f, 'utf8'), f);
 
 describe('every request insert on a customer locks it first', () => {
-  it.each(['services/edits.ts', 'services/reactivations.ts'])('%s', (file) => {
+  it.each(['services/edits.ts', 'services/reactivations.ts', 'services/paper-renewals.ts'])('%s', (file) => {
     const s = src(file);
     const inserts = [...s.matchAll(/tx\.customerEdit\.create\(/g)].map((m) => m.index!);
     expect(inserts.length).toBeGreaterThan(0);

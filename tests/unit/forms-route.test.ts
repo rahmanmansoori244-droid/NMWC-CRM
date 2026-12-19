@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   create: vi.fn(),
   close: vi.fn(),
   reactivate: vi.fn(),
+  paper: vi.fn(),
   findUnique: vi.fn(),
   signedIn: true,
 }));
@@ -26,6 +27,7 @@ vi.mock('@/services/reactivations', () => ({
   markBranchClosedAction: h.close,
   requestReactivationAction: h.reactivate,
 }));
+vi.mock('@/services/paper-renewals', () => ({ submitPaperRenewalAction: h.paper }));
 
 import { GET, POST } from '@/app/api/forms/[form]/route';
 import { submitEditSchema } from '@/lib/validation/edit';
@@ -40,7 +42,7 @@ function post(form: string, body: unknown, headers: Record<string, string> = {})
   return POST(req, { params: Promise.resolve({ form }) });
 }
 
-const ACTIONS = [h.edit, h.create, h.close, h.reactivate];
+const ACTIONS = [h.edit, h.create, h.close, h.reactivate, h.paper];
 beforeEach(() => {
   h.signedIn = true;
   h.findUnique.mockReset().mockResolvedValue(null);
@@ -62,6 +64,17 @@ describe('POST /api/forms/[form]', () => {
   it('routes the new-customer form to the create action', async () => {
     await post('customer-create', { isDraft: true });
     expect(h.create).toHaveBeenCalledWith({ isDraft: true });
+  });
+
+  it('hands a renewed paper to its own action, as the form sent it', async () => {
+    const body = { customerId: 'c1', papers: [{ kind: 'TAX_CARD', attachmentIds: ['a1'] }], submissionId: 's1' };
+    const refused = { ok: false, code: 'VALIDATION_FAILED', message: 'No.', fields: { 'creditDoc.TAX_CARD': 'Tax card: no.' } };
+    h.paper.mockResolvedValue(refused);
+    const res = await post('paper-renewal', body);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(refused);
+    expect(h.paper.mock.calls).toEqual([[body]]);
+    for (const other of ACTIONS.filter((f) => f !== h.paper)) expect(other).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -126,7 +139,7 @@ describe('POST /api/forms/[form]', () => {
     expect(h.edit).toHaveBeenCalledOnce();
   });
 
-  it.each(['customer-edit', 'customer-create', 'branch-close', 'branch-reactivate'])(
+  it.each(['customer-edit', 'customer-create', 'branch-close', 'branch-reactivate', 'paper-renewal'])(
     'refuses a body above 4 MiB before calling any action for %s', async (form) => {
       const res = await post(form, `{"p":"${'x'.repeat(4 * 1024 * 1024 - 7)}"}`);
       expect(res.status).toBe(413);

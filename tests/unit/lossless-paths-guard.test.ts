@@ -150,6 +150,15 @@ describe('gaps 19 and 20: a request, once sent, is in the ledger as sent', () =>
     expect(react.match(/after: sentRequestAudit\(e\),/g)?.length).toBe(2);
     expect(react.match(/attachmentChanges: \[evidenceEntry\(att, branch\.lastStatusChangeAt\)\]/g)?.length).toBe(2);
   });
+  it('every renewed paper sent writes one too, with the pages it carries', () => {
+    const paper = read('services/paper-renewals.ts');
+    expect(paper.match(/tx\.customerEdit\.create\(/g)?.length).toBe(1);
+    expect(paper).not.toMatch(/prisma\.customerEdit\.create\(/);
+    expect(paper).toMatch(
+      /action: 'CREATE',\s*entityType: 'CustomerEdit',\s*entityId: e\.id,\s*reason: 'renewed paper sent',\s*after: sentRequestAudit\(e\),/
+    );
+    expect(paper).toMatch(/attachmentChanges: renewedPaperEntries\(papers\)/);
+  });
   it('an approval says what it wrote; a direct write lists every applied change', () => {
     const edits = read('services/edits.ts');
     expect(edits).toMatch(/\.\.\.approvalOutcome\(\{/);
