@@ -16,6 +16,11 @@
  * NOT delete" below is the point of this file: the storage double records every
  * command it is sent, and each protection has a case that fails without it. The
  * same cases run on a real database in tests/integration/photo-gc.test.ts.
+ *
+ * The pages of a renewed paper that was sent back (owner decision 2026-12-19) are
+ * removed at the start of the same run. Which ones is lib/photo-gc-returned.ts's
+ * answer, proven on Postgres by tests/integration/renewed-papers-30-days.test.ts;
+ * here that module is a double, and the run around it is what is tested.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { NextRequest } from 'next/server';
@@ -49,6 +54,12 @@ const h = vi.hoisted(() => ({
   meanwhile: null as null | (() => void),
   /** The database's own clock; null when it agrees with the server's. */
   dbNow: null as Date | null,
+  /** Sent-back papers whose 30 days are over: each one's pages among `rows`, and what removing them throws. */
+  papers: [] as Array<{ id: string; customerId: string; sentBackAt: Date; pages: string[]; throws?: Error }>,
+  /** Milliseconds it takes to remove one paper's pages, on the faked clock. */
+  paperMs: 0,
+  papersDue: vi.fn(),
+  releasePaper: vi.fn(),
   /** Milliseconds each R2 call takes, on the faked clock. */
   r2Ms: 0,
   bucket: 'nmwc-photos',
@@ -130,6 +141,7 @@ vi.mock('@/lib/r2', () => ({
     return h.bucket;
   },
 }));
+vi.mock('@/lib/photo-gc-returned', () => ({ returnedPapersDue: h.papersDue, releaseReturnedPaper: h.releasePaper }));
 vi.mock('@/lib/alert', () => ({ sendAlert: h.alert }));
 vi.mock('@/lib/logger', () => ({ logger: { info: h.info, warn: h.warn, error: vi.fn(), debug: vi.fn() } }));
 
@@ -189,6 +201,7 @@ function given(...rows: Row[]) {
 
 /** A finished run's answer: every count is zero unless the case says otherwise. */
 const counts = (over: Record<string, unknown>) => ({
+  released: 0,
   deleted: 0,
   r2Errors: 0,
   dbErrors: 0,
@@ -244,6 +257,20 @@ beforeEach(() => {
   h.meanwhile = null;
   h.dbNow = null;
   h.r2Ms = 0;
+  h.papers = [];
+  h.paperMs = 0;
+  h.papersDue.mockReset().mockImplementation(async () => {
+    h.steps.push('list papers');
+    return h.papers.map(({ id, customerId }) => ({ id, customerId }));
+  });
+  h.releasePaper.mockReset().mockImplementation(async (_tx: unknown, paper: { id: string }) => {
+    h.steps.push(`remove ${paper.id}`);
+    if (h.paperMs) vi.setSystemTime(Date.now() + h.paperMs);
+    const { pages, sentBackAt, throws } = h.papers.find((p) => p.id === paper.id)!;
+    if (throws) throw throws;
+    h.rows = h.rows.map((r) => (pages.includes(r.id) ? { ...r, deletedAt: sentBackAt } : r));
+    return pages.length;
+  });
   h.findMany.mockReset().mockImplementation(async (args) => findMany(args));
   h.send.mockReset().mockImplementation(async (cmd: { constructor: { name: string }; input: { Bucket: string; Key: string } }) => {
     h.commands.push({ name: cmd.constructor.name, input: { ...cmd.input } });
@@ -286,7 +313,7 @@ describe('it deletes the row, then the file, and only then is it final', () => {
     // back on a customer between the two. The file must go last, with nothing but the
     // commit after it: what the database refuses it refuses while the file is still
     // there, and a file the storage keeps takes the row's delete back.
-    expect(h.steps).toEqual(['lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'commit att0001']);
+    expect(h.steps).toEqual(['list papers', 'lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'commit att0001']);
   });
 
   it('the commit failed after the file went, so the row stayed: the next run finds the file gone and finishes', async () => {
@@ -436,10 +463,12 @@ describe('what it must NOT delete', () => {
 });
 
 describe('whose files are they: UAT and production share one bucket', () => {
-  /** Nothing deleted and nothing even read; the files and rows are untouched. */
+  /** Nothing deleted, no paper's page removed and nothing even read; the files and rows are untouched. */
   function untouched() {
     expect(h.commands).toEqual([]);
     expect(h.findMany).not.toHaveBeenCalled();
+    expect(h.papersDue).not.toHaveBeenCalled();
+    expect(h.releasePaper).not.toHaveBeenCalled();
     expect(h.steps).toEqual([]);
     expect(h.objects.size).toBe(1);
     expect(h.rows).toHaveLength(1);
@@ -496,6 +525,106 @@ describe('whose files are they: UAT and production share one bucket', () => {
     expect(res.status).toBe(401);
     untouched();
     expect(h.upsert).not.toHaveBeenCalled();
+  });
+});
+
+// Owner decision 2026-12-19: 30 days after the day it was sent back. Nobody removed these
+// pages, so the run does, and then deletes them as it deletes any other photo.
+describe('the pages of a renewed paper that was sent back and not sent again', () => {
+  /** Paper `i`, sent back `daysAgo`, with its pages: rows nobody has removed yet. */
+  function paper(i: number, pages: Row[], throws?: Error, daysAgo = 31) {
+    h.papers.push({
+      id: `paper${i}`,
+      customerId: `customer${i}`,
+      sentBackAt: new Date(NOW.getTime() - daysAgo * DAY),
+      pages: pages.map((p) => p.id),
+      throws,
+    });
+    h.rows = [...h.rows, ...pages];
+    for (const p of pages) h.objects.add(p.r2Key);
+  }
+  const live = (i: number): Row => ({ ...row(i), deletedAt: null });
+
+  it('are removed before the photos are listed, and deleted in the same run', async () => {
+    given(row(9));
+    paper(1, [live(1), live(2)]);
+    paper(2, [live(3)]);
+    expect((await run()).body).toEqual(counts({ released: 3, deleted: 4, scanned: 4 }));
+    expect(h.steps.slice(0, 5)).toEqual(['list papers', 'remove paper1', 'commit ', 'remove paper2', 'commit ']);
+    expect(h.steps.slice(5).filter((s) => /^(remove|list)/.test(s))).toEqual([]);
+    expect(h.objects.size).toBe(0);
+    expect(h.rows).toEqual([]);
+    expect(recordedOk()).toBe(true);
+  });
+
+  it('by the same cut-off as the photos, 30 days before the run started', async () => {
+    h.paperMs = 1000;
+    paper(1, [live(1)]);
+    paper(2, [live(2)]);
+    await run();
+    const cutoff = new Date(NOW.getTime() - 30 * DAY);
+    expect(h.papersDue.mock.calls.map((c) => c[1])).toEqual([cutoff]);
+    expect(h.releasePaper.mock.calls.map((c) => [c[1], c[2]])).toEqual([
+      [{ id: 'paper1', customerId: 'customer1' }, cutoff],
+      [{ id: 'paper2', customerId: 'customer2' }, cutoff],
+    ]);
+    const photos = h.findMany.mock.calls[0]![0] as { where: { deletedAt: { lt: Date } } };
+    expect(photos.where.deletedAt.lt).toEqual(cutoff);
+  });
+
+  it('one that fails keeps its pages and turns the run red; the other papers and the photos go on', async () => {
+    given(row(9));
+    paper(1, [live(1)], prismaError('P2028', 'Transaction already closed'));
+    paper(2, [live(2)]);
+    expect((await run()).body).toEqual(counts({ released: 1, deleted: 2, scanned: 2, dbErrors: 1 }));
+    expect(h.objects).toEqual(new Set([live(1).r2Key]));
+    expect(h.rows).toEqual([live(1)]);
+    expect(recordedOk()).toBe(false);
+    expect(h.alert).toHaveBeenCalledTimes(1);
+    expect(h.warn.mock.calls).toEqual([[{ editId: 'paper1', code: 'P2028', err: 'Transaction already closed' }, 'gc.returned_paper_failed']]);
+  });
+
+  it('refused by a rule of the database: the log names the rule, and no value of the record', async () => {
+    const words = 'ERROR: new row for relation "X" violates check constraint "X_rule"\nDETAIL: Failing row contains (ZZ Shop, ZZ Street).';
+    paper(1, [live(1)], Object.assign(prismaError('P2010', words), { meta: { code: '23514', message: words } }));
+    expect((await run()).body).toEqual(counts({ dbErrors: 1 }));
+    expect(h.warn.mock.calls).toEqual([
+      [{ editId: 'paper1', code: 'P2010', sqlstate: '23514', rule: 'X_rule', err: undefined }, 'gc.returned_paper_failed'],
+    ]);
+  });
+
+  it('one whose customer somebody is working on waits for another night: counted as busy, not red', async () => {
+    const words = 'ERROR: canceling statement due to lock timeout';
+    paper(1, [live(1)], Object.assign(prismaError('P2010', words), { meta: { code: '55P03', message: words } }));
+    paper(2, [live(2)]);
+    expect((await run()).body).toEqual(counts({ released: 1, deleted: 1, scanned: 1, busy: 1 }));
+    expect(h.rows).toEqual([live(1)]);
+    expect(recordedOk()).toBe(true);
+    expect(h.warn).not.toHaveBeenCalled();
+  });
+
+  it('when they cannot be listed the run is red, and the photos are deleted all the same', async () => {
+    given(row(9));
+    paper(1, [live(1)]);
+    h.papersDue.mockRejectedValue(prismaError('P1001', "Can't reach database server"));
+    expect((await run()).body).toEqual(counts({ deleted: 1, scanned: 1, dbErrors: 1 }));
+    expect(h.rows).toEqual([live(1)]);
+    expect(recordedOk()).toBe(false);
+    expect(h.warn.mock.calls).toEqual([[{ code: 'P1001', err: "Can't reach database server" }, 'gc.returned_papers_unread']]);
+  });
+
+  it('each in a transaction of its own that cannot outlast the run, and none once the time is spent', async () => {
+    h.paperMs = 1000;
+    for (let i = 1; i <= 45; i++) paper(i, [live(i)]);
+    expect((await run()).body).toEqual(counts({ released: 40, pages: 0, behind: true }));
+    expect(h.releasePaper).toHaveBeenCalledTimes(40);
+    expect(h.txOptions).toHaveLength(40);
+    h.txOptions.forEach((o, i) => {
+      // As for the photos: whenever it starts, the run still ends inside Vercel's 60 s.
+      expect(i * 1000 + o!.maxWait! + o!.timeout!, `paper ${i + 1}`).toBeLessThanOrEqual(55_000);
+    });
+    // Behind is not broken: the next run goes on with the rest, and with these pages.
+    expect(recordedOk()).toBe(true);
   });
 });
 
@@ -612,7 +741,7 @@ describe('only R2 itself can say an object is gone, and only by its name for tha
     const { body } = await run();
     expect(body).toMatchObject({ deleted: 0, r2Errors: 1, dbErrors: 0, skipped: 1 });
     // Deleted, and put back: never committed while the file may still be there.
-    expect(h.steps).toEqual(['lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'rollback att0001']);
+    expect(h.steps).toEqual(['list papers', 'lock att0001', 'slots att0001', 'purge att0001', 'delete att0001', 'rollback att0001']);
     expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
     expect(recordedOk()).toBe(false);
   });

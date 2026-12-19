@@ -98,12 +98,32 @@ describe('dbRefusal: what a log line may say', () => {
     });
   });
 
+  /** A refused model statement Prisma 6 has no code for: the engine's own words, and nothing else. */
+  const unmapped = (state: string, words: string, detail?: string) =>
+    err(
+      `\nInvalid \`prisma.branch.updateManyAndReturn()\` invocation:\n\n\nError occurred during query execution:\nConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "${state}", message: ${JSON.stringify(words)}, severity: "ERROR", detail: ${
+        detail ? `Some(${JSON.stringify(detail)})` : 'None'
+      }, column: None, hint: None }), transient: false })`
+    );
+
+  it('of a model statement too, whose error has no code of its own', () => {
+    expect(dbRefusal(unmapped('55P03', 'canceling statement due to lock timeout'))).toEqual({ sqlstate: '55P03' });
+    expect(
+      dbRefusal(
+        unmapped('23514', 'new row for relation "Branch" violates check constraint "Branch_gps_in_oman"', 'Failing row contains (b1, ZZ Shop, ZZ Street, 30, 58).')
+      )
+    ).toEqual({ sqlstate: '23514', rule: 'Branch_gps_in_oman' });
+  });
+
   it('never a value of the refused record, even one written like a rule', () => {
     const typed = 'violates check constraint "ZZ_typed_by_a_person"';
     expect(dbRefusal(raw('23502', `ERROR: null value in column "name" violates not-null constraint\nDETAIL: Failing row contains (b1, ${typed}).`))).toEqual({
       sqlstate: '23502',
     });
     expect(dbRefusal(raw('22P02', 'ERROR: invalid input syntax for type integer: "ZZ Shop"'))).toEqual({ sqlstate: '22P02' });
+    expect(
+      dbRefusal(unmapped('23502', 'null value in column "name" violates not-null constraint', `Failing row contains (b1, ${typed}).`))
+    ).toEqual({ sqlstate: '23502' });
   });
 
   it('anything else says nothing', () => {

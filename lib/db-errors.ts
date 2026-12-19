@@ -111,18 +111,22 @@ export function dbRuleViolated(err: unknown): DbRule | null {
 }
 
 /**
- * What a LOG line may say about a raw statement the database refused: PostgreSQL's
+ * What a LOG line may say about a statement the database refused: PostgreSQL's
  * SQLSTATE and, when a rule was broken, the constraint's name. Never the message:
  * its DETAIL line holds the values of the refused row ("Failing row contains (…)":
  * a name, an address, a phone number), in Prisma's message and in its meta alike. So
  * each is read by its own shape, and only from the words before that line.
+ *
+ * A raw statement's SQLSTATE is in meta. A model statement's, where Prisma has no code
+ * of its own for it, is only in the engine's words, quotes escaped and the detail last:
+ * `PostgresError { code: "23514", message: "… constraint \"X\"", …, detail: Some("…") }`.
  */
 export function dbRefusal(err: unknown): { sqlstate?: string; rule?: string } {
   if (!err || typeof err !== 'object') return {};
   const { message, meta } = err as { message?: unknown; meta?: { code?: unknown; message?: unknown } | null };
-  const words = [meta?.message, message].map((t) => (typeof t === 'string' ? t.split('DETAIL')[0]! : '')).join('\n');
-  const state = typeof meta?.code === 'string' ? meta.code : /Code: `(\w+)`/.exec(words)?.[1];
-  const rule = /\b(?:check|foreign key|unique|exclusion) constraint "(\w{1,63})"/.exec(words)?.[1];
+  const words = [meta?.message, message].map((t) => (typeof t === 'string' ? t.split(/DETAIL|detail: /)[0]! : '')).join('\n');
+  const state = typeof meta?.code === 'string' ? meta.code : /(?:Code: `|PostgresError \{ code: ")(\w+)/.exec(words)?.[1];
+  const rule = /\b(?:check|foreign key|unique|exclusion) constraint \\?"(\w{1,63})\\?"/.exec(words)?.[1];
   return { ...(state && /^[0-9A-Z]{5}$/.test(state) ? { sqlstate: state } : {}), ...(rule ? { rule } : {}) };
 }
 

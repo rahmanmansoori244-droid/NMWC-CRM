@@ -520,13 +520,21 @@ It prints the FIRST mismatch (every one with `--all`) as seq, day, table, kind, 
 - R2 refuses or does not answer: the row, its summary, its history and any link it cleared are put back as they were;
 - the connection to the database breaks after the file went: the row is back without its file, and the next night finishes it.
 
+**The pages of a renewed credit paper that was sent back** (owner decision 2026-12-19). They stay on the request, in use, so that its sender can send the good ones again. If he does not, they are deleted 30 days after **the day the paper was sent back**. Nobody removed them, so each run starts by removing the pages whose 30 days are over, dated that day, and deletes them in the same run as any other photo. There is no second wait of 30 days.
+
+- It makes no difference what became of the request since: it still waits on its sender, another of its papers was sent again, or its customer was archived.
+- Each page gets a `SOFT_DELETE` row in the audit log. The row names the sender, who did not do it: its reason begins with `system:`.
+- Left alone: a paper that waits for a decision or is on file, and a page that was sent again. That page is on the newer request; if that one is sent back too, the days are counted from then.
+- A page was removed earlier if the sender cleared the paper, or left the page out when he sent that paper again. It goes 30 days after that, like any removed photo.
+- The paper stays on the sender's list without its pages, until he sends it with new ones or clears it.
+
 **Files it does not know.** It reads the photos' rows, never the bucket, so it never deletes a file that has no row. There are three kinds:
 
 - an upload that was never finished;
 - a second upload of a picture the same person had already sent and not used yet (the app goes on with the row of the first);
 - the file of a photo whose row the old job dropped before 14 September 2026 ("Photos whose row is already gone", below).
 
-An upload that was finished but put on nothing has a row. Nobody removed it, so this job leaves it too.
+An upload that was finished but put on nothing has a row. Nobody removed it, so this job leaves it too. It also leaves the photos of a new-customer request that is never finished: no period has been decided for either ([retention schedule](compliance/DATA-RETENTION-SCHEDULE.md), known gap 5).
 
 **What it never deletes.** Each photo is checked under a lock on its row, immediately before its row and its file go:
 
@@ -545,10 +553,11 @@ An error from R2 keeps the row; the next night tries again.
 
 | Count | Means |
 |---|---|
+| `released` | pages of sent-back papers removed at the start of this run (above). It deletes them next, so they count in `deleted` too, unless R2 failed or the time was up: then the next night does |
 | `deleted` | rows and files deleted. A file that was already missing counts too: R2 answers its delete with success |
 | `r2Errors` (and `skipped`, the same photos) | R2 refused or did not answer; the rows are kept. **The run is red** |
-| `dbErrors` | the database step failed and the row is kept. So is the file, unless only the final step failed, after the file had gone. **The run is red.** The next run finishes it, unless the database refuses every time (below) |
-| `alreadyGone`, `busy` | another run had it, it was put back, or the database does not count 30 days yet. Normal |
+| `dbErrors` | the database step failed and the row is kept. So is the file, unless only the final step failed, after the file had gone. **The run is red.** The next run finishes it, unless the database refuses every time (below). Also: the pages of a sent-back paper could not be removed (below) |
+| `alreadyGone`, `busy` | another run had it, it was put back, or the database does not count 30 days yet. `busy` also counts a sent-back paper whose customer somebody was working on at that moment. Normal: the next night does it |
 | `stillUsed`, `notPhotoKeys` | kept on purpose; somebody should look. Not red |
 | `behind: true` | the run stopped at its 40 s budget; the next night carries on from the oldest. Not red |
 
@@ -561,6 +570,8 @@ SELECT 'shop', "id" FROM "Branch" WHERE '<photo id>' IN ("shopPhotoId", "signboa
 ```
 
 No screen opens an archived record, so the engineer corrects it, with the owner's OK: only the field the rule names, so that the record keeps the rule (§5l, "Correcting the rows"), and never by switching the rule off. The next run then deletes the row and the file.
+
+**Red every night for the same renewed paper.** The log line `gc.returned_paper_failed` holds the request's id (`editId`). Its pages are kept, and the other papers and the photos are cleaned up all the same. `the request cannot be read as a renewed paper` means that the request does not hold what the app writes for one: an engineer looks at it before anything is deleted. `gc.returned_papers_unread`, without an id, means that the sent-back papers could not be listed at all.
 
 **The first nights.** Until this change the job marked files in a way R2 does not support, so no file was ever deleted. Every photo removed more than 30 days ago whose row is still there is due at once, and runs end with `behind: true` until those are done. The first night cannot be undone, so before it run two counts, read only, on production (§5j). How many photos are due:
 

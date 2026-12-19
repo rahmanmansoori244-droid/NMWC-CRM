@@ -29,6 +29,11 @@
  * rule; the file and the row both stay until a person corrects the record
  * (docs/OPERATIONS.md 5n).
  *
+ * The pages of a renewed credit paper that was sent back and not sent again go 30 days
+ * after the day it was sent back (owner decision 2026-12-19). Nobody removed them, so
+ * the run removes them itself before it lists the photos (lib/photo-gc-returned.ts), and
+ * then deletes them as any other.
+ *
  * Triggered by `vercel.json` cron at 03:00 UTC (07:00 Oman) — outside
  * working hours. Authenticates by `Authorization: Bearer ${CRON_SECRET}`
  * which Vercel injects automatically on `crons` invocations.
@@ -50,6 +55,7 @@ import { withHeartbeat } from '@/lib/heartbeat';
 import { RETENTION_RULES, retentionCutoff } from '@/lib/retention-rules';
 import { photoPurgeSql, purgeRunId, runPurge } from '@/lib/purge-summary';
 import { databaseIdentity, lockRemovedPhoto, photoGcPermission, slotsHolding } from '@/lib/photo-gc';
+import { releaseReturnedPaper, returnedPapersDue } from '@/lib/photo-gc-returned';
 import { isPhotoObjectKey } from '@/lib/photo-key';
 import { dbRefusal } from '@/lib/db-errors';
 import { isProductionDeployment } from '@/lib/health';
@@ -133,6 +139,58 @@ async function deleteObject(key: string, started: number): Promise<void> {
   }
 }
 
+/**
+ * What the log says of a failed database step. A refusal by the database is named by its
+ * SQLSTATE and its rule, never by its message: that holds the values of the record it refused.
+ */
+function dbFailure(err: unknown) {
+  const { code, message } = err as { code?: unknown; message?: string };
+  const refusal = dbRefusal(err);
+  return {
+    code: typeof code === 'string' ? code : undefined,
+    ...refusal,
+    err: refusal.sqlstate ? undefined : message?.slice(0, 80),
+  };
+}
+
+/** The database's word for a lock it was told not to wait for any longer. */
+const LOCK_NOT_AVAILABLE = '55P03';
+
+/**
+ * Remove the pages of the renewed papers that were sent back before the cut-off, one short
+ * transaction a request. Nothing here keeps the run from the photos themselves: what fails
+ * is counted and logged, and the next night finds it again.
+ */
+async function releaseReturnedPapers(cutoff: Date, started: number) {
+  const done = { released: 0, busy: 0, dbErrors: 0 };
+  try {
+    for (const paper of await returnedPapersDue(prisma, cutoff)) {
+      // The photos' own loop stops on the same budget, and says that the run is behind.
+      if (Date.now() - started >= TIME_BUDGET_MS) break;
+      try {
+        done.released += await withChangeContext(
+          prisma,
+          { actorId: null, source: src.cron('photo-gc') },
+          (tx) => releaseReturnedPaper(tx, paper, cutoff),
+          { maxWait: TX_SLACK_MS, timeout: TX_SLACK_MS }
+        );
+      } catch (err) {
+        const failure = dbFailure(err);
+        if (failure.sqlstate === LOCK_NOT_AVAILABLE) {
+          done.busy++;
+          continue;
+        }
+        done.dbErrors++;
+        logger.warn({ editId: paper.id, ...failure }, 'gc.returned_paper_failed');
+      }
+    }
+  } catch (err) {
+    done.dbErrors++;
+    logger.warn(dbFailure(err), 'gc.returned_papers_unread');
+  }
+  return done;
+}
+
 async function handle(req: NextRequest) {
   if (!cronAuthorized(req.headers.get('authorization'))) {
     return NextResponse.json({ error: 'UNAUTHORIZED' }, { status: 401 });
@@ -158,16 +216,20 @@ async function handle(req: NextRequest) {
   const cutoff = retentionCutoff(RETENTION_RULES['photo-detached-30d'], startedAt);
   const run = { runId: purgeRunId('photo-gc', startedAt) };
 
+  // Before the photos are listed, so that this run deletes these pages too.
+  const papers = await releaseReturnedPapers(cutoff, started);
+
   let deleted = 0;
   let r2Errors = 0;
   // N09 (auditor recheck, 2026-09-27): a failed row delete was logged and counted
   // nowhere, so a run in which every delete failed reported success and the
   // heartbeat stayed green.
-  let dbErrors = 0;
+  let dbErrors = papers.dbErrors;
   // Deleted by an overlapping run, or put back, between our read and our lock: done, not a failure.
   let alreadyGone = 0;
-  // Held by an overlapping run at that moment: it deletes it, or the next night does.
-  let busy = 0;
+  // Held by an overlapping run at that moment: it deletes it, or the next night does. And
+  // a sent-back paper whose customer somebody was working on.
+  let busy = papers.busy;
   // Two anomalies, never deleted, counted and logged each night until somebody
   // looks: a removed photo a live slot still shows, and a row whose key is not a photo's.
   let stillUsed = 0;
@@ -246,28 +308,17 @@ async function handle(req: NextRequest) {
           logger.warn({ key: c.r2Key, err: err.message.slice(0, 80) }, 'gc.r2_delete_failed');
           continue;
         }
-        const code = (err as { code?: unknown }).code;
-        // A refusal by the database is named by its SQLSTATE and its rule, never by
-        // its message: that holds the values of the record it refused.
-        const refusal = dbRefusal(err);
         // The row stays soft-deleted, so the next run retries it; this run is a failure.
         dbErrors++;
-        logger.warn(
-          {
-            id: c.id,
-            code: typeof code === 'string' ? code : undefined,
-            ...refusal,
-            err: refusal.sqlstate ? undefined : (err as Error).message?.slice(0, 80),
-          },
-          'gc.row_delete_failed'
-        );
+        logger.warn({ id: c.id, ...dbFailure(err) }, 'gc.row_delete_failed');
       }
     }
     if (behind || page.length < BATCH_SIZE) break;
     const last = page[page.length - 1]!;
     after = { deletedAt: last.deletedAt!, id: last.id };
   }
-  const result = { deleted, r2Errors, dbErrors, alreadyGone, busy, stillUsed, notPhotoKeys, skipped, scanned, pages, behind };
+  const { released } = papers;
+  const result = { released, deleted, r2Errors, dbErrors, alreadyGone, busy, stillUsed, notPhotoKeys, skipped, scanned, pages, behind };
   logger.info(result, 'gc.photo_done');
   return NextResponse.json(result);
 }

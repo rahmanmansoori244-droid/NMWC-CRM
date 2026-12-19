@@ -11,7 +11,9 @@
  *   slotsHolding       one photo, under the same lock: does anything live still show it?
  *
  * The fourth check, that the key is a photo's and not a ledger seal's, is
- * lib/photo-key.ts.
+ * lib/photo-key.ts. Only removed photos are deleted: the pages of a renewed credit paper
+ * that was sent back and not sent again are still live when their 30 days are over, and
+ * lib/photo-gc-returned.ts removes them first, in the same run.
  *
  * PURE of lib/db: the caller passes its transaction.
  */
@@ -130,12 +132,19 @@ export type LockedPhoto =
   | { state: 'busy' };
 
 /**
+ * Whether `column` is before the cut-off. `cutoff` is counted on the app server's
+ * clock, and the database counts the same days on its own: a photo goes only when
+ * both agree. On the first alone, a server whose clock ran ahead deleted photos
+ * removed yesterday.
+ */
+export function pastCutoffSql(column: Prisma.Sql, cutoff: Date): Prisma.Sql {
+  return Prisma.sql`${column} < (${cutoff.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+      AND ${column} < (now() AT TIME ZONE 'UTC') - make_interval(days => ${RETENTION_RULES['photo-detached-30d'].days}::int)`;
+}
+
+/**
  * Lock the photo's row and read it again: it was listed earlier in the run, and
  * may have been put back or deleted since.
- *
- * `cutoff` is counted on the app server's clock, and the database counts the same
- * days on its own: a photo goes only when both agree. On the first alone, a server
- * whose clock ran ahead deleted photos removed yesterday.
  *
  * The lock is held to the end of the transaction that deletes the row and the
  * file. It is what makes slotsHolding's answer last: putting a photo on a customer
@@ -146,8 +155,7 @@ export type LockedPhoto =
  */
 export async function lockRemovedPhoto(tx: Raw, attachmentId: string, cutoff: Date): Promise<LockedPhoto> {
   const removed = Prisma.sql`"id" = ${attachmentId} AND "deletedAt" IS NOT NULL
-      AND "deletedAt" < (${cutoff.toISOString()}::timestamptz AT TIME ZONE 'UTC')
-      AND "deletedAt" < (now() AT TIME ZONE 'UTC') - make_interval(days => ${RETENTION_RULES['photo-detached-30d'].days}::int)`;
+      AND ${pastCutoffSql(Prisma.sql`"deletedAt"`, cutoff)}`;
   const [row] = await tx.$queryRaw<Array<{ r2Key: string }>>(
     Prisma.sql`SELECT "r2Key" FROM "Attachment" WHERE ${removed} FOR UPDATE SKIP LOCKED`
   );
@@ -173,7 +181,10 @@ export async function lockRemovedPhoto(tx: Raw, attachmentId: string, cutoff: Da
  * sent with for ever, so counting it would keep every photo a shop was ever
  * created with. A request's attachmentChanges is likewise a record of what was
  * sent, not a slot: no approval can put a removed photo back
- * (lib/photo-attach.ts UNWIRED_LIVE).
+ * (lib/photo-attach.ts UNWIRED_LIVE). That holds for the pages of a renewed credit
+ * paper too, whose ids are listed only there: what such a request shows, sends again
+ * or puts on file is its live pages, and its approval is refused when one it was sent
+ * with is gone (lib/renewed-papers-apply.ts).
  *
  * Run it AFTER lockRemovedPhoto, as a statement of its own: under READ COMMITTED
  * only a statement that starts after the lock is held sees every slot committed

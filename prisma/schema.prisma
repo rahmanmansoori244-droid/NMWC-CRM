@@ -551,8 +551,12 @@ model CustomerEdit {
   // added after his edit page loaded — as {"v":1,"branchIds":[...]}
   // (lib/edit-scope.ts). The approval re-checks the mandatory fields on exactly
   // that set, so a route handover or a branch imported after submit cannot
-  // change the answer. Written once, on his SUBMITTED row; null for drafts,
-  // direct writes, close/reactivation requests and rows written before it.
+  // change the answer. A renewed credit paper (2026-12-19) holds the branches that
+  // made the customer its sender's: a salesman's on his route, a MANAGER's in his
+  // regions. No field is re-checked for it; there they only say which region
+  // decides it (lib/permissions.ts requestScopeBranches), as they do for any
+  // update. Written once, on the SUBMITTED row; null for drafts, direct writes,
+  // close/reactivation requests and rows written before it.
   submitGate        Json?
 
   // Gap 18 (data audit 2026-10-10): where the request was raised, as it was sent —
@@ -633,12 +637,17 @@ model Attachment {
   branchId      String?
   // Used by Branch.extraPhotos relation
   branchExtraId String?
+  // The request a photo was sent with, kept once the photo is in its slot.
   // Phase 1: photos captured during a net-new CREATE before the Customer/Branch
   // exists; bound to real slots at finalize. NOT swept when the draft is
   // abandoned — services/creates.ts releases editId-claimed photos only on a
-  // re-submit of the same edit row, so a request left in DRAFT or
+  // re-submit of the same edit row, so a new-customer request left in DRAFT or
   // NEEDS_CORRECTION forever keeps its photos forever. No cron covers this
   // (DG-03/04): an abandoned-draft sweep needs an owner-chosen period first.
+  // Since 2026-12-19 also the pages of a renewed credit paper, on no customer until
+  // the last approval puts them on file (lib/renewed-papers.ts). For those the owner
+  // chose: sent back and not sent again, they are deleted 30 days after the day it
+  // was sent back (lib/photo-gc-returned.ts).
   editId        String?
   r2Key         String         @unique
   mimeType      String

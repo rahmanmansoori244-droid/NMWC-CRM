@@ -97,7 +97,7 @@ export const RETENTION_RULES = {
     action: 'DELETE',
     days: 30,
     dateColumn: 'deletedAt',
-    why: 'a detached or replaced photo is kept 30 days for recovery, then its file and its row are deleted for good',
+    why: 'a detached or replaced photo is kept 30 days for recovery, then its file and its row are deleted for good; the pages of a renewed credit paper sent back and not sent again are kept 30 days from the day it was sent back, for its sender to send again',
   },
   'password-history-last-5': {
     id: 'password-history-last-5',

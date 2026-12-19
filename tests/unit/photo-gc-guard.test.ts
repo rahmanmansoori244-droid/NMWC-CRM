@@ -9,9 +9,10 @@
  *    prisma/schema.prisma must be read there, or be listed in NOT_SLOTS below with
  *    the reason it shows nobody a photo.
  *  - Its database suite is skipped. tests/integration/photo-gc.test.ts runs only with
- *    RUN_PHOTO_GC=1, and a skipped suite is green. So are the two suites that hold
- *    what the audit page still says of a deleted photo to Postgres: they waited for
- *    RUN_AUDIT_SCOPE, which CI never set until 2026-12-19.
+ *    RUN_PHOTO_GC=1, and a skipped suite is green. So is the one for the pages of a
+ *    renewed paper that was sent back, and the two suites that hold what the audit page
+ *    still says of a deleted photo to Postgres: they waited for RUN_AUDIT_SCOPE, which
+ *    CI never set until 2026-12-19.
  *  - Something else deletes the bucket's files: a rule on the bucket looks at no row
  *    and takes no lock.
  *  - The texts promise more than it does. What they say is what the owner acts on.
@@ -28,7 +29,8 @@ import { stripComments } from '../support/strip-comments';
 
 /** Columns that name a photo and show it to nobody: `Model.column` → why. */
 const NOT_SLOTS: Record<string, string> = {
-  'CustomerEdit.attachmentChanges': 'a record of what was sent; no approval can put a removed photo back (lib/photo-attach.ts)',
+  'CustomerEdit.attachmentChanges':
+    'a record of what was sent, the pages of a renewed credit paper included; no approval can put a removed photo back (lib/photo-attach.ts, lib/renewed-papers-apply.ts)',
   'CustomerHistory.crPhotoId': 'dated history: what was shown then',
   'BranchHistory.shopPhotoId': 'dated history: what was shown then',
   'BranchHistory.signboardPhotoId': 'dated history: what was shown then',
@@ -103,6 +105,7 @@ describe('its database suites run in CI', () => {
 
   it.each([
     ['RUN_PHOTO_GC', 'photo-gc'],
+    ['RUN_RENEWED_PAPERS', 'renewed-papers-30-days'],
     ['RUN_AUDIT_SCOPE', 'audit-customer-filter'],
     ['RUN_AUDIT_SCOPE', 'audit-manager-scope'],
   ])('%s is on for the step that runs tests/integration, in the db-tests job: %s', (flag, suite) => {
