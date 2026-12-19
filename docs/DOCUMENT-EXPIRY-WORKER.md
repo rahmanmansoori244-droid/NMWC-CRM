@@ -306,7 +306,7 @@ The settings (template: `scripts/document-expiry/worker.env.example`; secrets ma
 | `EXPIRY_PYTHON`                                          |     | Absolute path of the Python that has the pinned packages.                                                        |
 | `EXPIRY_TESSERACT`                                       |     | Absolute path of the Tesseract binary.                                                                           |
 | `TESSDATA_PREFIX`                                        |     | Optional: where Tesseract finds its language data.                                                               |
-| `EXPIRY_STATE`                                           |     | Absolute path of the SQLite cache; its folder must be private (mode 0700) on Linux.                              |
+| `EXPIRY_STATE`                                           |     | Absolute path of the SQLite cache; its folder must exist, and be private (mode 0700) on Linux.                   |
 | `EXPIRY_AUDIT_ACTOR_ID`                                  |     | The Data Steward the audit rows name (question 27).                                                              |
 | `EXPIRY_RECIPIENT_IDS`                                   |     | Comma-separated Data Steward user ids (question 15).                                                             |
 | `EXPIRY_PAGE_BUDGET`                                     |     | Pictures read per run: 1 to 5,000, default 100.                                                                  |

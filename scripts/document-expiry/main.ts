@@ -301,7 +301,11 @@ async function main(): Promise<number> {
     throw new ExpiryRefusal(
       'The production photo bucket is refused with a database that is not production.'
     );
-  if (process.platform !== 'win32' && (statSync(path.dirname(s.state)).mode & 0o077) !== 0)
+  // A missing folder is refused by name: statSync would only say ENOENT.
+  const stateDir = path.dirname(s.state);
+  if (!existsSync(stateDir))
+    throw new ExpiryRefusal('The directory of EXPIRY_STATE does not exist.');
+  if (process.platform !== 'win32' && (statSync(stateDir).mode & 0o077) !== 0)
     throw new ExpiryRefusal('The directory of EXPIRY_STATE must be private (mode 0700).');
   process.umask(0o077);
   const readerVersion = await selfTest(s);

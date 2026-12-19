@@ -8,7 +8,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { PRODUCTION_HOST_PREFIX } from '../../scripts/lib/assert-not-production';
 import {
   errorLine,
@@ -151,11 +153,41 @@ describe('main.ts as a command', { timeout: 60_000 }, () => {
   });
 
   it('refuses a reader that is not there, before it connects', () => {
+    // The cache folder exists and is private (mkdtemp makes it 0700), so the run
+    // gets as far as the reader check on Linux as well as on Windows.
+    const dir = mkdtempSync(join(tmpdir(), 'expiry-state-'));
+    try {
+      const r = runMain({ ...SETTINGS, EXPIRY_STATE: join(dir, 'worker.sqlite') });
+      expect(r.status).toBe(1);
+      expect(r.out).toMatch(/\[db-guard\] database host: db-expiry\.invalid/);
+      expect(r.out).toMatch(/Setting EXPIRY_PYTHON names no file/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a cache folder that does not exist, by name', () => {
     const r = runMain(SETTINGS);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/\[db-guard\] database host: db-expiry\.invalid/);
-    expect(r.out).toMatch(/Setting EXPIRY_PYTHON names no file/);
+    expect(r.out).toMatch(/The directory of EXPIRY_STATE does not exist/);
+    expect(r.out).not.toMatch(/ENOENT/);
   });
+
+  // File modes mean nothing on Windows, where the worker skips this check.
+  it.skipIf(process.platform === 'win32')(
+    'refuses a cache folder that others can read (Linux)',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'expiry-state-'));
+      try {
+        chmodSync(dir, 0o755);
+        const r = runMain({ ...SETTINGS, EXPIRY_STATE: join(dir, 'worker.sqlite') });
+        expect(r.status).toBe(1);
+        expect(r.out).toMatch(/The directory of EXPIRY_STATE must be private \(mode 0700\)/);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
 
   it('refuses relative paths and out-of-range numbers, naming the variable', () => {
     expect(runMain({ ...SETTINGS, EXPIRY_STATE: 'worker.sqlite' }).out).toMatch(
