@@ -326,8 +326,8 @@ jobs:
           # Owner decision 2026-12-19: the nightly photo clean-up deletes files
           # for good. The real route on Postgres with R2 as a double: what it
           # deletes, and above all what it must not (in use, recent, put back,
-          # named by a live slot or an open draft, a seal, another database on
-          # production's bucket, a storage error, two runs at once) (photo-gc).
+          # named by a live slot, a seal, another database on production's bucket,
+          # a storage error, two runs at once) (photo-gc).
           RUN_PHOTO_GC: '1'
           # Renewed credit papers (owner decisions 2026-12-19): one switch, six
           # suites. The filters that tell a paper from an update, returned work

@@ -583,7 +583,7 @@ An upload that was finished but put on nothing has a row. Nobody removed it, so 
 **What it never deletes.** Each photo is checked under a lock on its row, immediately before its row and its file go:
 
 - a photo in use, or removed less than 30 days ago, or put back since the run read its list. The 30 days are counted on the server's clock and on the database's, and both must agree;
-- a photo that a live customer (CR document) or a live shop (shop front, signboard) still names. This should not happen. It is counted as `stillUsed`, logged as `gc.photo_still_used` with the slot, and a warning of the bearer health probe (`photo-gc:stillUsed`, §5d) until somebody takes a new photo for that slot in the app; then the old one goes. A request does not hold a photo: one that a salesman took off a new-customer request goes after its 30 days, whether the request is sent again or not. The request cannot use it any more, and says "was removed. Take it again." before that day and after it;
+- a photo that a live customer (CR document) or a live shop (shop front, signboard) still names. This should not happen. It is counted as `stillUsed`, logged as `gc.photo_still_used` with the slot, and a warning of the bearer health probe (`photo-gc:stillUsed`, §5d) until somebody takes a new photo for that slot in the app; then the warning ends, and the old one goes 30 days after that day, like any replaced photo. A request does not hold a photo: one that a salesman took off a new-customer request goes after its 30 days, whether the request is sent again or not. The request cannot use it any more, and says "was removed. Take it again." before that day and after it;
 - anything whose key is not a whole photo key as the upload makes it, so never a ledger seal (`notPhotoKeys`, `gc.not_a_photo_key`);
 - **anything at all, when the app is not on production's database but uses production's bucket.** UAT shares the bucket and holds copies of production's rows. Such a run is **skipped**: the heartbeat is `ok`, its detail says `{"ran": false, "reason": "not-production"}`, and the log line is `gc.photo_run_skipped`. With a bucket of its own, a UAT app deletes there.
 
@@ -637,20 +637,24 @@ SELECT s."slot", s."archived", count(*)
 
 No line at all is the good answer. `archived` false: these photos are kept, and counted as `stillUsed` every night; look at those records first. `archived` true: these files will be deleted and the links cleared; where such a record breaks a rule, the refusal above follows instead and the file stays. The nightly check `db-rules-older-rows` (§5k) shows which records break one.
 
-And which papers and photos were removed from a live customer and never replaced, so that the last picture of them goes that night:
+And which papers and photos were removed from a live customer or a live shop and never replaced, so that the last picture of them goes that night, with the codes of the customers:
 
 ```sql
-SELECT a."kind", count(*) AS "photos", count(DISTINCT a."customerId") AS "customers"
+SELECT a."kind", count(*) AS "photos",
+       string_agg(DISTINCT c."nmwcCode", ', ' ORDER BY c."nmwcCode") AS "customers"
   FROM "Attachment" a
-  JOIN "Customer" c ON c."id" = a."customerId" AND c."deletedAt" IS NULL
+  LEFT JOIN "Branch" s ON s."id" = a."branchId"
+  JOIN "Customer" c ON c."id" = COALESCE(a."customerId", s."customerId") AND c."deletedAt" IS NULL
  WHERE a."deletedAt" < (now() AT TIME ZONE 'UTC') - interval '30 days'
+   AND s."deletedAt" IS NULL
    AND NOT EXISTS (SELECT 1 FROM "Attachment" b
-                    WHERE b."customerId" = a."customerId" AND b."branchId" IS NOT DISTINCT FROM a."branchId"
+                    WHERE b."customerId" IS NOT DISTINCT FROM a."customerId"
+                      AND b."branchId" IS NOT DISTINCT FROM a."branchId"
                       AND b."kind" = a."kind" AND b."deletedAt" IS NULL)
  GROUP BY 1 ORDER BY 1;
 ```
 
-No line again means nothing to look at. For each line, ask whether the removal was meant: after that night the salesman has to visit the customer for a new photo.
+No line again means nothing to look at. `SHOP` (shop front) and `SIGNBOARD` are the pictures of one of the customer's shops. For each customer, ask whether the removal was meant: after that night the salesman has to visit for a new photo. `FREE` is an extra photo, which nobody has to take: that line needs no answer.
 
 **Photos whose row is already gone.** From 10 May to 14 September 2026 the job dropped a photo's row even when R2 had refused the call. So the file of a photo removed before about 15 August 2026 may still be in the bucket with no row. (Until 29 September a night on which R2's address could not be looked up did the same; no such night is known.) No run will ever delete such a file, and neither does the clean start (§5m). Nobody has counted these files; what to do with them is on the owner's list ([04-PENDING-WORK A2](handover/04-PENDING-WORK.md), "F02, files with no row").
 
@@ -2059,6 +2063,7 @@ curl -fsSL -H "Authorization: Bearer $HEALTH_BEARER" https://nmwc-cm.vercel.app/
 - `r2: unconfigured` → one of `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` is missing from this deployment. On production that is a 503: no photograph can be uploaded. Set it in Vercel and redeploy.
 - `warnings` holds `history:unattributed` → in the last 24 hours the application's database login changed a customer, shop, account, route or region, or cut a session off, without naming the cause: a code path missing `withChangeContext` (`docs/HISTORY.md` §5). The login is the one the application connects as — `nmwc_app`, or the owner while production still connects as the owner (AUDITOR-BRIEF §8); in the second case a change typed by hand under the owner login in that window warns too, and the rows tell which it was. The change itself was recorded (source `sql`); find the rows with `scripts/ops/history-report.ts` or the Steward's Record keeping card on `/status`, and report it as a defect. Never pages.
 - `warnings` holds `history:triggers-disabled` / `history:triggers-missing` / `history:unreadable` → a history trigger was disabled or dropped (changes are going unrecorded), or the history could not be read. Re-enable it (`ALTER TABLE … ENABLE TRIGGER …`, owner) and record the gap in the private operations log; `scripts/ops/restore-verify.ts` T-03/T-10 list what should be there.
+- `warnings` holds `photo-gc:stillUsed` / `photo-gc:notPhotoKeys` → the nightly clean-up kept a removed photo because a live customer or shop still names it, or because its file name is not one the app writes. Nothing was deleted. It comes back every night until somebody has looked: §5n. Never pages.
 - `r2: fail` → check R2 bucket exists and the API token isn't revoked. Test: `curl -X HEAD https://<account>.r2.cloudflarestorage.com/nmwc-photos -H "Authorization: ..."`.
 
 ### Symptom: Sign-in 500s

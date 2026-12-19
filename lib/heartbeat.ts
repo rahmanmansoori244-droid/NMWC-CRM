@@ -446,6 +446,9 @@ export function withHeartbeat(
         ok: false,
         durationMs: Date.now() - started,
         error: message,
+        // Else the row keeps the counts of an earlier run, and the health page showed them
+        // beside this run's error (review, 2026-12-19).
+        detail: {},
         startedAt,
         source,
       });
