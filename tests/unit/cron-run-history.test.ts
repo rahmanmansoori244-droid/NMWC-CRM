@@ -109,6 +109,9 @@ describe('withHeartbeat passes the run start, the scheduler and keep-warm’s da
     await handler(req('curl/8.5.0'));
     const data = db.create.mock.calls[0]![0].data;
     expect(data).toMatchObject({ key: 'photo-gc', ok: false, source: 'github' });
+    // It has no counts. Left out, the row kept an earlier night's, and the health page
+    // showed "photo-gc:stillUsed" beside this night's error (review, 2026-12-19).
+    expect(db.upsert.mock.calls[0]![0].update).toMatchObject({ lastError: 'boom', lastDetail: {} });
   });
 
   // An independent check (2026-12-19): a night on which the storage refused every delete

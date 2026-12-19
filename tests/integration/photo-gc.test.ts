@@ -17,6 +17,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import type { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { Prisma, type AttachmentKind, type EditState, type PrismaClient } from '@prisma/client';
 import { contextClient, src, withChangeContext } from '@/lib/change-context';
 import { loadProductionHosts } from '../../scripts/lib/production-hosts.cjs';
@@ -317,6 +318,38 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     expect(await run()).toMatchObject({ deleted: 2, stillUsed: 0, dbErrors: 0 });
     await deletedForGood(cr, shop);
     expect(await prisma.customer.findUnique({ where: { id: w.customer }, select: { crPhotoId: true } })).toEqual({ crPhotoId: null });
+  });
+
+  // Nothing undoes the first night, and this count is the only look before it. It missed
+  // every picture of a shop, because those are stored with the shop (review, 2026-12-19).
+  it('the third count of the guide (docs/OPERATIONS.md 5n) names the customers whose last picture goes', async () => {
+    const guide = readFileSync('docs/OPERATIONS.md', 'utf8').replace(/\r\n/g, '\n');
+    const asked = guide.slice(guide.indexOf('so that the last picture of them goes that night'));
+    const sql = asked.slice(asked.indexOf('```sql\n') + 7, asked.indexOf('\n```\n'));
+    const { nmwcCode } = await prisma.customer.findUniqueOrThrow({ where: { id: w.customer }, select: { nmwcCode: true } });
+    const named = async () =>
+      (await prisma.$queryRawUnsafe<Array<{ kind: string; customers: string }>>(sql))
+        .filter((r) => r.customers.split(', ').includes(nmwcCode))
+        .map((r) => r.kind);
+    const [ofCustomer, ofShop] = [{ customerId: w.customer }, { branchId: w.branch }];
+    expect(await named()).toEqual([]);
+    for (const over of [
+      { kind: 'CR', ...ofCustomer },
+      { kind: 'SHOP', ...ofShop },
+      { kind: 'FREE', ...ofShop },
+      // Replaced: there is a newer one.
+      { kind: 'SIGNBOARD', ...ofShop },
+      { kind: 'SIGNBOARD', ...ofShop, deletedAt: null },
+      // Not due yet, on the database's own clock.
+      { kind: 'TAX_CARD', ...ofCustomer, deletedAt: new Date(Date.now() - 29 * DAY) },
+    ] as const) {
+      await photo(over);
+    }
+    expect((await named()).sort()).toEqual(['CR', 'FREE', 'SHOP']);
+    await db.branch.update({ where: { id: w.branch }, data: { deletedAt: OLD } });
+    expect(await named()).toEqual(['CR']);
+    await db.customer.update({ where: { id: w.customer }, data: { deletedAt: OLD } });
+    expect(await named()).toEqual([]);
   });
 
   // The row goes first, then the file, then the commit (2026-12-19). What the database
