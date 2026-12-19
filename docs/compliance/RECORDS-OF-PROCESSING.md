@@ -71,7 +71,7 @@ Retention periods are the ones the system actually enforces — see `DATA-RETENT
 | **Subjects** | Customer entities; employees; bystanders. |
 | **Recipients** | NMWC staff, scope-checked per image; the image bytes are served through an authenticated proxy, never a public URL. The `PHOTO_VIEW` rows are shown to the Data Steward only (`lib/audit-scope.ts`). |
 | **Storage** | Cloudflare R2 bucket `nmwc-photos`. **Not covered by the database backup** — see `docs/OPERATIONS.md` §6. |
-| **Retention** | Indefinite while attached; 30 days after it is removed or replaced, then the file and its row are deleted for good (`app/api/cron/photo-gc/route.ts`, nightly; owner decision 2026-12-19). |
+| **Retention** | Indefinite while attached; 30 days after it is removed or replaced, then the file and its row are deleted for good (`app/api/cron/photo-gc/route.ts`, nightly; owner decision 2026-12-19). Files that lost their row before 2026-09-14 are not covered: see `DATA-RETENTION-SCHEDULE.md`. |
 | **Lawful basis** | **[COUNSEL]** — including the bystander question. |
 
 ### A4 — Workforce administration and monitoring

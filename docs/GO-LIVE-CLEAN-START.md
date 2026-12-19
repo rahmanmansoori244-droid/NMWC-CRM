@@ -150,11 +150,11 @@ the backups: add the repository secret `R2_ACCOUNT_ID`. If the photo bucket is n
 `nmwc-photos`: add the repository variable `R2_BUCKET`.
 
 **H. Look, without changing anything,** at Cloudflare → **R2** → `nmwc-photos` →
-**Settings**. Tell Claude three things: is **Object versioning** on; which **lifecycle
-rules** are listed; is there any **bucket lock** rule.
+**Settings**. Tell Claude two things: which **lifecycle rules** are listed; is there any
+**bucket lock** rule. (There is no setting for object versioning: Cloudflare R2 has none.)
 
 Then look at the backups bucket in the same way (R2 → `nmwc-backups` → **Settings**) and
-tell Claude the same three things. For each lifecycle rule also tell Claude its prefix and
+tell Claude the same two things. For each lifecycle rule also tell Claude its prefix and
 its number of days. The clean start keeps its only copies of the old seals, the list of
 test photos and its reports in that bucket, in a folder named `cleanstart/`. The only
 things that may be deleted automatically there are the nightly backups (prefix `db/`,

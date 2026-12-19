@@ -17,8 +17,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import type { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
-import type { AttachmentKind, EditState, Prisma, PrismaClient } from '@prisma/client';
-import { contextClient, src } from '@/lib/change-context';
+import { Prisma, type AttachmentKind, type EditState, type PrismaClient } from '@prisma/client';
+import { contextClient, src, withChangeContext } from '@/lib/change-context';
 import { loadProductionHosts } from '../../scripts/lib/production-hosts.cjs';
 import { purgePurgeSummaries } from '../support/audit';
 import { assertNotProductionEnv, buildWorld, tearDownWorld, type World } from '../support/accountability-fixture';
@@ -186,7 +186,10 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     h.during = null;
     h.warn.mockReset();
     await db.customer.update({ where: { id: w.customer }, data: { crPhotoId: null, deletedAt: null } });
-    await db.branch.update({ where: { id: w.branch }, data: { shopPhotoId: null, signboardPhotoId: null, deletedAt: null } });
+    await db.branch.update({
+      where: { id: w.branch },
+      data: { shopPhotoId: null, signboardPhotoId: null, deletedAt: null, gpsLat: null, gpsLng: null },
+    });
     await db.attachment.deleteMany({ where: { capturedById: w.salesman } });
     h.objects.clear();
     await purgePurgeSummaries(prisma, { where: { runId } });
@@ -233,6 +236,32 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     await deletedForGood(first);
     await kept(second);
     expect(h.ok).toBe(true);
+  });
+
+  it('leaves a photo put back and removed again while the run was under way: its 30 days start again', async () => {
+    const first = await photo({ deletedAt: new Date(OLD.getTime() - DAY) });
+    const second = await photo();
+    h.during = async () => {
+      await other.attachment.update({ where: { id: second.id }, data: { deletedAt: NEWER } });
+    };
+    expect(await run()).toMatchObject({ deleted: 1, alreadyGone: 1, dbErrors: 0, scanned: 2 });
+    await deletedForGood(first);
+    await kept(second);
+  });
+
+  // Asked of the one check, not of a whole run: a run whose clock is ahead would
+  // reach every removed photo on this database, not only this suite's.
+  it('counts the 30 days on the database’s own clock as well: a server whose clock runs ahead deletes nothing early', async () => {
+    const { lockRemovedPhoto } = await import('@/lib/photo-gc');
+    const removed = (daysAgo: number) => photo({ deletedAt: new Date(Date.now() - daysAgo * DAY) });
+    const recent = await removed(29);
+    const due = await removed(31);
+    const cutoff40DaysAhead = new Date(Date.now() + 40 * DAY - 30 * DAY);
+    const states = await prisma.$transaction(async (tx) => [
+      (await lockRemovedPhoto(tx, recent.id, cutoff40DaysAhead)).state,
+      (await lockRemovedPhoto(tx, due.id, cutoff40DaysAhead)).state,
+    ]);
+    expect(states).toEqual(['gone', 'locked']);
   });
 
   it('leaves a photo a live customer or branch still shows, names the slot, and goes on', async () => {
@@ -289,6 +318,102 @@ describe.skipIf(!ENABLED)('the nightly photo clean-up on Postgres', () => {
     expect(await run()).toMatchObject({ deleted: 2, stillUsed: 0, dbErrors: 0 });
     await deletedForGood(cr, shop);
     expect(await prisma.customer.findUnique({ where: { id: w.customer }, select: { crPhotoId: true } })).toEqual({ crPhotoId: null });
+  });
+
+  it('an archived shop whose own record breaks a later rule holds the row, not the file: red, the rule is logged, and once the record is corrected it finishes', async () => {
+    const RULE = 'Branch_gps_in_oman';
+    const shop = await photo();
+    // The shop as an older row can be: written before the rule, which is set aside and
+    // put back in one transaction, so no other session sees it missing (as in sister-shops.test.ts).
+    await withChangeContext(prisma, { actorId: null, source: src.test('photo-gc') }, async (tx) => {
+      const [c] = await tx.$queryRaw<Array<{ def: string; validated: boolean }>>`
+        SELECT pg_get_constraintdef(oid) AS def, convalidated AS validated
+          FROM pg_constraint WHERE conname = ${RULE} AND conrelid = '"Branch"'::regclass`;
+      if (!c || c.validated) throw new Error(`${RULE} is missing or validated; pick a NOT VALID rule for this proof`);
+      await tx.$executeRawUnsafe(`ALTER TABLE "Branch" DROP CONSTRAINT "${RULE}"`);
+      await tx.branch.update({ where: { id: w.branch }, data: { shopPhotoId: shop.id, deletedAt: OLD, gpsLat: 30, gpsLng: 58 } });
+      await tx.$executeRawUnsafe(`ALTER TABLE "Branch" ADD CONSTRAINT "${RULE}" ${c.def.replace(/\s+NOT VALID$/, '')} NOT VALID`);
+    });
+
+    for (const night of [1, 2]) {
+      h.warn.mockClear();
+      expect(await run(), `night ${night}`).toMatchObject({ deleted: 0, dbErrors: 1, r2Errors: 0, scanned: 1 });
+      expect(h.ok).toBe(false);
+      expect(h.objects.has(shop.r2Key)).toBe(false);
+      expect(await rowsLeft([shop])).toEqual(ids(shop));
+      // What the log says: the photo, the SQLSTATE and the rule, and no value of the shop's record.
+      expect(h.warn.mock.calls).toEqual([
+        [{ id: shop.id, code: 'P2010', sqlstate: '23514', rule: RULE, err: undefined }, 'gc.row_delete_failed'],
+      ]);
+    }
+    expect(await summaries()).toEqual([]);
+
+    // What a person does (docs/OPERATIONS.md 5n): the archived record is brought in line with the rule.
+    await db.branch.update({ where: { id: w.branch }, data: { gpsLat: null, gpsLng: null } });
+    expect(await run()).toMatchObject({ deleted: 1, dbErrors: 0 });
+    expect(h.ok).toBe(true);
+    expect(await rowsLeft([shop])).toEqual([]);
+    expect(await prisma.branch.findUnique({ where: { id: w.branch }, select: { shopPhotoId: true } })).toEqual({ shopPhotoId: null });
+  });
+
+  it('the audit log still says whose photo it was: who opened it, and that it was replaced', async () => {
+    const { auditCustomersByCode, customerFilterSql, managerAuditScopeSql } = await import('@/lib/audit-scope');
+    // The customer of region A, with a photo in every place one can be; and a shop of region B.
+    const request = await db.customerEdit.create({
+      data: {
+        target: 'CUSTOMER', process: 'CREATE', state: 'APPROVED', customerId: w.customer, submittedById: w.salesman,
+        submittedAt: OLD, fieldChanges: [], attachmentChanges: [],
+      },
+    });
+    const SFX = w.sfx.toUpperCase();
+    const routeB = await db.route.create({ data: { code: `${SFX}RB`, name: `ZZ route B ${w.sfx}`, regionId: w.regionB } });
+    w.routes.push(routeB.id);
+    const customerB = await db.customer.create({ data: { nmwcCode: `${SFX}-B`, legalName: `ZZ other ${w.sfx}`, paymentTerms: 'CASH' } });
+    w.customers.push(customerB.id);
+    const branchB = await db.branch.create({
+      data: { customerId: customerB.id, branchCode: `${SFX}-B-01`, branchName: 'ZZ other shop', routeId: routeB.id, regionId: w.regionB, address: 'ZZ Way 3, synthetic' },
+    });
+    w.branches.push(branchB.id);
+    const photos = {
+      'the CR': await photo({ kind: 'CR', customerId: w.customer }),
+      'the shop photo': await photo({ branchId: w.branch }),
+      'the extra photo': await photo({ kind: 'FREE', branchExtraId: w.branch }),
+      'the request’s photo': await photo({ kind: 'GUARANTEE', editId: request.id }),
+      'the other shop’s photo': await photo({ branchId: branchB.id }),
+    };
+    const ledger = new Map<string, string>();
+    for (const [name, p] of Object.entries(photos)) {
+      const row = async (action: 'PHOTO_VIEW' | 'SOFT_DELETE', label: string) => {
+        const a = await prisma.auditLog.create({ data: { actorId: w.steward, action, entityType: 'Attachment', entityId: p.id, reason: `ZZ ${label}` } });
+        ledger.set(a.id, `${name}: ${label}`);
+      };
+      await row('PHOTO_VIEW', 'opened');
+      await row('SOFT_DELETE', 'replaced');
+    }
+    const shown = async (condition: Prisma.Sql | null) =>
+      (
+        await prisma.$queryRaw<Array<{ id: string }>>(
+          Prisma.sql`SELECT a."id" FROM "AuditLog" a WHERE a."id" = ANY(${[...ledger.keys()]}::text[]) AND ${condition}`
+        )
+      )
+        .map((r) => ledger.get(r.id))
+        .sort();
+    /** The three answers, asked as app/(app)/audit/page.tsx asks them. */
+    const answers = async () => ({
+      steward: await shown(await customerFilterSql(prisma, await auditCustomersByCode(prisma, `${SFX}-C`))),
+      managerA: await shown(managerAuditScopeSql({ regionIds: [w.regionA], userIds: [] })),
+      managerB: await shown(managerAuditScopeSql({ regionIds: [w.regionB], userIds: [] })),
+    });
+    const expected = {
+      steward: ['the CR: opened', 'the extra photo: opened', 'the request’s photo: opened', 'the shop photo: opened'],
+      managerA: ['the CR: replaced', 'the extra photo: replaced', 'the shop photo: replaced'],
+      managerB: ['the other shop’s photo: replaced'],
+    };
+    expect(await answers()).toEqual(expected);
+
+    expect(await run()).toMatchObject({ deleted: 5, scanned: 5 });
+    await deletedForGood(...Object.values(photos));
+    expect(await answers()).toEqual(expected);
   });
 
   it('never touches a seal, whatever names it', async () => {

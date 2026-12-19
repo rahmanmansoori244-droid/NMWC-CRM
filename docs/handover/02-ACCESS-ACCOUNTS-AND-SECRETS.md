@@ -455,7 +455,7 @@ once ([CREDENTIAL-ROTATION step 2](../CREDENTIAL-ROTATION.md)).
 | App photo token | Object Read & Write, `nmwc-photos` | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Vercel |
 | Backup token | Object Read & Write, backups bucket only | `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY` | GitHub |
 | Backups admin token | Admin Read & Write, backups bucket only | `BACKUP_R2_ADMIN_ACCESS_KEY_ID`, `BACKUP_R2_ADMIN_SECRET_ACCESS_KEY` | GitHub. Also needed locally for `npx tsx scripts/ops/r2-backups-lifecycle.ts`, which applies the backup retention rule, and its `--check` mode ([OPERATIONS §6.9](../OPERATIONS.md)) |
-| Photos admin token | Admin Read & Write, `nmwc-photos` only | `R2_ADMIN_ACCESS_KEY_ID`, `R2_ADMIN_SECRET_ACCESS_KEY` | GitHub. Also needed locally for `npx tsx scripts/ops/r2-photos-versioning.ts --check` ([OPERATIONS §6.13](../OPERATIONS.md) step 5). Do not run `npm run ops:r2-setup` with it: nothing needs that script any more, and it replaces the bucket's lifecycle rules ([OPERATIONS §5b C](../OPERATIONS.md)) |
+| Photos admin token | Admin Read & Write, `nmwc-photos` only | `R2_ADMIN_ACCESS_KEY_ID`, `R2_ADMIN_SECRET_ACCESS_KEY` | GitHub. Also needed locally for `npx tsx scripts/ops/r2-photos-versioning.ts --check` ([OPERATIONS §6.13](../OPERATIONS.md) step 5). Never use it with `npm run ops:r2-setup` from a checkout older than 2026-12-19: there that script replaces the bucket's lifecycle rules; now it only prints a notice ([OPERATIONS §5b C](../OPERATIONS.md)) |
 
   [OPERATIONS §6.9](../OPERATIONS.md) still calls the `R2_ADMIN_*` pair
   "account-wide". [OPERATIONS §6.13](../OPERATIONS.md) scopes it to `nmwc-photos`

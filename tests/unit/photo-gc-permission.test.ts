@@ -25,8 +25,15 @@ describe('databaseIdentity', () => {
     ['its pooled address', at('ep-some-place-zz12-pooler.example.test')],
     ['the host in capitals', at('EP-Some-Place-zz12.example.test')],
     ['a port and a schema', at('ep-some-place-zz12.example.test:5432', '/nmwc?schema=public&connection_limit=1')],
+    ['a host that is the marker, and nothing else', at('ep-some-place')],
+    ['the marker as the whole first label', at('ep-some-place.example.test')],
   ])('production: %s', (_label, url) => {
     expect(databaseIdentity(url, MARKER)).toBe('production');
+  });
+
+  it('a marker that itself ends with the dash or the dot is whole words already', () => {
+    expect(databaseIdentity(at('ep-some-place-zz12.example.test'), 'ep-some-place-')).toBe('production');
+    expect(databaseIdentity(at('ep-some-place.example.test'), 'ep-some-place.')).toBe('production');
   });
 
   it.each([
@@ -36,6 +43,8 @@ describe('databaseIdentity', () => {
     ['the marker as the database name', at('ep-other-place-zz12.example.test', '/ep-some-place')],
     ['the marker as the user name', 'postgresql://ep-some-place@ep-other-place-zz12.example.test/nmwc'],
     ['the marker inside another host', at('copy-of-ep-some-place-zz12.example.test')],
+    ['a host whose last word is only longer', at('ep-some-placement-zz12.example.test')],
+    ['a host whose last word has one more digit', at('ep-some-place2-zz12.example.test')],
     ['the marker in an option', at('ep-other-place-zz12.example.test', '/nmwc?application_name=ep-some-place')],
   ])('other: %s', (_label, url) => {
     expect(databaseIdentity(url, MARKER)).toBe('other');
@@ -72,9 +81,36 @@ describe('the build tells the app which host is production’s', () => {
     expect(config.env?.PRODUCTION_DATABASE_HOST).toBe(loadProductionHosts()[0]);
   });
 
+  it('the first, not the last: after a restore the old host stays on the list below the new one', async () => {
+    vi.resetModules();
+    vi.doMock('../../scripts/lib/production-hosts.cjs', () => ({ loadProductionHosts: () => ['ep-new-place', 'ep-old-place'] }));
+    try {
+      const { default: config } = await import('../../next.config');
+      expect(config.env?.PRODUCTION_DATABASE_HOST).toBe('ep-new-place');
+    } finally {
+      vi.doUnmock('../../scripts/lib/production-hosts.cjs');
+      vi.resetModules();
+    }
+  });
+
   it('and the app accepts it: an address on that host is production', () => {
     const marker = loadProductionHosts()[0]!;
     expect(databaseIdentity(at(`${marker}-zz12-pooler.example.test`), marker)).toBe('production');
+  });
+});
+
+describe('which bucket is production’s', () => {
+  // The name the two suites of the clean-up use for their double is their own copy:
+  // were the real constant changed, a UAT app would be let into the shared bucket
+  // with every other test green.
+  it('lib/r2.ts names the shared bucket, and an app with no R2_BUCKET of its own uses it', async () => {
+    vi.stubEnv('R2_BUCKET', undefined);
+    vi.resetModules();
+    const { PRODUCTION_PHOTO_BUCKET, R2_BUCKET } = await import('@/lib/r2');
+    expect(PRODUCTION_PHOTO_BUCKET).toBe('nmwc-photos');
+    expect(
+      photoGcPermission({ database: 'other', bucket: R2_BUCKET, productionBucket: PRODUCTION_PHOTO_BUCKET, productionDeployment: false })
+    ).toEqual({ delete: false, reason: 'not-production' });
   });
 });
 

@@ -70,7 +70,8 @@ migrate the production database and then go live without CI having seen it.
 2. **Instant rollback.** Vercel → the `nmwc-cm` project → Deployments → the last
    production deployment known to be good → ⋯ → **Instant Rollback**. This re-points
    production at a build that already exists: nothing is uploaded, nothing is built,
-   and no migration runs. `npm run smoke` again.
+   and no migration runs. `npm run smoke` again. **After a database move, never a
+   deployment built before it** (§6.3a).
 3. **Revert through a pull request.** `git revert` the bad change on a branch, open a PR, and
    let CI go green; the owner merges it as any other change. Its production deployment
    is the fix. **If the bad change contains a migration** (a directory under
@@ -169,18 +170,19 @@ deletes the file 30 days after the photo was replaced or removed (§5n). This se
 set up a bucket rule that expired tagged photos; R2 has no object tags, so it never deleted
 anything.
 
-> **Do not run `npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`). Nothing needs it any
-> more, and it calls `PutBucketLifecycleConfiguration`, which REPLACES the bucket's whole
-> lifecycle configuration with the two rules written inside the script. Anything else on
-> `nmwc-photos` is deleted by that call.
+> **`npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`) does nothing any more: it prints why
+> and stops. **Do not run it from an older checkout.** There, with an admin token, it REPLACES the
+> bucket's whole lifecycle configuration with the two rules written inside it. Without one it
+> advises adding a rule by tag in the dashboard: R2 has no tags, so a rule made that way could
+> delete every photo.
 
 If the bucket still shows a rule named `gc-marked-7d` (dashboard → bucket `nmwc-photos` → Settings
 → Lifecycle rules), delete that one rule: no photo ever carried the tag it waits for. **Look at it
 first:** if it shows no tag condition, it applies to every photo. Delete it at once and tell the
 engineer. No rule on this bucket should expire objects, `seals/` included (§5k).
 
-### D. (Optional) Mint a dedicated R2 admin token to remove the warnings
-`npm run ops:r2-setup` prints a warning about the photos token lacking bucket-admin scope whenever someone runs it by hand. Nothing runs it on a schedule, and nothing should (the box above). The admin token the *daily* check needs is a repository secret, not a `.env` entry: §6.13 step 4.
+### D. The R2 admin token for the photos bucket
+Only the *daily* check needs one (and the same check run by hand, §6.13 step 5). It is a repository secret, not a `.env` entry: §6.13 step 4. Never mint one for `npm run ops:r2-setup`. Until 2026-12-19 that script warned when it had no admin token, and with one it replaced every rule on the bucket; now it only prints a notice (the box above).
 
 ---
 
@@ -510,29 +512,71 @@ It prints the FIRST mismatch (every one with `--all`) as seq, day, table, kind, 
 
 ## 5n. The nightly photo clean-up: it deletes files for good (owner decision 2026-12-19)
 
-**What runs.** `/api/cron/photo-gc`, daily from `vercel.json` at **03:00 UTC (07:00 Oman)**. For every photo that was replaced or removed **more than 30 days ago** it deletes the file from R2, then the photo's row, and writes one `PurgeSummary` row; the photo's history keeps a DELETE row (who took it, where it was, its fingerprint). **A file deleted this way cannot be brought back**: no version, no second copy. It reads the photo's row, never the bucket, so a file with no row (an upload nobody attached) is not touched.
+**What runs.** `/api/cron/photo-gc`, daily from `vercel.json` at **03:00 UTC (07:00 Oman)**. For every photo that was replaced or removed **more than 30 days ago** it deletes the file from R2, then the photo's row, and writes one `PurgeSummary` row; the photo's history keeps a DELETE row (who took it, where it was, its fingerprint), and by it the audit page still finds whose photo it was. **A file deleted this way cannot be brought back**: no version, no second copy.
+
+**Files it does not know.** It reads the photos' rows, never the bucket, so it never deletes a file that has no row. There are three kinds:
+
+- an upload that was never finished;
+- a second upload of a picture the same person had already sent and not used yet (the app goes on with the row of the first);
+- the file of a photo whose row the old job dropped before 14 September 2026 ("Photos whose row is already gone", below).
+
+An upload that was finished but put on nothing has a row. Nobody removed it, so this job leaves it too.
 
 **What it never deletes.** Each photo is checked under a lock on its row, immediately before its file goes:
 
-- a photo in use, or removed less than 30 days ago, or put back since the run read its list;
+- a photo in use, or removed less than 30 days ago, or put back since the run read its list. The 30 days are counted on the server's clock and on the database's, and both must agree;
 - a photo that a live customer (CR document), a live shop (shop front, signboard) or the draft of a new-customer request that is still open (draft, waiting, or sent back) still names. This should not happen for a customer or a shop: it is counted as `stillUsed` and logged as `gc.photo_still_used` with the slot. A photo a salesman took off a request that is still open counts too, and goes once the request is sent again, approved or closed;
 - anything whose key is not a whole photo key as the upload makes it, so never a ledger seal (`notPhotoKeys`, `gc.not_a_photo_key`);
 - **anything at all, when the app is not on production's database but uses production's bucket.** UAT shares the bucket and holds copies of production's rows. Such a run is **skipped**: the heartbeat is `ok`, its detail says `{"ran": false, "reason": "not-production"}`, and the log line is `gc.photo_run_skipped`. With a bucket of its own, a UAT app deletes there.
 
 An error from R2 keeps the row; the next night tries again.
 
+**Only the bucket's name is checked, not the R2 account.** If `R2_ACCOUNT_ID` in Vercel Production named another account with a bucket of the same name, R2 would report success for files that are not there, and the rows would go. Change that variable with the same care as the database address.
+
+**UAT shows missing pictures, and that is normal.** Both use the same files. Where UAT's older rows still show a photo that production has deleted, the picture does not load. There is nothing to repair.
+
 **Reading a run.** The log line `gc.photo_done`, or `CronHeartbeat.lastDetail` for `photo-gc`:
 
 | Count | Means |
 |---|---|
-| `deleted` | files and rows deleted |
+| `deleted` | files and rows deleted. A file that was already missing counts too: R2 answers its delete with success |
 | `r2Errors` (and `skipped`, the same photos) | R2 refused or did not answer; the rows are kept. **The run is red** |
-| `dbErrors` | the file is gone, or was never asked for, and the database step failed; the row is kept and the next run finishes it. **The run is red** |
-| `alreadyGone`, `busy` | another run had it, or it was put back. Normal |
+| `dbErrors` | the file is gone, or was never asked for, and the database step failed; the row is kept. **The run is red.** The next run finishes it, unless the database refuses every time (below) |
+| `alreadyGone`, `busy` | another run had it, it was put back, or the database does not count 30 days yet. Normal |
 | `stillUsed`, `notPhotoKeys` | kept on purpose; somebody should look. Not red |
 | `behind: true` | the run stopped at its 40 s budget; the next night carries on from the oldest. Not red |
 
-**The first nights.** Until this change the job marked files in a way R2 does not support, so nothing was ever deleted and every photo removed since go-live is due at once. Runs end with `behind: true` until that backlog is done. To see how much is due, read only, on production (§5j): `SELECT count(*) FROM "Attachment" WHERE "deletedAt" < now() - interval '30 days'`.
+**Red every night for the same photo: the database refuses (rare).** The log line `gc.row_delete_failed` then holds the photo's id, `sqlstate` `23514` and the name of a `rule`. An archived customer or shop still names the photo. When the photo's row goes, the database clears that link, which saves the archived record again, and it does not save a record that breaks a rule added later (§5l). The file went on the first night; no later run can finish the row until a person corrects the record. The log never holds the record's values. To find the record, read only, on production (§5j), with the id from the log:
+
+```sql
+SELECT 'customer' AS record, "id" FROM "Customer" WHERE "crPhotoId" = '<photo id>'
+UNION ALL
+SELECT 'shop', "id" FROM "Branch" WHERE '<photo id>' IN ("shopPhotoId", "signboardPhotoId");
+```
+
+No screen opens an archived record, so the engineer corrects it, with the owner's OK: only the field the rule names, so that the record keeps the rule (§5l, "Correcting the rows"), and never by switching the rule off. The next run then deletes the row.
+
+**The first nights.** Until this change the job marked files in a way R2 does not support, so no file was ever deleted. Every photo removed more than 30 days ago whose row is still there is due at once, and runs end with `behind: true` until those are done. The first night cannot be undone, so before it run two counts, read only, on production (§5j). How many photos are due:
+
+```sql
+SELECT count(*) FROM "Attachment"
+ WHERE "deletedAt" < (now() AT TIME ZONE 'UTC') - interval '30 days';
+```
+
+And how many removed photos a customer or a shop still names:
+
+```sql
+SELECT s."slot", s."archived", count(*)
+  FROM (SELECT 'CR document' AS "slot", "deletedAt" IS NOT NULL AS "archived", "crPhotoId" AS "photo" FROM "Customer"
+        UNION ALL SELECT 'shop photo', "deletedAt" IS NOT NULL, "shopPhotoId" FROM "Branch"
+        UNION ALL SELECT 'signboard', "deletedAt" IS NOT NULL, "signboardPhotoId" FROM "Branch") s
+  JOIN "Attachment" a ON a."id" = s."photo" AND a."deletedAt" IS NOT NULL
+ GROUP BY 1, 2;
+```
+
+No line at all is the good answer. `archived` false: these photos are kept, and counted as `stillUsed` every night; look at those records first. `archived` true: these files will be deleted and the links cleared, and where such a record breaks a rule, the refusal above follows. The nightly check `db-rules-older-rows` (§5k) shows which records break one.
+
+**Photos whose row is already gone.** From 10 May to 14 September 2026 the job dropped a photo's row even when R2 had refused the call. So the file of a photo removed before about 15 August 2026 may still be in the bucket with no row. (Until 29 September a night on which R2's address could not be looked up did the same; no such night is known.) No run will ever delete such a file, and neither does the clean start (§5m). Nobody has counted these files; what to do with them is on the owner's list ([04-PENDING-WORK A2](handover/04-PENDING-WORK.md), "F02, files with no row").
 
 **Refused, red, with `photo clean-up refused` in `lastError`.** Nothing was deleted. The app could not be sure that its rows decide about this bucket's files:
 
@@ -1073,9 +1117,11 @@ Runbooks A, B and C all end with production on a **new database host** (a new Ne
 
 A third reader needs nothing beyond step 1: **the nightly photo clean-up** (§5n) deletes files only when the app's database is the first line of the list **as it was when the app was built**. The commit in step 1 rebuilds production. Until that deployment is live the clean-up refuses to run and deletes nothing: `photo-gc` reads `failed` on the bearer health probe, with the reason in `lastError`.
 
+**After the move, never roll production back to a deployment built before step 1.** It brings back the old marker together with the old `DATABASE_URL`. That app takes itself for production, and its nightly clean-up deletes files on the word of the old database's rows. Undo a bad change with a revert instead (§4 step 3), so that the new list is built in.
+
 Do these steps, in this order, as soon as the new host serves production:
 
-1. **Update the list.** On GitHub, open `config/production-hosts.txt` on `main` and edit it in the browser: put the new host's marker on the **first** line — the start of its host name: for Neon the endpoint id's words **without** its random ending (`ep-<word>-<word>`, as `ep-sweet-haze` is today; this repository is public and the full endpoint id stays out of it), at least 6 characters, and **keep** the old marker on a line below it — the old database still holds real customers, and listed it stays protected. Commit to `main`. Remove a marker only when its database has been deleted. From now on operators type the new marker after `--expect-host`.
+1. **Update the list.** On GitHub, open `config/production-hosts.txt` on `main` and edit it in the browser: put the new host's marker on the **first** line — the start of its host name: for Neon the endpoint id's words **without** its random ending (`ep-<word>-<word>`, as `ep-sweet-haze` is today; this repository is public and the full endpoint id stays out of it), at least 6 characters and whole words only (a word cut short makes the clean-up refuse every night), and **keep** the old marker on a line below it — the old database still holds real customers, and listed it stays protected. Commit to `main`. Remove a marker only when its database has been deleted. From now on operators type the new marker after `--expect-host`.
 1a. **Pull the new list onto every computer.** Every guard on a computer reads the list from **its own copy** of the repository, not from GitHub, so the edit in step 1 protects nothing on a computer until it is pulled there. On every computer, in every clone and worktree of this repository, run `git pull` on `main` before running anything else — **first** the clone whose `.env` holds the production connection strings (the one Vercel's values were copied into). Then, in that clone, run `node scripts/dev/env-check.cjs`: its "production list" line must name the new marker first, and it must say `PRODUCTION` for the variables that now point at the new host (and end with `STOP` — expected here, it means the guards see production). If it says `not production` for them, that clone still has the old list: pull again before running anything there. Until a clone has pulled, its seeds, test suites, clean-up scripts and `env-check` do not treat the new host as production, and `prod-run.cjs` refuses it.
 2. **Update the GitHub `DIRECT_URL` secret** (Settings → Secrets and variables → Actions) to the new host's owner connection string — the same value as Vercel Production's `DIRECT_URL`.
 3. **Run the backup by hand:** Actions → **DB Backup** → Run workflow.
@@ -1227,7 +1273,7 @@ Then: download the `restore-drill-<run id>` artifact and grep `restore-verify.js
 
 **Nothing undoes a delete.** Without versioning, an object that is overwritten or deleted is gone at once. The application deletes photographs in one place only, `photo-gc` (§5n), and what that may delete is checked under a lock for every file.
 
-**Do not run `npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`). It calls `PutBucketLifecycleConfiguration`, which **replaces the bucket's entire lifecycle configuration** with the two rules hard-coded inside it. Nothing needs either of them (§5b C). Nothing runs it on a schedule; it is only ever a person at a terminal.
+**`npm run ops:r2-setup`** (`scripts/r2-setup-lifecycle.ts`) only prints a notice since 2026-12-19. Do not run it from an older checkout: there it calls `PutBucketLifecycleConfiguration`, which **replaces the bucket's entire lifecycle configuration** (§5b C).
 
 **If versioning ever becomes available on R2** (or the photographs move to a provider that has it): the retention for non-current versions is **30 days, on the whole bucket, with no cap on the number of versions** — `scripts/ops/r2-photos-versioning.ts` checks exactly that and says why in its comments. It would also change what "deleted" means: `photo-gc`'s delete would then only hide the file, and the bytes would stay 30 days longer, so `docs/compliance/DATA-RETENTION-SCHEDULE.md` would have to say so.
 

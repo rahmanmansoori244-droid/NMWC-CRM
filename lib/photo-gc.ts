@@ -16,6 +16,7 @@
  * PURE of lib/db: the caller passes its transaction.
  */
 import { Prisma } from '@prisma/client';
+import { RETENTION_RULES } from './retention-rules';
 
 // ── Which database, which bucket ────────────────────────────────────────────
 
@@ -43,8 +44,9 @@ const MARKER_SHAPE = /^[a-z0-9][a-z0-9.-]{5,62}$/;
  *
  * This is the reading that PERMITS, so it is stricter than the guards that refuse
  * (scripts/lib/production-hosts.cjs productionMarkerIn): the host itself must start
- * with the marker. A `host` parameter in the query overrides the host in the
- * address (libpq, Prisma), so an address with one is 'unknown'.
+ * with the marker, as whole words ('ep-some-place' is not 'ep-some-placement-...').
+ * A `host` parameter in the query overrides the host in the address (libpq,
+ * Prisma), so an address with one is 'unknown'.
  */
 export function databaseIdentity(
   url: string | undefined = process.env.DATABASE_URL,
@@ -60,7 +62,10 @@ export function databaseIdentity(
   // For a postgresql:// address the parser keeps the host's case.
   const host = parsed.hostname.toLowerCase();
   if (!host || parsed.searchParams.has('host') || parsed.searchParams.has('hostaddr')) return 'unknown';
-  return host.startsWith(marker) ? 'production' : 'other';
+  if (!host.startsWith(marker)) return 'other';
+  // The words of a host name end at '-', '.' or its end.
+  const wholeWords = /[-.]$/.test(marker) || /^([-.]|$)/.test(host.slice(marker.length));
+  return wholeWords ? 'production' : 'other';
 }
 
 export type PhotoGcPermission = { delete: true } | { delete: false; reason: 'not-production' };
@@ -119,7 +124,7 @@ type Raw = Pick<Prisma.TransactionClient, '$queryRaw'>;
 export type LockedPhoto =
   /** Ours until the transaction ends; `r2Key` is read under the lock. */
   | { state: 'locked'; r2Key: string }
-  /** Deleted already, or no longer removed past the cut-off. */
+  /** Deleted already, or not (or no longer) removed past the cut-off. */
   | { state: 'gone' }
   /** Still a candidate, but another transaction holds it: an overlapping run. */
   | { state: 'busy' };
@@ -127,6 +132,10 @@ export type LockedPhoto =
 /**
  * Lock the photo's row and read it again: it was listed earlier in the run, and
  * may have been put back or deleted since.
+ *
+ * `cutoff` is counted on the app server's clock, and the database counts the same
+ * days on its own: a photo goes only when both agree. On the first alone, a server
+ * whose clock ran ahead deleted photos removed yesterday.
  *
  * The lock is held until the file and the row are gone. It is what makes
  * slotsHolding's answer last: putting a photo on a customer or a branch takes a
@@ -136,7 +145,8 @@ export type LockedPhoto =
  */
 export async function lockRemovedPhoto(tx: Raw, attachmentId: string, cutoff: Date): Promise<LockedPhoto> {
   const removed = Prisma.sql`"id" = ${attachmentId} AND "deletedAt" IS NOT NULL
-      AND "deletedAt" < (${cutoff.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+      AND "deletedAt" < (${cutoff.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+      AND "deletedAt" < (now() AT TIME ZONE 'UTC') - make_interval(days => ${RETENTION_RULES['photo-detached-30d'].days}::int)`;
   const [row] = await tx.$queryRaw<Array<{ r2Key: string }>>(
     Prisma.sql`SELECT "r2Key" FROM "Attachment" WHERE ${removed} FOR UPDATE SKIP LOCKED`
   );

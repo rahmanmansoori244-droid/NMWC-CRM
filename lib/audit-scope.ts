@@ -12,7 +12,9 @@
  * Now, for the audit row aliased `a`, a Manager sees:
  *   - Customer / Branch / Attachment rows about a customer or branch with a
  *     branch in his regions (a branch archived since still counts: the audit
- *     log is history, and an archive is exactly the event he must still see);
+ *     log is history, and an archive is exactly the event he must still see; so
+ *     does a photo the nightly clean-up has deleted since, by the wiring its
+ *     AttachmentHistory DELETE row keeps);
  *   - CustomerEdit rows about a request of his regions: a new-customer request by
  *     its draft's route's current region (the /approvals/[id] rule for a CREATE),
  *     any other by a branch of its customer in his regions;
@@ -113,7 +115,12 @@ export async function auditCustomersByCode(
  *     the request (lib/create-finalize.ts), so a view from before the approval is
  *     found here too.
  * Removed and replaced photos count: a view of one is still a view of this
- * customer's document.
+ * customer's document. And they go on counting once the nightly clean-up has
+ * deleted the photo, file and row, 30 days later (app/api/cron/photo-gc, owner
+ * decision 2026-12-19): the wiring the row ended with is kept in the DELETE row
+ * the database writes to AttachmentHistory. Every photo deleted since that history
+ * began (migration 20261014100000_lossless_paths) has one; of a row dropped before
+ * it, only the ledger is left.
  *
  * Why the wiring and not the view row's `after`: a photo's wiring only ever goes
  * from nothing to one slot and stays there (services/photos.ts, services/creates.ts,
@@ -124,9 +131,11 @@ export async function auditCustomersByCode(
  * him, and these ids find the views that after.customerId cannot. An archived
  * customer is read through after.customerId as well (photoViewsOfDocumentsSql).
  *
- * Every arm is an indexed lookup: Attachment(customerId), Branch(customerId) then
- * Attachment(branchId) / Attachment(branchExtraId), CustomerEdit(customerId, state)
- * then Attachment(editId).
+ * The first four arms are indexed lookups: Attachment(customerId),
+ * Branch(customerId) then Attachment(branchId) / Attachment(branchExtraId),
+ * CustomerEdit(customerId, state) then Attachment(editId). The last one, the
+ * deleted photos, reads the photo history through once, because it has no index on
+ * branchExtraId or editId (about 0.1 s over 300,000 made-up rows, 2026-12-19).
  */
 export async function customerDocumentIds(
   db: Pick<PrismaClient, '$queryRaw'>,
@@ -143,7 +152,14 @@ export async function customerDocumentIds(
      WHERE b."customerId" = ANY(${customerIds}::text[])
     UNION
     SELECT t."id" FROM "Attachment" t JOIN "CustomerEdit" e ON e."id" = t."editId"
-     WHERE e."customerId" = ANY(${customerIds}::text[])`;
+     WHERE e."customerId" = ANY(${customerIds}::text[])
+    UNION
+    SELECT h."attachmentId" FROM "AttachmentHistory" h
+     WHERE h."changeKind" = 'DELETE'
+       AND (h."customerId" = ANY(${customerIds}::text[])
+         OR h."branchId" IN (SELECT b."id" FROM "Branch" b WHERE b."customerId" = ANY(${customerIds}::text[]))
+         OR h."branchExtraId" IN (SELECT b."id" FROM "Branch" b WHERE b."customerId" = ANY(${customerIds}::text[]))
+         OR h."editId" IN (SELECT e."id" FROM "CustomerEdit" e WHERE e."customerId" = ANY(${customerIds}::text[])))`;
   return rows.map((r) => r.id);
 }
 
@@ -243,6 +259,14 @@ export type ManagerAuditScope = {
   userIds: string[];
 };
 
+/**
+ * The Manager's scope, as the top of this file describes it.
+ *
+ * A photo is looked for twice, in Attachment and in the DELETE rows of its history
+ * (the nightly clean-up deletes the photo's row). Two EXISTS on purpose: Postgres
+ * can hash each of them, but not one EXISTS over a UNION of the two tables, which
+ * took two and a half times as long to count 200,000 made-up rows (2026-12-19).
+ */
 export function managerAuditScopeSql(scope: ManagerAuditScope): Prisma.Sql {
   const regions = scope.regionIds;
   const users = scope.userIds;
@@ -268,6 +292,13 @@ export function managerAuditScopeSql(scope: ManagerAuditScope): Prisma.Sql {
                         WHERE sb."id" IN (st."branchId", st."branchExtraId") AND sb."regionId" = ${inRegions})
             OR EXISTS (SELECT 1 FROM "Branch" sb
                         WHERE sb."customerId" = st."customerId" AND sb."regionId" = ${inRegions}))))
+    OR (a."entityType" = 'Attachment' AND EXISTS (
+       SELECT 1 FROM "AttachmentHistory" sh
+        WHERE sh."attachmentId" = a."entityId" AND sh."changeKind" = 'DELETE'
+          AND (EXISTS (SELECT 1 FROM "Branch" sb
+                        WHERE sb."id" IN (sh."branchId", sh."branchExtraId") AND sb."regionId" = ${inRegions})
+            OR EXISTS (SELECT 1 FROM "Branch" sb
+                        WHERE sb."customerId" = sh."customerId" AND sb."regionId" = ${inRegions}))))
     OR (a."entityType" = 'Region' AND a."entityId" = ${inRegions})
     OR (a."entityType" = 'Route' AND EXISTS (
        SELECT 1 FROM "Route" sr WHERE sr."id" = a."entityId" AND sr."regionId" = ${inRegions}))

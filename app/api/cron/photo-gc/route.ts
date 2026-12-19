@@ -8,14 +8,20 @@
  * photo was replaced or removed, its object is deleted from R2 and then its row
  * from the database. There is no copy and no way back. From 2026-05-10 (B-02) it
  * tagged the object instead and left the deleting to a bucket rule; Cloudflare R2
- * does not implement object tagging, so every call failed, every row was kept and
- * nothing was ever deleted (F02). What may be deleted is decided in
- * lib/photo-gc.ts and lib/photo-key.ts, and every doubt keeps the file.
+ * does not implement object tagging, so every call failed and no file was ever
+ * deleted (F02). Until 2026-09-14 (C20) the ROW was deleted all the same: the file
+ * of a photo that went that way has no row, and this job, which reads rows, can
+ * never find it (docs/handover/04-PENDING-WORK.md A2). What may be deleted is
+ * decided in lib/photo-gc.ts and lib/photo-key.ts, and every doubt keeps the file.
  *
  * Object first, row second, both inside one transaction that holds the row's
  * lock. If the row's delete fails after the file went, the row stays a candidate,
  * the next run finds the object gone and finishes. The other order would lose the
- * key of a file that is still there.
+ * key of a file that is still there. One failure does not pass by itself: deleting
+ * the row makes the database clear the slot of an archived customer or shop that
+ * still names the photo, and it refuses when that record breaks a rule added after
+ * it was written (lib/db-rules.ts, NOT VALID). Every run is then red, and its log
+ * line names the rule, until a person corrects the record (docs/OPERATIONS.md 5n).
  *
  * Triggered by `vercel.json` cron at 03:00 UTC (07:00 Oman) — outside
  * working hours. Authenticates by `Authorization: Bearer ${CRON_SECRET}`
@@ -39,6 +45,7 @@ import { RETENTION_RULES, retentionCutoff } from '@/lib/retention-rules';
 import { photoPurgeSql, purgeRunId, runPurge } from '@/lib/purge-summary';
 import { databaseIdentity, lockRemovedPhoto, photoGcPermission, slotsHolding } from '@/lib/photo-gc';
 import { isPhotoObjectKey } from '@/lib/photo-key';
+import { dbRefusal } from '@/lib/db-errors';
 import { isProductionDeployment } from '@/lib/health';
 
 export const runtime = 'nodejs';
@@ -52,8 +59,8 @@ const BATCH_SIZE = 200;
  * that kept failing could fill every page, every night, and nothing newer was
  * ever reached. The route's limit is 60 s (vercel.json). No candidate is started
  * after this budget, so a long night stops cleanly, is recorded, and the next run
- * carries on. The first night that can really delete has the whole backlog since
- * go-live to do, so it may well take several nights; `behind` says so.
+ * carries on. The first night that can really delete has every photo removed more
+ * than 30 days before it to do, so it may well take several; `behind` says so.
  */
 const TIME_BUDGET_MS = 40_000;
 /**
@@ -89,27 +96,18 @@ type Candidate = { id: string; r2Key: string; deletedAt: Date | null };
 
 /**
  * Whether R2 itself answered that the object is not there — the one failure on
- * which dropping the row orphans nothing. Decided from the service's answer
- * alone: its error name, or the HTTP status it replied with. A substring test on
- * the message ran before (post-merge review, 2026-09-29): "NotFound" matched
- * inside "getaddrinfo ENOTFOUND <account>.r2.cloudflarestorage.com", so a night
- * on which the resolver could not find R2 deleted every row it reached, left
- * each object with no row, and — every call failing that way — reported a green
- * run. A failure with no answer from R2 (DNS, a dropped connection, a timeout, the
- * deadline's abort) has no status, so it keeps the row. A 404 that names the
- * bucket is a wrong bucket, not a missing object. (Deleting an object that is not
- * there is a success for R2: a 404 here is the exception, not the usual answer.)
+ * which dropping the row orphans nothing. Deleting an object that is not there is
+ * a success for R2, so this is hardly ever asked, and it takes one answer only: the
+ * error R2 names NoSuchKey. A 404 without that name says as much about a wrong
+ * bucket, account or address as about the object, so it keeps the row. A substring
+ * test on the message ran before (post-merge review, 2026-09-29): "NotFound"
+ * matched inside "getaddrinfo ENOTFOUND <account>.r2.cloudflarestorage.com", so a
+ * night on which the resolver could not find R2 deleted every row it reached, left
+ * each object with no row, and — every call failing that way — reported a green run.
  */
 function objectIsGone(err: unknown): boolean {
-  const e = err as { name?: unknown; Code?: unknown; $metadata?: { httpStatusCode?: unknown } } | null;
-  if (!e || typeof e !== 'object') return false;
-  if (e.name === 'NoSuchBucket' || e.Code === 'NoSuchBucket') return false;
-  return (
-    e.name === 'NoSuchKey' ||
-    e.Code === 'NoSuchKey' ||
-    e.name === 'NotFound' ||
-    e.$metadata?.httpStatusCode === 404
-  );
+  const e = err as { name?: unknown; Code?: unknown } | null;
+  return e?.name === 'NoSuchKey' || e?.Code === 'NoSuchKey';
 }
 
 /** R2 did not delete the object and did not say it is gone: the row must stay. */
@@ -240,10 +238,18 @@ async function handle(req: NextRequest) {
           continue;
         }
         const code = (err as { code?: unknown }).code;
+        // A refusal by the database is named by its SQLSTATE and its rule, never by
+        // its message: that holds the values of the record it refused.
+        const refusal = dbRefusal(err);
         // The row stays soft-deleted, so the next run retries it; this run is a failure.
         dbErrors++;
         logger.warn(
-          { id: c.id, code: typeof code === 'string' ? code : undefined, err: (err as Error).message?.slice(0, 80) },
+          {
+            id: c.id,
+            code: typeof code === 'string' ? code : undefined,
+            ...refusal,
+            err: refusal.sqlstate ? undefined : (err as Error).message?.slice(0, 80),
+          },
           'gc.row_delete_failed'
         );
       }

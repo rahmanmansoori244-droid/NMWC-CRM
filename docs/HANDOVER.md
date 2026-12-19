@@ -244,8 +244,10 @@ the server, items 40b and 41).
 - Photo clean-up (2026-12-19): the nightly job must **really delete the files**, 30 days
   after a photo was replaced or removed: every such photo, also those already older than
   30 days. Built on `claude/photo-cleanup` (`app/api/cron/photo-gc/route.ts`,
-  `lib/photo-gc.ts`); a file deleted this way cannot be brought back. A second copy of the
-  photos is not part of it and is still open (§6.1, F02).
+  `lib/photo-gc.ts`); a file deleted this way cannot be brought back. The job cannot find
+  files whose row an earlier version dropped before 14 September 2026; what happens to them
+  is open (04-PENDING A2). A second copy of the photos is not part of it and is still open
+  (§6.1, F02).
 - Notification e-mail (F1, 2026-10-05): sent from the **owner's own Gmail** over SMTP
   with an app password (`GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`), the owner's choice.
   Everything else about F1 — who is told, what is e-mailed, the limits — is a default
@@ -323,6 +325,7 @@ Decided since the list below was written: **X-AUTH-2** (the owner, 2026-10-04) �
 | Item | Question | Recommendation |
 |---|---|---|
 | F02, backup half | Photos exist once. The owner earlier chose R2 versioning (`scripts/ops/r2-photos-versioning.ts`), which R2 does not implement. (The deleting half is decided and built: §4, 2026-12-19) | Copy every photo nightly to a second bucket for recovery. A cost and data-residency choice as well |
+| F02, files with no row | Files of photos removed before about 15 August 2026 may still be in the bucket with no row: until 2026-09-14 the old clean-up dropped the row even when the file stayed, so no job can find them | Count them first, read only; then delete them once (04-PENDING A2) |
 | F04 | Photo scope is customer-level (any branch of the customer in scope) | Branch-level: only photos of branches in the viewer's own scope |
 | F09 | Shared phone numbers inside one import file cannot be released | A reviewed release per row on the batch page, like the master-phone release |
 | F12 / E5 | The Temix lifecycle: what CLOSED and reactivated branches look like in the batch file; a live customer with no Temix code | Needs the file contract from Temix/ERP first |

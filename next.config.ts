@@ -39,7 +39,7 @@ const nextConfig: NextConfig = {
     // it too (lib/photo-gc.ts databaseIdentity: the nightly photo clean-up deletes
     // files for good, and only on production's word). Not a setting: a Vercel variable
     // of this name is overridden here. A list that cannot be read throws, which stops
-    // the build at its first step (`next typegen`), before anything is migrated.
+    // the build before anything is migrated.
     PRODUCTION_DATABASE_HOST: loadProductionHosts()[0]!,
   },
   // DG-06: which directories are linted is no longer set here. Next 16 removed

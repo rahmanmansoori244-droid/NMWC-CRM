@@ -131,7 +131,7 @@ export const REQUIRED_SECRETS: RequiredSecret[] = [
     source:
       'Cloudflare R2 → API tokens → Create token → permission "Admin Read & Write", then "Apply to specific buckets only" → the photographs bucket. A SECOND token, separate from the backups one.',
     consequenceIfMissing:
-      'The daily R2 bucket settings workflow fails, and nothing verifies photo versioning or its 30-day non-current-version retention — the only thing standing between an overwritten CR document and losing it (docs/OPERATIONS.md §6.13).',
+      'The daily R2 bucket settings workflow cannot read the photo bucket. Its photo half fails with the token too: R2 has no object versioning, so each photo has one copy until the owner decides where a second one goes (docs/OPERATIONS.md §6.13).',
   },
   {
     name: 'R2_ADMIN_SECRET_ACCESS_KEY',
@@ -140,7 +140,7 @@ export const REQUIRED_SECRETS: RequiredSecret[] = [
     workflows: ['r2-config.yml'],
     description: 'The pair of R2_ADMIN_ACCESS_KEY_ID. Shown once, at creation.',
     source: 'Same flow. Save it before closing the dialog.',
-    consequenceIfMissing: 'Same as R2_ADMIN_ACCESS_KEY_ID: photo versioning goes unverified.',
+    consequenceIfMissing: 'Same as R2_ADMIN_ACCESS_KEY_ID: the photo bucket cannot be read.',
   },
   {
     name: 'R2_ACCOUNT_ID',

@@ -7,7 +7,7 @@
  * answered as before.
  */
 import { describe, expect, it } from 'vitest';
-import { dbRuleViolated } from '@/lib/db-errors';
+import { dbRefusal, dbRuleViolated } from '@/lib/db-errors';
 import { runAction } from '@/lib/errors';
 import { DB_RULES, DB_RULE_BY_NAME } from '@/lib/db-rules';
 
@@ -73,6 +73,43 @@ describe('dbRuleViolated', () => {
     expect(dbRuleViolated(err('Timed out fetching a new connection', { code: 'P2024' }))).toBeNull();
     expect(dbRuleViolated(null)).toBeNull();
     expect(dbRuleViolated('violates check constraint "Branch_gps_pair"')).toBeNull();
+  });
+});
+
+describe('dbRefusal: what a log line may say', () => {
+  /** A refused raw statement, as Prisma 6 reports it on Postgres 17. */
+  const raw = (state: string, words: string) =>
+    err(`\nInvalid \`prisma.$queryRaw()\` invocation:\n\n\nRaw query failed. Code: \`${state}\`. Message: \`${words}\``, {
+      code: 'P2010',
+      meta: { code: state, message: words },
+    });
+
+  it('the SQLSTATE and the name of the rule', () => {
+    expect(
+      dbRefusal(raw('23514', 'ERROR: new row for relation "Branch" violates check constraint "Branch_gps_in_oman"\nDETAIL: Failing row contains (b1, ZZ Shop).'))
+    ).toEqual({ sqlstate: '23514', rule: 'Branch_gps_in_oman' });
+    expect(
+      dbRefusal(raw('23503', 'ERROR: update or delete on table "Attachment" violates foreign key constraint "Some_photo_fkey" on table "Some"\nDETAIL: Key (id)=(a1) is still referenced.'))
+    ).toEqual({ sqlstate: '23503', rule: 'Some_photo_fkey' });
+    // A rule that is not one of lib/db-rules.ts is named too, and the SQLSTATE is read from the message when meta has none.
+    expect(dbRefusal(err('Raw query failed. Code: `23505`. Message: `duplicate key value violates unique constraint "Some_code_key"`'))).toEqual({
+      sqlstate: '23505',
+      rule: 'Some_code_key',
+    });
+  });
+
+  it('never a value of the refused record, even one written like a rule', () => {
+    const typed = 'violates check constraint "ZZ_typed_by_a_person"';
+    expect(dbRefusal(raw('23502', `ERROR: null value in column "name" violates not-null constraint\nDETAIL: Failing row contains (b1, ${typed}).`))).toEqual({
+      sqlstate: '23502',
+    });
+    expect(dbRefusal(raw('22P02', 'ERROR: invalid input syntax for type integer: "ZZ Shop"'))).toEqual({ sqlstate: '22P02' });
+  });
+
+  it('anything else says nothing', () => {
+    for (const e of [null, undefined, 'violates check constraint "X"', err('the locked row was not deleted (0)'), err('closed', { code: 'P1017' }), { meta: null }]) {
+      expect(dbRefusal(e)).toEqual({});
+    }
   });
 });
 

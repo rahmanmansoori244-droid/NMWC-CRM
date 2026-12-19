@@ -65,7 +65,7 @@ export const HEARTBEAT_EXPECTATIONS: Record<HeartbeatKey, HeartbeatExpectation> 
   // vercel.json crons (Pro, 2026-09-27) + backups: '*/4 3-14 * * *'
   // Only speed: a missed ping costs the next user one cold start.
   'keep-warm': { label: 'Keep-warm ping', severity: 'warning', everyMinutes: 4, activeHoursUtc: [3, 15] },
-  // vercel.json crons: daily. Housekeeping: a missed night keeps orphaned uploads a day longer.
+  // vercel.json crons: daily. Housekeeping: a missed night keeps removed photos a day longer.
   'photo-gc': { label: 'Photo garbage collection', severity: 'warning', everyMinutes: 24 * 60 },
   // vercel.json crons: daily. B6 — enforces docs/compliance/DATA-RETENTION-SCHEDULE.md.
   // Its periods are counted in days and the next run catches up: warning.

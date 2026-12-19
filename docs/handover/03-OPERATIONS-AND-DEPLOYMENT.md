@@ -508,7 +508,8 @@ The procedure is [OPERATIONS §4](../OPERATIONS.md#4-deploy). In short:
 1. Run `npm run smoke` and note what fails.
 2. **Instant Rollback:** Vercel → project `nmwc-cm` → Deployments → the last production
    deployment known to be good → ⋯ → **Instant Rollback**. Nothing is built and no
-   migration runs. Run smoke again.
+   migration runs. Run smoke again. After a database move, never a deployment built
+   before it ([OPERATIONS §6.3a](../OPERATIONS.md)).
 3. **Revert through a PR.** Run `git revert` on a branch, wait for green CI, then merge as in
    [§4](#4-deploying-moving-main). If the bad change contains a migration, keep the migration
    out of the revert:
@@ -760,8 +761,8 @@ commit. Either way, delete the file when you are done.
   print counts only. Keep your own scripts that way.
 - Never run `ops:visit-days` and `ops:rescore-completeness` at the same time
   ([OPERATIONS §7](../OPERATIONS.md#7-common-operations)).
-- Do not run `npm run ops:r2-setup` against the photos bucket. It **replaces** the bucket's
-  whole lifecycle configuration, and nothing needs it any more
+- `npm run ops:r2-setup` only prints a notice since 2026-12-19. Do not run it from an older
+  checkout: there it **replaces** the photos bucket's whole lifecycle configuration
   ([OPERATIONS §5b C](../OPERATIONS.md)).
 - An `AuditLog` delete refused with `B4: … append-only` is expected. The only override is
   the owner-only maintenance window in

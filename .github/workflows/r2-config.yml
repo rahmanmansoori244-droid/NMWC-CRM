@@ -7,9 +7,11 @@ name: R2 bucket settings
 #     --check` has been able to verify it since 2026-09-14 and four documents cite
 #     it as the evidence — and no workflow ever called it, so "on demand" meant
 #     never.
-#   * versioning plus a non-current-version retention on `nmwc-photos`, the owner's
-#     chosen answer to a restore returning `Attachment` rows that point at objects
-#     which may be gone (docs/OPERATIONS.md §6.13).
+#   * versioning plus a non-current-version retention on `nmwc-photos`, the answer
+#     first chosen to a restore returning `Attachment` rows that point at objects
+#     which may be gone. R2 turned out to have no object versioning (2026-12-19), so
+#     this half stays red, with or without its token, until the owner decides where
+#     a second copy goes and a check of that replaces it (docs/OPERATIONS.md §6.13).
 #
 # WHY THIS IS ITS OWN WORKFLOW AND NOT A SECOND JOB IN db-backup.yml. It was
 # written as one, and review found that wrong twice over. GitHub reports success or
@@ -26,9 +28,10 @@ name: R2 bucket settings
 # in this workflow touches the dump, the dead-man heartbeat or the database.
 #
 # It FAILS rather than skips while the tokens are absent, and it will be red from
-# its first run until the owner mints them (docs/OPERATIONS.md §6.13). That is the
-# intended reading: the restore drill's predecessor reported "skipped" for 127
-# consecutive runs behind a variable nobody had created, and every one read green.
+# its first run until the owner mints them (docs/OPERATIONS.md §6.13), the photos
+# half after that too (above). That is the intended reading: the restore drill's
+# predecessor reported "skipped" for 127 consecutive runs behind a variable nobody
+# had created, and every one read green.
 
 on:
   schedule:

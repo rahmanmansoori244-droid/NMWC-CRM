@@ -45,6 +45,8 @@ const h = vi.hoisted(() => ({
   slots: new Map<string, string[]>(),
   /** Runs between the page read and the first lock: what a colleague did meanwhile. */
   meanwhile: null as null | (() => void),
+  /** The database's own clock; null when it agrees with the server's. */
+  dbNow: null as Date | null,
   /** Milliseconds each R2 call takes, on the faked clock. */
   r2Ms: 0,
   bucket: 'nmwc-photos',
@@ -87,6 +89,11 @@ async function transaction(fn: (tx: unknown) => Promise<unknown>, options?: { ma
     let found = h.rows.filter((r) => r.id === id);
     if (q.sql.includes('"deletedAt" IS NOT NULL')) found = found.filter((r) => r.deletedAt !== null);
     if (q.sql.includes('"deletedAt" <')) found = found.filter((r) => r.deletedAt !== null && r.deletedAt < cutoff);
+    if (q.sql.includes('now()')) {
+      const days = q.values.find((v) => typeof v === 'number') as number;
+      const onItsOwnClock = new Date((h.dbNow ?? new Date()).getTime() - days * DAY);
+      found = found.filter((r) => r.deletedAt !== null && r.deletedAt < onItsOwnClock);
+    }
     if (q.sql.includes('FOR UPDATE SKIP LOCKED')) {
       h.steps.push(`lock ${id}`);
       found = found.filter((r) => !h.locked.has(r.id));
@@ -232,6 +239,7 @@ beforeEach(() => {
   h.locked.clear();
   h.slots.clear();
   h.meanwhile = null;
+  h.dbNow = null;
   h.r2Ms = 0;
   h.findMany.mockReset().mockImplementation(async (args) => findMany(args));
   h.send.mockReset().mockImplementation(async (cmd: { constructor: { name: string }; input: { Bucket: string; Key: string } }) => {
@@ -348,6 +356,27 @@ describe('what it must NOT delete', () => {
     h.meanwhile = () => (h.rows = h.rows.map((r) => ({ ...r, deletedAt: NOW })));
     expect((await run()).body).toEqual(counts({ alreadyGone: 1, scanned: 1 }));
     nothingDeleted(row(1));
+  });
+
+  // The 30 days are counted twice, by this server's clock and by the database's, and
+  // a photo goes only when both agree. Each case takes one of the two clocks away.
+  it('a photo put back and removed again 10 days ago, whatever the database’s clock says', async () => {
+    const again = { ...row(1), deletedAt: new Date(NOW.getTime() - 10 * DAY) };
+    given(row(1));
+    h.meanwhile = () => (h.rows = [again]);
+    h.dbNow = new Date(NOW.getTime() + 40 * DAY);
+    expect((await run()).body).toEqual(counts({ alreadyGone: 1, scanned: 1 }));
+    nothingDeleted(again);
+  });
+
+  it('a photo removed 10 days ago, when this server’s clock runs 40 days ahead', async () => {
+    const recent = row(1, 10);
+    given(recent);
+    h.dbNow = NOW;
+    vi.setSystemTime(new Date(NOW.getTime() + 40 * DAY));
+    expect((await run()).body).toEqual(counts({ alreadyGone: 1, scanned: 1 }));
+    nothingDeleted(recent);
+    expect(recordedOk()).toBe(true);
   });
 
   it.each([
@@ -479,6 +508,24 @@ describe('N09: a failed database step is a failed run', () => {
     expect(h.rows.map((r) => r.id)).toEqual(['att0001']);
     // And the run's own log line carries the count.
     expect(h.info).toHaveBeenCalledWith(expect.objectContaining({ dbErrors: 1 }), 'gc.photo_done');
+    expect(h.warn).toHaveBeenCalledWith({ id: 'att0001', code: 'P1001', err: "Can't reach database server" }, 'gc.row_delete_failed');
+  });
+
+  it('refused by a rule of the database: the log names the rule and its SQLSTATE, and no value of the record', async () => {
+    given(row(1));
+    // As Prisma 6 reports it on Postgres 17: an archived shop still names the photo,
+    // its slot must be cleared, and its own record breaks a rule added later.
+    const words =
+      'ERROR: new row for relation "Branch" violates check constraint "Branch_gps_in_oman"\nDETAIL: Failing row contains (b1, ZZ Shop, ZZ Street, 30, 58).';
+    const refused = prismaError('P2010', `\nInvalid \`prisma.$queryRaw()\` invocation:\n\n\nRaw query failed. Code: \`23514\`. Message: \`${words}\``);
+    h.deleteThrows.set('att0001', Object.assign(refused, { meta: { code: '23514', message: words } }));
+    const { body } = await run();
+    expect(body).toEqual(counts({ dbErrors: 1, scanned: 1 }));
+    expect(recordedOk()).toBe(false);
+    expect(h.warn.mock.calls).toEqual([
+      [{ id: 'att0001', code: 'P2010', sqlstate: '23514', rule: 'Branch_gps_in_oman', err: undefined }, 'gc.row_delete_failed'],
+    ]);
+    expect(JSON.stringify(h.warn.mock.calls)).not.toMatch(/ZZ|Failing|DETAIL/);
   });
 
   it('object already gone from R2, the row delete throws: the same', async () => {
@@ -492,7 +539,7 @@ describe('N09: a failed database step is a failed run', () => {
 
   it('a mixed batch is counted exactly', async () => {
     given(...[1, 2, 3, 4, 5, 6, 7].map((i) => row(i)));
-    h.r2Throws.set(row(2).r2Key, named('NotFound', 'UnknownError 404')); // gone: safe to drop
+    h.r2Throws.set(row(2).r2Key, named('NoSuchKey', 'The specified key does not exist.')); // gone: safe to drop
     h.r2Throws.set(row(3).r2Key, named('SlowDown', 'Please reduce your request rate.')); // transient: keep
     h.deleteThrows.set('att0004', prismaError('P1017', 'Server has closed the connection.'));
     h.locked.add('att0005');
@@ -518,7 +565,7 @@ describe('N09: a failed database step is a failed run', () => {
 // the error's name and message, and "NotFound" matched inside "ENOTFOUND". A
 // night on which DNS could not find R2 deleted every row it reached — each object
 // left with no row — and, every call failing that way, was green.
-describe('only R2 itself can say an object is gone', () => {
+describe('only R2 itself can say an object is gone, and only by its name for that', () => {
   /** What @aws-sdk/client-s3 throws when the R2 host does not resolve. */
   const dnsFailure = (code: string, verb = 'getaddrinfo') =>
     Object.assign(new Error(`${verb} ${code} x.r2.cloudflarestorage.com`), { code, $metadata: { attempts: 2 } });
@@ -544,6 +591,9 @@ describe('only R2 itself can say an object is gone', () => {
     ['a throttle', Object.assign(new Error('Please reduce your request rate.'), { name: 'SlowDown', $metadata: { httpStatusCode: 503 } })],
     ['a message that only mentions NoSuchKey or 404', new Error('proxy said NoSuchKey after 404 ms')],
     ['a 404 that names the bucket, not the object', Object.assign(new Error('The specified bucket does not exist.'), { name: 'NoSuchBucket', $metadata: { httpStatusCode: 404 } })],
+    // Deleting a missing object is a success for R2, so these are not its word that the object is gone.
+    ['a 404 that names nothing', Object.assign(new Error('UnknownError'), { name: 'S3ServiceException', $metadata: { httpStatusCode: 404 } })],
+    ['NotFound, the name of any unnamed 404', Object.assign(named('NotFound', 'UnknownError'), { $metadata: { httpStatusCode: 404 } })],
   ])('%s keeps the row', async (_label, err) => {
     given(row(1));
     h.r2Throws.set(row(1).r2Key, err);
@@ -557,8 +607,6 @@ describe('only R2 itself can say an object is gone', () => {
   it.each([
     ['NoSuchKey by name', named('NoSuchKey', 'The specified key does not exist.')],
     ['NoSuchKey by its XML Code', Object.assign(new Error('UnknownError'), { name: 'S3ServiceException', Code: 'NoSuchKey' })],
-    ['NotFound by name', named('NotFound', 'UnknownError')],
-    ['a bare 404 from R2', Object.assign(new Error('UnknownError'), { name: 'S3ServiceException', $metadata: { httpStatusCode: 404 } })],
   ])('%s: the object is gone, so the row goes and the run is green', async (_label, err) => {
     h.rows = [row(1)];
     h.r2Throws.set(row(1).r2Key, err);

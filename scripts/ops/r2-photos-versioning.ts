@@ -4,10 +4,15 @@
  * A database restore returns `Attachment` rows pointing at objects in
  * `nmwc-photos`, and `docs/OPERATIONS.md` §6.1 records that layer as "Nothing —
  * single copy": if an object was overwritten or deleted, the row is dangling and
- * the CR document behind a credit decision is gone. The owner's chosen answer is
+ * the CR document behind a credit decision is gone. The answer first chosen was
  * R2 bucket versioning plus a non-current-version retention, which is a
  * Cloudflare-side setting. A setting nobody checks is a setting that gets turned
  * off, so this is the thing that checks it.
+ *
+ * R2 has no object versioning (its S3 compatibility page, checked 2026-12-19), so
+ * this check cannot pass today, and it says why. It stays red on purpose until the
+ * owner decides where a second copy of the photographs goes (F02) and a check of
+ * that replaces it (docs/handover/04-PENDING-WORK.md C6).
  *
  * Shaped after scripts/ops/r2-backups-lifecycle.ts — same `--check` flag, same
  * refusal on a missing admin credential, same output voice — with one deliberate
@@ -70,8 +75,6 @@ const BUCKET = process.env.R2_BUCKET ?? 'nmwc-photos';
  * exactly the gap versioning is being switched on to close.
  */
 const NONCURRENT_DAYS = 30;
-/** What the owner is told to name the rule. Matched by SHAPE, not by this id — see findNoncurrent. */
-const SUGGESTED_RULE_ID = 'noncurrent-versions-30d';
 
 /** The `--check`-only argument contract, separated so it can be asserted without a bucket. */
 export function argvIssue(argv: readonly string[]): string | null {
@@ -80,9 +83,9 @@ export function argvIssue(argv: readonly string[]): string | null {
     'this script only verifies — pass --check.\n' +
     '    There is deliberately no apply mode: PutBucketLifecycleConfiguration replaces a\n' +
     "    bucket's WHOLE lifecycle configuration, so it would drop every rule set by\n" +
-    '    hand. Versioning cannot be set through the S3 API here either — R2 answered\n' +
-    '    PutBucketVersioning with NotImplemented.\n' +
-    '    Set both in the Cloudflare dashboard: docs/OPERATIONS.md §6.13.'
+    '    hand. There is nothing to set in the Cloudflare dashboard either: R2 has no object\n' +
+    '    versioning. Where a second copy of the photographs goes waits on the owner (F02):\n' +
+    '    docs/OPERATIONS.md §6.13.'
   );
 }
 
@@ -278,9 +281,8 @@ async function readVersioning(r2: S3Client): Promise<VersioningRead> {
     if (isCode(err, 'NotImplemented', 501)) {
       return {
         unreadable:
-          'R2 answered NotImplemented, so this bucket does not expose GetBucketVersioning.\n' +
-          '    Confirm it in the dashboard and record the date in docs/OPERATIONS.md §6.13. This is\n' +
-          '    reported as a failure on purpose: unverified is not verified.',
+          'R2 answered NotImplemented: it has no object versioning (docs/OPERATIONS.md §6.13).\n' +
+          '    This is reported as a failure on purpose: unverified is not verified.',
       };
     }
     return { unreadable: readRefusal(err, 'GetBucketVersioning') };
@@ -384,11 +386,10 @@ async function main() {
 
   if (vIssue || nIssue) {
     console.error(
-      '\n  Photographs are not protected against an overwrite or a delete. This cannot be fixed from\n' +
-        `  code: Cloudflare dashboard → R2 → ${BUCKET} → Settings. Turn Object Versioning on, then add\n` +
-        `  a lifecycle rule (suggested name "${SUGGESTED_RULE_ID}") that deletes non-current versions\n` +
-        `  after ${NONCURRENT_DAYS} days, applying to the WHOLE bucket — no prefix, no tag filter, no\n` +
-        '  size filter — and with no version count beside the day count. Steps: docs/OPERATIONS.md §6.13.'
+      '\n  Photographs are not protected against an overwrite or a delete: there is one copy of each.\n' +
+        '  No setting fixes this, because R2 has no object versioning. Where a second copy goes waits\n' +
+        '  on the owner (F02): docs/OPERATIONS.md §6.13. Add no rule that deletes files to this bucket:\n' +
+        '  with no old versions to look for, it would delete the photographs themselves.'
     );
     process.exit(1);
   }
