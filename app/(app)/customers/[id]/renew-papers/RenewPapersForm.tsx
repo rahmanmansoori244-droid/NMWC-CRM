@@ -21,7 +21,8 @@
  * the tab behind the camera must not cost him up to sixteen photos of somebody else's
  * papers. Only the ids are kept, never a picture, and a page that has gone with a
  * request since is not put back (`sentPages`). Kept seven days, and removed once sent,
- * cleared, or at Sign out (lib/device-drafts.ts).
+ * cleared, or at Sign out (lib/device-drafts.ts). New pages of a paper that a cleared
+ * request did not wait for go to the empty form (clearPaperPagesCopy).
  *
  * `returned`: the request that was sent back and that he corrects: the papers he
  * still has to send, with the pages it still holds of them. Each page stays unless he

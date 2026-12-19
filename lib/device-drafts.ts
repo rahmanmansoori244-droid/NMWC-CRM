@@ -23,7 +23,8 @@
  * Every storage call is guarded: a browser that refuses storage has nothing
  * stored, and must still be able to sign out.
  */
-import { createCopyHoldsWork } from './create-draft';
+import { createCopyHoldsWork, parsePaperPagesCopy } from './create-draft';
+import { CREDIT_DOCUMENT_KINDS, type CreditDocumentKind } from './credit-documents';
 import { draftChangedPaths } from './enrichment-draft';
 
 export const DEVICE_DRAFT_PREFIXES = ['nmwc:draft:', 'nmwc:create:'] as const;
@@ -85,6 +86,50 @@ export function paperPagesDraftKey(
   returnedEditId: string | null
 ): string {
   return `nmwc:create:${userId}:papers:${customerId}:${returnedEditId ?? 'new'}`;
+}
+
+/** A sent-back renewal its sender clears: whose, of which customer, and the papers it still waits for. */
+export type ClearedPapers = {
+  userId: string;
+  customerId: string;
+  kinds: readonly CreditDocumentKind[];
+};
+
+/**
+ * He cleared that request, on its form or on a list: its copy on this phone goes too.
+ * Pages he took on its form of a paper it does not wait for are not its own. They move to
+ * the customer's empty form, after what that one holds, and come back when he opens it.
+ *
+ * Returns whether the empty form has pages on this phone now.
+ */
+export function clearPaperPagesCopy(
+  editId: string,
+  { userId, customerId, kinds }: ClearedPapers
+): boolean {
+  const own = paperPagesDraftKey(userId, customerId, editId);
+  const empty = paperPagesDraftKey(userId, customerId, null);
+  try {
+    const store = window.localStorage;
+    const papersUnder = (key: string) => {
+      const copy = parsePaperPagesCopy(store.getItem(key));
+      return copy && !deviceDraftExpired(copy.savedAt) ? copy.papers : [];
+    };
+    const moved = papersUnder(own).filter((p) => p.ids.length > 0 && !kinds.includes(p.kind));
+    const all = [...papersUnder(empty), ...moved];
+    if (moved.length > 0) {
+      const papers = CREDIT_DOCUMENT_KINDS.flatMap((kind) => {
+        const same = all.filter((p) => p.kind === kind);
+        return same.length === 0
+          ? []
+          : [{ kind, chosen: same.some((p) => p.chosen), ids: same.flatMap((p) => p.ids) }];
+      });
+      store.setItem(empty, JSON.stringify({ v: 1, savedAt: Date.now(), papers }));
+    }
+    store.removeItem(own);
+    return all.some((p) => p.ids.length > 0);
+  } catch {
+    return false;
+  }
 }
 
 function ownKeys(userId: string): string[] {

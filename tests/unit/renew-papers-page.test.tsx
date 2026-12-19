@@ -43,7 +43,7 @@ const h = vi.hoisted(() => ({
   /** The papers each of those still waits for (lib/returned-work.ts papersStillToSend). */
   toSend: {} as Record<string, string[]>,
   fileQueries: [] as Array<{ where: Record<string, unknown>; select: Record<string, unknown> }>,
-  cleared: [] as Array<{ editId: string; then: string; paper?: boolean }>,
+  cleared: [] as Array<{ editId: string; then: string; paper?: unknown; form?: string }>,
 }));
 
 vi.mock('@/lib/auth', () => ({ auth: async () => (h.user ? { user: h.user } : null) }));
@@ -514,7 +514,16 @@ describe('a paper that was sent back', () => {
     // No other one waits, so none is spoken of.
     expect(screen.queryByText(/^Also sent back to you/)).toBeNull();
     // The photos go with it when he clears it, so it says so (ClearReturned `paper`).
-    expect(h.cleared).toEqual([{ paper: true, editId: 'e-back', then: '/customers/c1' }]);
+    // And new photos of another paper, taken on this form, are not lost with it: for that it
+    // is told whose copy on the phone it is, and the papers the request waits for.
+    expect(h.cleared).toEqual([
+      {
+        editId: 'e-back',
+        then: '/customers/c1',
+        paper: { userId: 'u-sales', customerId: 'c1', kinds: ['ID_CARD', 'TAX_CARD'] },
+        form: '/customers/c1/renew-papers',
+      },
+    ]);
   });
 
   it('the Accountant’s words when the Manager only passed them on', async () => {
@@ -755,7 +764,8 @@ describe('a paper that was sent back', () => {
     expect(theForm()).toBeNull();
     expect(screen.getByText(/^Sent back to you by Manager Muna/)).toBeTruthy();
     expect(screen.getByText(RENEWED_PAPER_NOT_CREDIT_MESSAGE)).toBeTruthy();
-    expect(h.cleared).toHaveLength(1);
+    // There is no form to go on with here.
+    expect(h.cleared.map((c) => [c.then, c.form])).toEqual([['/customers/c1', undefined]]);
   });
 });
 

@@ -114,7 +114,15 @@ export default async function RejectedPage() {
                     new-customer request is withdrawn from its own page instead. */}
                 {e.process !== 'CREATE' && (
                   <div className="px-4 pb-3">
-                    <ClearReturned paper={isPaper} editId={e.id} then="/rejected" />
+                    <ClearReturned
+                      editId={e.id}
+                      then="/rejected"
+                      paper={
+                        isPaper && e.customerId
+                          ? { userId: session.user.id, customerId: e.customerId, kinds: toSend.get(e.id) ?? [] }
+                          : undefined
+                      }
+                    />
                   </div>
                 )}
               </li>

@@ -36,9 +36,11 @@ type Slot = {
   onBusyChange?: (busy: boolean) => void;
   onUnsentChange?: (unsent: boolean) => void;
 };
-const h = vi.hoisted(() => ({ post: vi.fn(), slots: [] as unknown[] }));
+const h = vi.hoisted(() => ({ post: vi.fn(), clear: vi.fn(), slots: [] as unknown[] }));
 const nav = vi.hoisted(() => ({ hardReplace: vi.fn() }));
 vi.mock('@/lib/navigate', () => nav);
+// The real "Nothing to send again" button, with its action answered here.
+vi.mock('@/services/edits', () => ({ clearReturnedEditAction: h.clear }));
 vi.mock('@/lib/submit-client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/submit-client')>()),
   postForm: h.post,
@@ -58,6 +60,7 @@ vi.mock('next/link', () => ({
 }));
 
 import { RenewPapersForm } from '@/app/(app)/customers/[id]/renew-papers/RenewPapersForm';
+import { ClearReturned } from '@/app/(app)/rejected/ClearReturned';
 import {
   announceRequestClosed,
   announceSignOut,
@@ -137,6 +140,7 @@ const bodies = () => h.post.mock.calls.map((c) => c[1] as Record<string, unknown
 
 beforeEach(() => {
   h.post.mockReset();
+  h.clear.mockReset();
   h.slots = [];
   nav.hardReplace.mockReset();
   window.localStorage.clear();
@@ -959,6 +963,47 @@ describe('the pages on the phone', () => {
     expect(stored(BACK)).toBeNull();
     take('ID_CARD', 'i4');
     expect(stored(BACK)).toBeNull();
+  });
+
+  it('cleared beside it, with new photos of another paper on it: the empty form has those, and nothing of the request', async () => {
+    h.clear.mockResolvedValue({ ok: true, data: { editId: 'e-back' } });
+    const view = render(
+      <>
+        <ClearReturned
+          editId="e-back"
+          then="/customers/c1"
+          paper={{ userId: 'u1', customerId: 'c1', kinds: ['ID_CARD', 'TAX_CARD'] }}
+          form="/customers/c1/renew-papers"
+        />
+        <RenewPapersForm {...props({ returned })} />
+      </>
+    );
+    take('ID_CARD', 'i3');
+    choose(VAT);
+    take('VAT_CERT', 'v1');
+    take('VAT_CERT', 'v2');
+    fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear it' })
+    );
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1/renew-papers'), SLOW);
+    // Still on screen until the page has gone: it writes nothing back.
+    take('VAT_CERT', 'v3');
+    expect(stored(BACK)).toBeNull();
+    view.unmount();
+
+    open({ sentPages: ['i1', 'i2', 't1'] });
+    expect(note()).toBe(
+      'Restored 2 pages you had added on this phone (saved just now). Check them, then submit.'
+    );
+    expect([ID, MEMBERSHIP, VAT, TAX].map((name) => box(name).checked)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    expect(pagesOf(VAT)).toEqual(['v1', 'v2', 'empty']);
+    expect(submitButton().disabled).toBe(false);
   });
 
   it('what cannot be read, or asks for more than a paper may have, does no harm', () => {
