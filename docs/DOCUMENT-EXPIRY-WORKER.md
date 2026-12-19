@@ -36,9 +36,9 @@ in the repository. It does not make it ready to use.
 - **Deployed:** nowhere. There is no computer set up for it. Nothing in Vercel or GitHub
   Actions starts it.
 - **Approved:** not yet. On 2026-12-19 you said you want the dates read by a machine, and
-  that the CRM should take a renewed paper for an existing customer. You have not approved
-  this worker, where it would run, or any of its other rules. Part 4 lists the questions and
-  marks the ones you have answered.
+  that the CRM should take a renewed paper for an existing customer (your rules for that are
+  under question 24). You have not approved this worker, where it would run, or any of its
+  other rules. Part 4 lists the questions and marks the ones you have answered.
 - **What the app gains from this branch:** one new kind of inbox note ("Document expiry") that
   the inbox can show. Nothing writes that kind of note while the switch is off.
 
@@ -175,9 +175,15 @@ today.
 24. **How is a renewed paper recorded?** _Today:_ it cannot be. For an existing customer only
     the CR picture can be replaced. A new ID card, VAT, tax or membership paper has no place
     to go, so the old one stays "expired" for ever. This should be settled before any note is
-    sent. _Your answer (2026-12-19):_ the CRM should allow it; these are mandatory papers.
-    Still open, and not built: who may add the renewed paper, whether it needs an approval,
-    and what happens to the old picture.
+    sent. _Your answer (2026-12-19):_ the CRM should allow it; these are mandatory papers. Your
+    rules of the same day: the route's salesman or the region's Manager adds the renewed
+    paper; the region's Manager checks a salesman's upload, then the region's Accountant
+    approves (a paper added by a Manager goes straight to the Accountant); the old paper
+    leaves the file when the new one goes on and is deleted 30 days later, as the retention
+    rule says; it applies to every credit customer, also those with no papers on file yet; a
+    paper is always replaced whole, never one page; the Data Steward and the region's Manager
+    get a note when it goes on file; a salesman must complete the customer's record first, as
+    for any change request. Not built on this branch: it is built on its own branch.
 25. **Should a Steward be able to record the date he checked on the original?** _Today:_ no.
     If the reader gets a date wrong, nobody can correct it, and the wrong date drives the
     reminders.

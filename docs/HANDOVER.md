@@ -259,9 +259,16 @@ the server, items 40b and 41).
   worker or any of its other rules: `docs/DOCUMENT-EXPIRY-WORKER.md` part 4 lists what is
   still his to decide.
 - The CRM **should allow a renewed ID card, membership certificate, VAT certificate or tax
-  card to be recorded for an existing customer**; they are mandatory papers. Who may add it,
-  whether it needs an approval and what happens to the old picture are not decided: ask, do
-  not build on a guess.
+  card to be recorded for an existing customer**; they are mandatory papers. His rules: the
+  route's salesman or the region's Manager adds it; the region's Manager checks a salesman's
+  upload, then the region's Accountant approves (a Manager's own upload goes straight to the
+  Accountant); the old paper leaves the file when the new one goes on and is deleted after 30
+  days (the accepted retention rule); every credit customer, also one with no papers on file
+  yet; always the whole paper, never one page; the Data Steward and the region's Manager get
+  a note when it goes on file; a salesman completes the customer's required fields first, as
+  for any change request. Not decided: where the current papers are shown besides the printed
+  form and the approval page, and whether a new expiry date is typed. Not built on this
+  branch.
 
 **Kept unchanged without asking the owner** (defaults, not decisions — changing either is a
 product rule, so ask): the visit day cannot be cleared once set; a salesman's own CLOSED or
