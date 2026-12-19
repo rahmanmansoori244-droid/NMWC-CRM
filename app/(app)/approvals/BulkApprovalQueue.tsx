@@ -61,9 +61,9 @@ export type ApprovalQueueItem = {
    */
   credit: { limit: string | null; termDays: number | null } | null;
   /**
-   * Owner decisions 2026-12-19: the papers of a renewed-paper request by name
-   * ("Owner's ID card and Tax card"), approved only on its own page, beside the
-   * pages on file. Null for every other request.
+   * The papers of a renewed-paper request by name ("Owner's ID card and Tax card";
+   * owner decisions 2026-12-19), approved only on its own page, beside the pages on
+   * file (isPaperCard below). Null for every other request.
    */
   renewedPaper: string | null;
   customer: {
@@ -132,8 +132,9 @@ export function BulkApprovalQueue({ items }: { items: ApprovalQueueItem[] }) {
   // which needs its Temix code (TEMIX_CODE_BULK_REFUSED_MESSAGE). A credit card
   // there keeps the credit lock: it is both, and either is reason enough.
   const isTemixCard = (i: ApprovalQueueItem) => i.needsTemixCode && !isCreditCard(i);
-  // Owner decisions 2026-12-19: the same for a renewed credit paper, at every step
+  // The same for a renewed credit paper, at every step
   // (RENEWED_PAPER_BULK_REFUSED_MESSAGE): its pages are seen only on its own page.
+  // Built so; the owner was not asked (04-PENDING-WORK A10).
   const isPaperCard = (i: ApprovalQueueItem) => i.renewedPaper !== null;
   const allOnPage = items
     .filter((i) => !isCreditCard(i) && !isTemixCard(i) && !isPaperCard(i))

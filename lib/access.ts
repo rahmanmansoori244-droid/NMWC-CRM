@@ -194,8 +194,9 @@ export function assertCanEditCustomer(
  * The Attachment table carries denormalized customerId/branchId/branchExtraId,
  * but those can be null when the photo was just finalized and not yet wired to
  * a slot. In that case fall back to capturedById ownership — or, for photos
- * claimed by a pending CREATE request (editId set, Phase 1 creation flow),
- * to the request's DRAFT-branch scope so chain approvers can review them.
+ * claimed by a request (editId set), to that request: a pending CREATE's
+ * DRAFT-branch scope (Phase 1 creation flow) so chain approvers can review
+ * them, and the customer's own scope for the pages of a renewed credit paper.
  * Pass the transaction as reader to recheck this same policy after taking the
  * customer lock; all owner and branch reads then use that transaction.
  */
@@ -235,10 +236,12 @@ export async function assertCanAccessAttachment(
     customerId = branch?.customerId ?? null;
   }
   if (!customerId && attachment.editId) {
-    // Phase 1 creation flow: an edit-claimed photo belongs to a CREATE request
-    // whose customer does not exist yet. Authorize against the request's
-    // DRAFT branches with the exact same role/scope matrix as a live customer
-    // (canSeeCustomer): submitter's route ⇒ salesman; team routes ⇒
+    // An edit-claimed photo is on one of two kinds of request. A renewed credit
+    // paper (2026-12-19) that waits, or was sent back: its customer exists, the
+    // edit's customerId names it, and the live customer's scope decides. Or a CREATE
+    // (Phase 1 creation flow), whose customer does not exist yet. Authorize that one
+    // against the request's DRAFT branches with the exact same role/scope matrix as
+    // a live customer (canSeeCustomer): submitter's route ⇒ salesman; team routes ⇒
     // supervisor; region overlap (fail-closed) ⇒ manager/accountant; org-wide
     // ⇒ FM/GM. The edit's own customerId (set at finalize) is preferred when
     // present so post-approval access follows the live customer.

@@ -1775,8 +1775,9 @@ async function approveEditCore(formData: FormData) {
   ) {
     throw new ValidationError({ decisions: CREDIT_BULK_REFUSED_MESSAGE }, CREDIT_BULK_REFUSED_MESSAGE);
   }
-  // Owner decisions 2026-12-19: nor is a renewed paper, at either step. The approver
-  // compares its new pages with the ones on file, which only its own page shows.
+  // Nor is a renewed paper, at either step: the approver compares its new pages with
+  // the ones on file, which only its own page shows. Built so; the owner was not
+  // asked (04-PENDING-WORK A10).
   if (formData.get(BULK_RUN_FIELD) === '1' && carriesRenewedPaper(edit.attachmentChanges)) {
     throw new ValidationError(
       { decisions: RENEWED_PAPER_BULK_REFUSED_MESSAGE },

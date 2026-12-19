@@ -187,9 +187,10 @@ function documentFigures(
 }
 
 /**
- * Owner decisions 2026-12-19: for each page on file that an approved
- * renewed-paper request put there, the line printed under it: "Renewed
- * 19/12/2026. Added by A, approved by B.". A page keeps the id of the request it
+ * For each page on file that an approved renewed-paper request put there (owner
+ * decisions 2026-12-19), the line printed under it: "Renewed 19/12/2026. Added by
+ * A, approved by B." (built so; what it names is a question for the owner,
+ * 04-PENDING-WORK A10). A page keeps the id of the request it
  * came on, so this is read off that request and the row of its final approval
  * (the date is the day it went on file). Pages of the onboarding request have no
  * line, and cost no read.

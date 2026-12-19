@@ -312,7 +312,9 @@ the Accountant's refusal goes back to the Manager's step first; the sender canno
 sent request back; the time limits and the escalation are the same; a page is a photo of at
 most 3 MB; a closed or suspended customer's papers can be renewed, as its other details can
 be changed; a Manager or the Data Steward can still remove a paper that is on file, and the
-audit log records it. Engineering choices, not owner decisions: a
+audit log records it. What was built for renewed papers where no rule of his says anything
+(no bulk approval, for one) is in 04-PENDING A10, as questions for him. Engineering choices,
+not owner decisions: a
 Manager's Service status view counts only the Supervisor step on requests in his own regions
 (after the 2026-09-27 leak; do not widen it without a review).
 

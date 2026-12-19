@@ -771,9 +771,10 @@ async function detachPhotoCore(input: { attachmentId: string }) {
     // submit claims the photos, so a submit cannot land between this and the
     // soft-delete. A draft's or a sent-back request's photo he still removes.
     //
-    // Owner decisions 2026-12-19: while a renewed paper waits for a decision nobody
+    // While a renewed paper (owner decisions 2026-12-19) waits for a decision nobody
     // removes one of its pages, a Manager or the Steward neither: the pages are all
-    // the request is, and one short it could only be sent back. The same row lock:
+    // the request is, and one short it could only be sent back. Built so; the owner
+    // was not asked (04-PENDING-WORK A10). The same row lock:
     // an approval claims that row first, so the two come one after the other. For a
     // Manager or the Steward only a renewed paper's row is read and locked; a
     // new-customer request's photo and a paper already on file they remove as before.

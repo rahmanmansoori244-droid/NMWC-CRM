@@ -1002,9 +1002,9 @@ async function withdrawCreateCore(input: { editId: string }): Promise<{ editId: 
  * is where this form's work went. Those, and another's request, are said beside
  * the photo's slot (`field`), with what to do.
  *
- * So is a photo on another kind of request of his (owner decisions 2026-12-19: one
- * ID card can serve two shops of one owner, and he may send it as a renewed paper
- * of the first while this form is open). Nothing of THIS form went there, so "this
+ * So is a photo on another kind of request of his: one ID card can serve two shops
+ * of one owner, and he may send it as a renewed paper (owner decisions 2026-12-19)
+ * of the first while this form is open. Nothing of THIS form went there, so "this
  * request already arrived" would send him away from a customer nobody registered.
  */
 async function photoClaimedConflict(
