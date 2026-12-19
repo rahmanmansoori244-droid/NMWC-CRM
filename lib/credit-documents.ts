@@ -18,7 +18,9 @@
  * Every one of them is handled like a CR copy: never cached, every view
  * recorded, not served when the view cannot be recorded
  * (app/api/photos/[id]/route.ts reads CONFIDENTIAL_KINDS), and uploaded by a
- * salesman only (lib/permissions.ts canUploadPhoto).
+ * salesman only — but for the four credit documents, which a Manager uploads too
+ * when he renews one on an existing customer (owner decisions 2026-12-19,
+ * lib/renewed-papers.ts; lib/permissions.ts canUploadPhoto).
  *
  * Pure: string literals and `import type` only, so a client component can
  * import it without pulling @prisma/client's runtime into the browser.
@@ -29,6 +31,11 @@ import type { ApprovalStep } from './approval-chains';
 /** The four documents a credit request is submitted with (mandatory for CREDIT). */
 export const CREDIT_DOCUMENT_KINDS = ['ID_CARD', 'MEMBERSHIP_CERT', 'VAT_CERT', 'TAX_CARD'] as const satisfies readonly AttachmentKind[];
 export type CreditDocumentKind = (typeof CREDIT_DOCUMENT_KINDS)[number];
+
+/** One of the four credit documents: not the signed application, not a guarantee. */
+export function isCreditDocumentKind(kind: string): kind is CreditDocumentKind {
+  return (CREDIT_DOCUMENT_KINDS as readonly string[]).includes(kind);
+}
 
 /** The customer's signed and stamped credit application, uploaded at the signed-application step. */
 export const SIGNED_FORM_KIND = 'CREDIT_FORM' as const satisfies AttachmentKind;

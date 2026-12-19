@@ -9,7 +9,10 @@
  * again at finalize (its own request, the one that writes the row).
  *
  * A GUARANTEE document belongs only to a new-customer request, which only a
- * salesman starts: the other two writers are refused that kind.
+ * salesman starts: the other two writers are refused that kind. So were they for
+ * the credit documents, until a Manager could renew one of the four on an
+ * existing customer (owner decisions 2026-12-19): a Manager uploads those four,
+ * never the signed application, and a Steward none of them.
  *
  * R2, the presigner, the rate-limit bucket and Prisma are mocked; the routes and
  * lib/permissions are real.
@@ -159,10 +162,12 @@ describe('finalize', () => {
 });
 
 // Owner decisions 2026-10-11: the four credit documents and the signed credit
-// application are uploaded like a guarantee — by the salesman only — and the two
-// routes accept them in lockstep (presign's kind enum, finalize's key pattern).
+// application are uploaded by the salesman, and the two routes accept them in
+// lockstep (presign's kind enum, finalize's key pattern). Owner decisions
+// 2026-12-19: a Manager uploads the four credit documents too, to renew one.
 describe('the credit documents and the signed application (owner decisions 2026-10-11)', () => {
-  const KINDS = ['ID_CARD', 'MEMBERSHIP_CERT', 'VAT_CERT', 'TAX_CARD', 'CREDIT_FORM'];
+  const RENEWED = ['ID_CARD', 'MEMBERSHIP_CERT', 'VAT_CERT', 'TAX_CARD'];
+  const KINDS = [...RENEWED, 'CREDIT_FORM'];
 
   it('are exactly the decision-bound kinds besides the guarantee', async () => {
     const { DECISION_BOUND_KINDS } = await import('@/lib/credit-documents');
@@ -178,8 +183,24 @@ describe('the credit documents and the signed application (owner decisions 2026-
     expect(h.create.mock.calls[0]![0]).toMatchObject({ data: { kind } });
   });
 
-  it.each(KINDS)('%s: never a Steward or a Manager, at presign or at finalize', async (kind) => {
-    for (const role of ['STEWARD', 'MANAGER']) {
+  it('the four that are renewed are the credit documents', async () => {
+    const { CREDIT_DOCUMENT_KINDS } = await import('@/lib/credit-documents');
+    expect([...CREDIT_DOCUMENT_KINDS]).toEqual(RENEWED);
+  });
+
+  it.each(RENEWED)('%s: a Manager presigns and finalizes it, to renew it', async (kind) => {
+    as('MANAGER');
+    const res = await presign(kind);
+    expect(res.status, kind).toBe(200);
+    const { key } = (await res.json()) as { key: string };
+    expect((await finalize(key, kind)).status, kind).toBe(200);
+    expect(h.create.mock.calls[0]![0]).toMatchObject({ data: { kind } });
+  });
+
+  it.each(KINDS)('%s: no other role, at presign or at finalize', async (kind) => {
+    const refused = ALL_ROLES.filter((r) => r !== 'SALESMAN' && !(r === 'MANAGER' && RENEWED.includes(kind)));
+    expect(refused).toContain('STEWARD');
+    for (const role of refused) {
       as(role);
       h.getSignedUrl.mockClear();
       h.send.mockClear();

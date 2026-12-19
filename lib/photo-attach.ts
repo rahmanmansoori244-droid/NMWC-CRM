@@ -69,12 +69,13 @@ export const PHOTO_IN_REVIEW_MESSAGE =
 
 /**
  * Presign and finalize's refusal of a role that cannot attach a photo, or of a
- * GUARANTEE document from anyone but a salesman (ENH-3; lib/permissions.ts
- * canUploadPhoto). No screen offers a photo slot to those roles or that kind,
- * and a role change made in the app revokes the session (services/users.ts), so
- * a phone mid-upload is signed out (401) rather than refused here; a scripted
- * caller is refused here. The slot shows its own "Could not get upload URL." /
- * "Finalize failed." for any refusal.
+ * document that role may not upload: a GUARANTEE from anyone but a salesman, a
+ * credit document from a Steward (ENH-3; lib/permissions.ts canUploadPhoto). No
+ * screen offers a photo slot to those roles or that kind, and a role change made
+ * in the app revokes the session (services/users.ts), so a phone mid-upload is
+ * signed out (401) rather than refused here; a scripted caller is refused here.
+ * The slot shows its own "Could not get upload URL." / "Finalize failed." for any
+ * refusal.
  */
 export const PHOTO_ROLE_REFUSED_MESSAGE = 'Your role cannot upload this photo.';
 

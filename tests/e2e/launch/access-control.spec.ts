@@ -1015,11 +1015,20 @@ test.describe('access control: route handlers', { tag: ['@desktop'] }, () => {
     expect(guarantee.status).toBe(403);
     expect(guarantee.json.error).toBe('FORBIDDEN_ROLE');
     // Owner decisions 2026-10-11: the credit documents and the signed credit
-    // application are uploaded by the salesman only, like the guarantee.
+    // application are uploaded by the salesman, like the guarantee. Owner decisions
+    // 2026-12-19: a Manager uploads the four credit documents too, to renew one;
+    // never the signed application, and the Steward none of them.
     const stw = await contextAs(browser, world.user('STW'), { device: 'desktop' });
-    for (const kind of ['ID_CARD', 'MEMBERSHIP_CERT', 'VAT_CERT', 'TAX_CARD', 'CREDIT_FORM']) {
+    const renewed = ['ID_CARD', 'MEMBERSHIP_CERT', 'VAT_CERT', 'TAX_CARD'];
+    for (const kind of [...renewed, 'CREDIT_FORM']) {
       for (const [who, ctx] of [['M1', m1], ['STW', stw]] as const) {
         const out = await presignRaw(ctx.request, { ...shop, kind });
+        if (who === 'M1' && renewed.includes(kind)) {
+          // Without R2 the route has nowhere to send him, and fails later than the role.
+          expect(out.json.error, `${who} ${kind}`).not.toBe('FORBIDDEN_ROLE');
+          if (hasR2) expect(out.status, `${who} ${kind}`).toBe(200);
+          continue;
+        }
         expect(out.status, `${who} ${kind}`).toBe(403);
         expect(out.json.error, `${who} ${kind}`).toBe('FORBIDDEN_ROLE');
       }

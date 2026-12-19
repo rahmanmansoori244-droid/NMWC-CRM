@@ -7,7 +7,7 @@ import { Role, AttachmentKind, type User, type Customer, type Branch } from '@pr
 import { ForbiddenError } from './errors';
 import type { StepScope } from './approval-chains';
 import { parseFieldPath } from './edit-values';
-import { isDecisionBoundKind } from './credit-documents';
+import { isCreditDocumentKind, isDecisionBoundKind } from './credit-documents';
 
 export type SessionUser = {
   id: string;
@@ -96,10 +96,20 @@ export const PHOTO_WRITER_ROLES: readonly Role[] = [Role.SALESMAN, Role.STEWARD,
  * credit document and the signed credit application (owner decisions
  * 2026-10-11, lib/credit-documents.ts DECISION_BOUND_KINDS): the salesman
  * attaches them to his request, and uploads the signed form himself.
+ *
+ * Owner decisions 2026-12-19 (lib/renewed-papers.ts): a Manager renews the four
+ * credit documents of a credit customer in his regions, so he uploads those four
+ * too. Never the signed application or a guarantee, which are not renewed; and a
+ * Steward none of them.
  */
 export function canUploadPhoto(role: Role, kind?: AttachmentKind): boolean {
   if (!PHOTO_WRITER_ROLES.includes(role)) return false;
-  return kind === undefined || !isDecisionBoundKind(kind) || role === Role.SALESMAN;
+  return (
+    kind === undefined ||
+    !isDecisionBoundKind(kind) ||
+    role === Role.SALESMAN ||
+    (role === Role.MANAGER && isCreditDocumentKind(kind))
+  );
 }
 
 /**
