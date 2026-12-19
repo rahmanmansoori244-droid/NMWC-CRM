@@ -465,7 +465,7 @@ The source is AUDITOR-BRIEF Appendix A. HANDOVER §6.3 has the historical size e
 | 26 | Arabic exists only in the guides: the stale `docs/guide/` set and the 2026-10-04 set in the private pack (B1.6). The app's own screens have none | L | P2 |
 | 27 | Notifications are in-app only → A1.11 (built 2026-10-05, not merged; e-mail off until the owner switches it on) | — | P2 |
 | 29, 30, 31 | No API, no machine accounts, no feature flags or staging | M–L each | P3 |
-| 32 | Three integration suites (`build-chain-data`, `golive-rehearsal`, `uat-load`) never run in CI. `golive-rehearsal` reads `golive-data/` and cannot run there | S–M | P3 |
+| 32 | Five integration suites do not run in CI's database job, each for the reason `tests/unit/ci-gates-guard.test.ts` gives (`build-chain-data`, `uat-load`, `golive-rehearsal`, `clean-start-flow`, `clean-start-watch`). `golive-rehearsal` reads `golive-data/` and cannot run there | S–M | P3 |
 | 33–35 | Visits, orders, surveys and coolers; multi-company; order capture. Each is months of work | XL | P3 |
 
 ### B4. Auditor recheck items still open
