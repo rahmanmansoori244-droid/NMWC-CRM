@@ -10,6 +10,8 @@
  *   - sent back, he finds the reasons and his pages again, retakes one and sends;
  *   - what he took stays on his phone until it is sent, a photo that did not go up holds
  *     Submit, and clearing a sent-back paper keeps the photos of another one;
+ *   - a Submit that arrived without an answer is not offered again: a page he added since
+ *     would replace the whole paper, so he is told of it instead;
  *   - a paper sent back stays on his list when he sends another one, until he sends
  *     that paper again;
  *   - a Manager's own goes straight to the Accountant, and he can clear it when it
@@ -23,6 +25,7 @@
  */
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { RENEWED_PAPER_BULK_REFUSED_MESSAGE } from '../../../lib/renewed-papers';
+import { UNCONFIRMED_MESSAGE } from '../../../lib/submission';
 import {
   auditFor,
   contextAs,
@@ -55,6 +58,7 @@ import {
   takePageWithoutSignal,
   takePaper,
 } from './support/renewed-papers-helpers';
+import { loseFirstReply } from './support/salesman-phone-helpers';
 import { adoptPhotosTaken } from './support/update-flow-helpers';
 
 const ID_AND_TAX = "Owner's ID card and Tax card";
@@ -139,6 +143,7 @@ test.describe('renewed credit papers', { tag: ['@desktop'] }, () => {
         // None on file.
         { key: 'TWO', ...credit, phone: true, contact: 'Nasser Al Rawahi', branches: [{ key: 'S', route: 'A' }] },
         { key: 'KEEP', ...credit, phone: true, contact: 'Salim Al Habsi', branches: [{ key: 'S', route: 'A' }] },
+        { key: 'LOST', ...credit, phone: true, contact: 'Hamed Al Balushi', branches: [{ key: 'S', route: 'A' }] },
         // No phone and no contact person: his own details are not complete.
         { key: 'GAP', ...credit, phone: null, contact: null, branches: [{ key: 'S', route: 'A' }] },
         { key: 'CASH', phone: true, contact: 'Yusuf Al Kindi', branches: [{ key: 'S', route: 'A' }] },
@@ -387,6 +392,7 @@ test.describe('renewed credit papers', { tag: ['@desktop'] }, () => {
     await takePaper(phone, 'VAT_CERT', 1);
     await phone.getByRole('button', { name: 'Nothing to send again — clear this' }).click();
     const ask = phone.getByRole('dialog', { name: 'Clear this renewed paper?' });
+    await expect(ask).toContainText('Your photos of VAT registration certificate are not part of it');
     await ask.getByRole('button', { name: 'Clear it', exact: true }).click();
     await phone.waitForURL((u) => u.pathname === `/customers/${c.id}/renew-papers` && u.search === '', { timeout: 60_000 });
     await expect(restored, 'the VAT certificate he took').toBeVisible();
@@ -398,6 +404,42 @@ test.describe('renewed credit papers', { tag: ['@desktop'] }, () => {
     expect(Object.keys(await sentPages(vat))).toEqual(['VAT_CERT']);
     await openNeedsCorrection(phone);
     await expect(phone.getByRole('listitem').filter({ hasText: c.legalName }), 'cleared').toHaveCount(0);
+  });
+
+  test('no answer, though it arrived: a page he adds then is told, not offered as the whole paper', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const c = w.customer('LOST');
+    const phone = await pageAs(browser, w, 'SA', 'phone360');
+    const vat = paperOnForm(phone, 'VAT_CERT');
+    await openPaperForm(phone, c.id);
+    await takePaper(phone, 'VAT_CERT', 2);
+    const lost = await loseFirstReply(phone, '/api/forms/paper-renewal');
+    await submitPapers(phone).click();
+    await expect(phone.getByText(UNCONFIRMED_MESSAGE)).toBeVisible({ timeout: 60_000 });
+    expect(lost, 'the server did it').toMatchObject({ status: 200, error: null });
+    const { id } = await db.customerEdit.findFirstOrThrow({ where: { customerId: c.id }, select: { id: true } });
+    w.adopt.edit(id);
+
+    // A page was missing: he takes it, and one of another paper. Neither is in the request.
+    await takePaper(phone, 'VAT_CERT', 1);
+    await takePaper(phone, 'TAX_CARD', 1);
+    await submitPapers(phone).click();
+    await expect(phone.getByText(/Anything you added or changed since was NOT sent\./)).toBeVisible({ timeout: 60_000 });
+    await approve(await pageAs(browser, w, 'M1', 'desktop'), id, 'Send on to Accountant?', 'Approve and send on');
+    await approve(await pageAs(browser, w, 'ACC1', 'desktop'), id, 'Put the new pages on file?', 'Approve and put on file');
+    const filed = await onFile(c.id, 'VAT_CERT');
+    expect(filed).toHaveLength(2);
+
+    // Alone, the third page would take the place of the two on file.
+    await openPaperForm(phone, c.id);
+    await expect(phone.getByText(/^Not sent, and not in the form: 1 page of VAT registration certificate\. /)).toBeVisible();
+    await expect(phone.getByText(/^Restored 1 page you had added on this phone/), 'the tax card').toBeVisible();
+    await expect(vat.getByRole('checkbox')).not.toBeChecked();
+    await expect(filledSlots(paperOnForm(phone, 'TAX_CARD'))).toHaveCount(1);
+    await expectNoSideScroll(phone);
+    const tax = await sendPapers(phone, w, c.id);
+    expect(Object.keys(await sentPages(tax))).toEqual(['TAX_CARD']);
+    expect(await onFile(c.id, 'VAT_CERT')).toEqual(filed);
   });
 
   test('a Manager’s own goes straight to the Accountant, and he can clear it when it comes back', async ({ browser }) => {

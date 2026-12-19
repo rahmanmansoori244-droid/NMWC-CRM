@@ -7,7 +7,7 @@ import { PageHeader } from '@/components/nmwc/PageHeader';
 import { EmptyState } from '@/components/nmwc/EmptyState';
 import Link from 'next/link';
 import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
-import { carriesRenewedPaper } from '@/lib/renewed-papers';
+import { carriesRenewedPaper, pagesSentWith } from '@/lib/renewed-papers';
 import { renewedPaperStepName } from '@/lib/approval-chains';
 import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
 import { EarlierSendBacks, atStepText } from '@/components/nmwc/SendBackTrail';
@@ -119,7 +119,7 @@ export default async function RejectedPage() {
                       then="/rejected"
                       paper={
                         isPaper && e.customerId
-                          ? { userId: session.user.id, customerId: e.customerId, kinds: toSend.get(e.id) ?? [] }
+                          ? { userId: session.user.id, customerId: e.customerId, pages: pagesSentWith(e) }
                           : undefined
                       }
                     />

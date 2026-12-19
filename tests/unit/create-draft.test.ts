@@ -403,6 +403,22 @@ describe('parsePaperPagesCopy — the pages of renewed credit papers kept on the
     });
   });
 
+  it('a paper of a sent-back request that he closed, its pages taken off; and a photo that was on its way', () => {
+    expect(
+      parsePaperPagesCopy(
+        copy([
+          { kind: 'ID_CARD', chosen: false, ids: [] },
+          { kind: 'TAX_CARD', chosen: true, ids: [], coming: true },
+          { kind: 'VAT_CERT', chosen: true, ids: [], coming: 'yes' },
+        ])
+      )!.papers
+    ).toEqual([
+      { kind: 'ID_CARD', chosen: false, ids: [] },
+      { kind: 'VAT_CERT', chosen: true, ids: [] },
+      { kind: 'TAX_CARD', chosen: true, ids: [], coming: true },
+    ]);
+  });
+
   it('only ids, no more than a paper may have, and no page in two papers', () => {
     const many = ['a', 'a', '../x', 7, null, 'b', 'c', 'd', 'e'];
     expect(

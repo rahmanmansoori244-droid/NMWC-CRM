@@ -109,6 +109,31 @@ export function useLeaveGuard(active: boolean, question: string = LEAVE_FORM_QUE
   }, [active]);
 }
 
+const ASK_LEAVE = 'nmwc:may-leave';
+
+/**
+ * Why this page must not be loaded again now, or null. For a button beside a form that ends
+ * in hardReplace, which asks nobody: "Nothing to send again" on a sent-back renewed paper
+ * cut off a photo of another paper that was still going up (second review, 2026-12-19).
+ */
+export function leaveHeldBy(): string | null {
+  const ask = new CustomEvent<{ reason: string | null }>(ASK_LEAVE, { detail: { reason: null } });
+  window.dispatchEvent(ask);
+  return ask.detail.reason;
+}
+
+/** While `reason` is given, leaveHeldBy() answers it. */
+export function useHoldLeave(reason: string | null): void {
+  useEffect(() => {
+    if (reason === null) return;
+    const answer = (e: Event) => {
+      (e as CustomEvent<{ reason: string | null }>).detail.reason = reason;
+    };
+    window.addEventListener(ASK_LEAVE, answer);
+    return () => window.removeEventListener(ASK_LEAVE, answer);
+  }, [reason]);
+}
+
 /** How many open forms want pull-to-refresh off: the class goes when the last one does. */
 let holders = 0;
 

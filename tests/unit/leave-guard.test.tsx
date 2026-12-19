@@ -16,6 +16,8 @@ import {
   LEAVE_FORM_QUESTION,
   NO_PULL_REFRESH_CLASS,
   allowLeave,
+  leaveHeldBy,
+  useHoldLeave,
   useLeaveGuard,
   useNoPullToRefresh,
 } from '@/lib/leave-guard';
@@ -221,6 +223,27 @@ describe('leaving on purpose asks nothing', () => {
     expect(unloadIsHeld()).toBe(true);
     fireEvent.click(screen.getByRole('link', { name: 'Today' }));
     expect(confirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A button beside a form that ends in hardReplace asks nobody (rejected/ClearReturned.tsx).
+describe('what holds the page for an action beside the form', () => {
+  function Holds({ reason }: { reason: string | null }) {
+    useHoldLeave(reason);
+    return null;
+  }
+
+  it('the form’s reason, as long as it has one', () => {
+    expect(leaveHeldBy()).toBeNull();
+    const view = render(<Holds reason="A photo is going up." />);
+    expect(leaveHeldBy()).toBe('A photo is going up.');
+    view.rerender(<Holds reason="A photo did not go up." />);
+    expect(leaveHeldBy()).toBe('A photo did not go up.');
+    view.rerender(<Holds reason={null} />);
+    expect(leaveHeldBy()).toBeNull();
+    view.rerender(<Holds reason="Again." />);
+    view.unmount();
+    expect(leaveHeldBy()).toBeNull();
   });
 });
 

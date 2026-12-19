@@ -150,6 +150,12 @@ export function renewedPaperIds(papers: readonly RenewedPaper[]): string[] {
   return inOrder(papers).flatMap((p) => p.attachmentIds);
 }
 
+/** Every page that went with a request. None, if it is no renewed paper or cannot be read. */
+export function pagesSentWith(edit: RenewedPaperEdit): string[] {
+  const read = readRenewedPapers(edit);
+  return read.state === 'papers' ? renewedPaperIds(read.papers) : [];
+}
+
 /** The papers by name: "Owner's ID card", "Owner's ID card and Tax card", "A, B and C". */
 export function renewedPapersLabel(papers: ReadonlyArray<Pick<RenewedPaper, 'kind'>>): string {
   const names = CREDIT_DOCUMENT_KINDS.filter((kind) => papers.some((p) => p.kind === kind)).map(

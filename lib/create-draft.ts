@@ -394,13 +394,19 @@ export function serializeCreateCopy(copy: {
 /**
  * Whether a stored new-customer copy holds unsent work, for the Sign out count
  * (lib/device-drafts.ts). `slot` is what follows the user id in its key: `new`,
- * a request id, or `signed:<request id>`.
+ * a request id, `signed:<request id>` or `papers:<customer id>:<request id|new>`.
  *   - never saved (`new`): something typed or photographed, or a send that got
  *     no answer and still has to be asked about;
+ *   - renewed credit papers: a page. One he only ticked, or a camera he only opened,
+ *     is nothing to lose;
  *   - laid over a saved draft, or the signed-application pages: always — the
  *     forms write those only while they differ from what is saved.
  */
 export function createCopyHoldsWork(slot: string, raw: string | null): boolean {
+  if (slot.startsWith('papers:')) {
+    const copy = parsePaperPagesCopy(raw);
+    return !copy || copy.papers.some((p) => p.ids.length > 0);
+  }
   if (slot !== 'new') return true;
   const copy = parseCreateCopy(raw);
   if (!copy) return true;
@@ -435,10 +441,16 @@ export function parseSignedPagesCopy(raw: string | null | undefined, max: number
 
 /* ── The pages of renewed credit papers (RenewPapersForm) ────────────────── */
 
+/**
+ * One paper as the form had it. `coming`: the camera was open for it, or a photo of it was
+ * on its way or had failed, so one may be missing when the copy is opened again.
+ */
+export type KeptPaper = { kind: CreditDocumentKind; chosen: boolean; ids: string[]; coming?: true };
+
 export type PaperPagesCopy = {
   savedAt: unknown;
-  /** Each paper he opened or took a page of, once, in the papers' own order. */
-  papers: Array<{ kind: CreditDocumentKind; chosen: boolean; ids: string[] }>;
+  /** Each paper the copy names, once, in the papers' own order (lib/paper-copies.ts). */
+  papers: KeptPaper[];
 };
 
 /**
@@ -462,8 +474,10 @@ export function parsePaperPagesCopy(raw: string | null | undefined): PaperPagesC
     if (!p) return [];
     const ids = idList(p.ids, MAX_PAGES_PER_DOCUMENT).filter((id) => !seen.has(id));
     for (const id of ids) seen.add(id);
-    const chosen = p.chosen === true;
-    return chosen || ids.length > 0 ? [{ kind, chosen, ids }] : [];
+    // Closed and without a page is kept too: of a sent-back request, that is what he did.
+    return typeof p.chosen === 'boolean' || ids.length > 0
+      ? [{ kind, chosen: p.chosen === true, ids, ...(p.coming === true ? { coming: true as const } : {}) }]
+      : [];
   });
   return papers.length > 0 ? { savedAt: d.savedAt, papers } : null;
 }

@@ -255,10 +255,10 @@ const uploadable = (size = 1) => {
 /** A photo as the slot sends it: 1920 px at q 0.85 is typically 400–800 KB. */
 const PHOTO_BYTES = 600 * 1024;
 
-const pick = (container: HTMLElement) => {
+const pick = (container: HTMLElement, type = 'image/jpeg') => {
   const input = container.querySelector('input[type="file"]')!;
   fireEvent.change(input, {
-    target: { files: [new File(['x'], 'shop.jpg', { type: 'image/jpeg' })] },
+    target: { files: [new File(['x'], 'shop.jpg', { type })] },
   });
 };
 const retryButton = () => screen.queryByRole('button', { name: /Retry upload/ });
@@ -1561,6 +1561,33 @@ describe('a form that asks is told of a photo that did not go up', () => {
     fireEvent.click(leaveOut()!);
     await waitFor(() => expect(told).toEqual([true, false]));
     expect(screen.queryByText(PHOTO_UNREADABLE_MESSAGE)).toBeNull();
+  });
+
+  // Second review, 2026-12-19: Submit stood open over the refused page he had tried to replace.
+  it.each([
+    ['this phone cannot read', undefined, PHOTO_UNREADABLE_MESSAGE],
+    ['that is no image', 'application/pdf', 'That file is not an image.'],
+  ])('on a Retake, a file %s: told too, and the earlier photo can be kept', async (_, type, said) => {
+    decode = 'fail';
+    const told: boolean[] = [];
+    const onChange = vi.fn();
+    const view = render(
+      <PhotoCaptureSlot
+        kind="TAX_CARD"
+        initial={earlier}
+        onChange={onChange}
+        onUnsentChange={(u) => told.push(u)}
+      />
+    );
+    pick(view.container, type);
+    expect((await screen.findByRole('alert')).textContent).toContain(said);
+    await waitFor(() => expect(told).toEqual([true]));
+    expect(retryButton()).toBeNull();
+    fireEvent.click(keepEarlier()!);
+    await waitFor(() => expect(told).toEqual([true, false]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(view.container.firstElementChild!.className).toMatch(/border-emerald-300/);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('the slot gone with the photo: told once, so the form does not wait for it for good', async () => {

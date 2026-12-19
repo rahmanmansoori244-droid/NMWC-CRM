@@ -1,0 +1,290 @@
+/**
+ * The new pages of a customer's credit papers that this phone keeps until they are sent
+ * (owner decisions 2026-12-19; renew-papers/RenewPapersForm.tsx, rejected/ClearReturned.tsx).
+ * Ids only, never a picture, in the browser's storage beside the other forms' copies: seven
+ * days, and deleted at Sign out (lib/device-drafts.ts).
+ *
+ * The customer has ONE list of new papers, whatever form he takes them on: the empty one, or
+ * the form of a request that was sent back. That request has a list of its own for the
+ * papers it still waits for, and only where they are not as he sent them. Photos of another
+ * paper were first kept with the request whose form he took them on, and were lost when it
+ * was sent, cleared or answered from anywhere else (second review, 2026-12-19).
+ *
+ * A paper is sent whole and takes the place of every page on file (owner rule 6). So what is
+ * left of one that has gone without it is never put back as a paper: openPaperCopies takes
+ * it out and counts it, and the form tells him.
+ */
+import { parsePaperPagesCopy, type KeptPaper, type PaperPagesCopy } from './create-draft';
+import { CREDIT_DOCUMENT_KINDS, type CreditDocumentKind } from './credit-documents';
+import { deviceDraftExpired, paperPagesDraftKey } from './device-drafts';
+import { renewedPaperIds, type RenewedPaper } from './renewed-papers';
+
+/** Whose phone copies, of which customer. */
+export type PaperCopiesOf = { userId: string; customerId: string };
+
+/**
+ * A renewed-papers request he has sent for this customer, whatever became of it: every page
+ * that went with it, and which of its papers still wait for him (lib/returned-work.ts).
+ */
+export type SentPaperRequest = {
+  id: string;
+  papers: readonly RenewedPaper[];
+  waitsFor: readonly CreditDocumentKind[];
+};
+
+/** The sent-back request on a form: the papers it still waits for, with the pages it still holds. */
+export type ReturnedPapers = { id: string; papers: readonly RenewedPaper[] };
+
+/** So many pages of one paper, to say in words. */
+export type PagesOfPaper = { kind: CreditDocumentKind; pages: number };
+
+/** Pages that are on another form: of the request that was sent back, or (null) the empty one. */
+export type PagesOnOtherForm = PagesOfPaper & { returned: string | null };
+
+export type OpenedPapers = {
+  /** What the phone has for this form. A paper not named is as the page shows it. */
+  papers: KeptPaper[];
+  /** When that was last changed, the older of the two lists; null when nothing says so. */
+  savedAt: number | null;
+  /** Pages he never sent, of papers that went without them or were cleared: in no list any more. */
+  left: PagesOfPaper[];
+  /** New pages he took of a paper on another form. Sent from this one, the paper goes without them. */
+  elsewhere: PagesOnOtherForm[];
+  /** When pages for this form were last changed that are past their keep time; null when none are. */
+  expired: number | null;
+};
+
+/** The customer's own list, beside the ids of the requests that have one. */
+const OWN = 'new';
+
+const keyOf = ({ userId, customerId }: PaperCopiesOf, list: string) =>
+  paperPagesDraftKey(userId, customerId, list);
+
+// Each of these throws where the browser refuses storage.
+const readList = (of: PaperCopiesOf, list: string) =>
+  parsePaperPagesCopy(window.localStorage.getItem(keyOf(of, list)));
+
+/** Every list of this customer on this phone that can be read. */
+function readLists(of: PaperCopiesOf): Map<string, PaperPagesCopy> {
+  const prefix = keyOf(of, '');
+  const lists = new Map<string, PaperPagesCopy>();
+  for (const key of Object.keys(window.localStorage)) {
+    if (!key.startsWith(prefix)) continue;
+    const list = key.slice(prefix.length);
+    const copy = readList(of, list);
+    if (copy) lists.set(list, copy);
+  }
+  return lists;
+}
+
+/** A list with nothing in it goes. */
+function writeList(of: PaperCopiesOf, list: string, { papers, savedAt }: PaperPagesCopy): void {
+  if (papers.length === 0) window.localStorage.removeItem(keyOf(of, list));
+  else window.localStorage.setItem(keyOf(of, list), JSON.stringify({ v: 1, savedAt, papers }));
+}
+
+const oldest = (a: number | null, savedAt: unknown): number | null =>
+  typeof savedAt === 'number' && Number.isFinite(savedAt) ? Math.min(a ?? savedAt, savedAt) : a;
+
+/** Of two lists that become one. An unknown age stays unknown, and the list is kept. */
+const newest = (a: unknown, b: unknown): unknown =>
+  typeof a === 'number' && typeof b === 'number' ? Math.max(a, b) : undefined;
+
+/**
+ * Reads the phone's lists for the form that opens, and first puts them in order: what has
+ * gone with a request is no unsent work any more, and a page left over from it is no paper.
+ *
+ * `requests` is what the page knew when it was drawn, and Back shows an old page. So a list
+ * of a request it does not name is left alone: that one was sent since.
+ */
+export function openPaperCopies(
+  of: PaperCopiesOf,
+  returned: ReturnedPapers | undefined,
+  requests: readonly SentPaperRequest[]
+): OpenedPapers {
+  const opened: OpenedPapers = { papers: [], savedAt: null, left: [], elsewhere: [], expired: null };
+  let lists: Map<string, PaperPagesCopy>;
+  try {
+    lists = readLists(of);
+  } catch {
+    return opened;
+  }
+  const sent = new Set(requests.flatMap((r) => renewedPaperIds(r.papers)));
+  const unsent = (p: KeptPaper) => p.ids.filter((id) => !sent.has(id));
+
+  // Past their keep time: not used, and the form's sweep deletes them (lib/device-drafts.ts).
+  for (const [list, { papers, savedAt }] of lists) {
+    if (!deviceDraftExpired(savedAt)) continue;
+    lists.delete(list);
+    const forThisForm = list === OWN || list === returned?.id;
+    if (forThisForm && papers.some((p) => unsent(p).length > 0)) {
+      opened.expired = oldest(opened.expired, savedAt);
+    }
+  }
+
+  const now = new Map<string, PaperPagesCopy>();
+  const misplaced: Array<{ paper: KeptPaper; savedAt: unknown }> = [];
+  for (const [list, { papers, savedAt }] of lists) {
+    const request = requests.find((r) => r.id === list);
+    const inPlace = (p: KeptPaper) =>
+      request
+        ? request.waitsFor.includes(p.kind)
+        : list !== OWN || unsent(p).length === p.ids.length;
+    now.set(list, { papers: papers.filter(inPlace), savedAt });
+    for (const paper of papers) if (!inPlace(paper)) misplaced.push({ paper, savedAt });
+  }
+  const left = new Map<string, CreditDocumentKind>();
+  const gained = new Set<string>();
+  for (const { paper, savedAt } of misplaced) {
+    // It went, no answer came, and it stayed here. If it was sent back since, it is that
+    // request's paper, with whatever he added to it after it had gone.
+    const back = requests.find(
+      (r) =>
+        r.waitsFor.includes(paper.kind) &&
+        renewedPaperIds(r.papers).some((id) => paper.ids.includes(id))
+    );
+    const its = back && now.get(back.id);
+    if (back && !its?.papers.some((p) => p.kind === paper.kind)) {
+      now.set(
+        back.id,
+        its
+          ? { papers: [...its.papers, paper], savedAt: newest(its.savedAt, savedAt) }
+          : { papers: [paper], savedAt }
+      );
+      gained.add(back.id);
+    } else {
+      for (const id of unsent(paper)) left.set(id, paper.kind);
+    }
+  }
+  // One that is in a list as well is not left over.
+  for (const { papers } of now.values()) for (const p of papers) for (const id of p.ids) left.delete(id);
+  opened.left = CREDIT_DOCUMENT_KINDS.map((kind) => ({
+    kind,
+    pages: [...left.values()].filter((k) => k === kind).length,
+  })).filter((p) => p.pages > 0);
+
+  try {
+    // Where a paper went to, before the list it leaves.
+    for (const list of gained) writeList(of, list, now.get(list)!);
+    for (const [list, copy] of now) {
+      if (!gained.has(list) && copy.papers.length < lists.get(list)!.papers.length) {
+        writeList(of, list, copy);
+      }
+    }
+  } catch {
+    /* no room: they are put in order again the next time */
+  }
+
+  // This form's: the request's papers from its own list, every other from the customer's.
+  const ofRequest = new Set(returned?.papers.map((p) => p.kind));
+  const held = new Set(renewedPaperIds(returned?.papers ?? []));
+  const own = now.get(OWN);
+  const its = returned && now.get(returned.id);
+  for (const [copy, mine] of [
+    [its, (p: KeptPaper) => ofRequest.has(p.kind)],
+    [own, (p: KeptPaper) => !ofRequest.has(p.kind)],
+  ] as const) {
+    const papers = copy?.papers.filter(mine) ?? [];
+    if (papers.length === 0) continue;
+    opened.savedAt = oldest(opened.savedAt, copy?.savedAt);
+    for (const p of papers) {
+      // A page he sent that the request does not hold any more was deleted. The page says so.
+      opened.papers.push({ ...p, ids: p.ids.filter((id) => held.has(id) || !sent.has(id)) });
+    }
+  }
+  for (const [list, { papers }] of now) {
+    const request = requests.find((r) => r.id === list);
+    if (list !== OWN && !request) continue;
+    for (const p of papers) {
+      const here = list === (ofRequest.has(p.kind) ? returned?.id : OWN);
+      const pages = unsent(p).length;
+      if (!here && pages > 0) opened.elsewhere.push({ kind: p.kind, pages, returned: request?.id ?? null });
+    }
+  }
+  return opened;
+}
+
+/** Whether a paper of the request is not as its form opens: chosen, with the pages it holds. */
+function changedFrom(returned: ReturnedPapers, p: KeptPaper): boolean {
+  const held = returned.papers.find((x) => x.kind === p.kind)?.attachmentIds ?? [];
+  return !p.chosen || !!p.coming || p.ids.join() !== held.join();
+}
+
+/**
+ * Keeps all four papers as the form has them now. Written only when something changed, so
+ * opening it again does not make it younger. Throws when the phone cannot keep it.
+ */
+export function keepPaperCopies(
+  of: PaperCopiesOf,
+  returned: ReturnedPapers | undefined,
+  papers: readonly KeptPaper[]
+): void {
+  const write = (list: string, next: readonly KeptPaper[]) => {
+    // As it will be read back.
+    const after = parsePaperPagesCopy(JSON.stringify({ papers: next }))?.papers ?? [];
+    const before = readList(of, list)?.papers;
+    if (before && JSON.stringify(before) === JSON.stringify(after)) return;
+    writeList(of, list, { papers: after, savedAt: Date.now() });
+  };
+  const ofRequest = (p: KeptPaper) => !!returned?.papers.some((x) => x.kind === p.kind);
+  if (returned) write(returned.id, papers.filter((p) => ofRequest(p) && changedFrom(returned, p)));
+  write(OWN, [
+    // What the customer's list has of the request's papers is not on this form, and stays.
+    ...(readList(of, OWN)?.papers.filter(ofRequest) ?? []),
+    ...papers.filter((p) => !ofRequest(p) && (p.chosen || p.ids.length > 0 || p.coming)),
+  ]);
+}
+
+/**
+ * These papers are with the approvers now: nothing of them is unsent any more, whichever
+ * form he took it on. What he left out stays. A paper of the request on this form that he
+ * left out is ticked again, as its form opens: it was only not for now.
+ */
+export function dropSentPapers(
+  of: PaperCopiesOf,
+  returned: ReturnedPapers | undefined,
+  kinds: readonly CreditDocumentKind[]
+): void {
+  try {
+    for (const [list, { papers, savedAt }] of readLists(of)) {
+      const rest = papers.filter((p) => !kinds.includes(p.kind));
+      writeList(of, list, {
+        papers:
+          returned && list === returned.id
+            ? rest.map((p) => ({ ...p, chosen: true })).filter((p) => changedFrom(returned, p))
+            : rest,
+        savedAt,
+      });
+    }
+  } catch {
+    /* what has gone is put in order when the form opens again */
+  }
+}
+
+/** A sent-back request its sender clears, and every page that went with it. */
+export type ClearedPapers = PaperCopiesOf & { pages: readonly string[] };
+
+/** Of the customer's list, what did not go with that request: a paper that did, and got no answer, is the request's. */
+const notOf = (pages: readonly string[]) => (p: KeptPaper) => !p.ids.some((id) => pages.includes(id));
+
+/** The papers he has new pages of on this phone that stay when he clears the request. */
+export function papersThatStay({ pages, ...of }: ClearedPapers): CreditDocumentKind[] {
+  try {
+    const own = readList(of, OWN);
+    if (!own || deviceDraftExpired(own.savedAt)) return [];
+    return own.papers.filter((p) => p.ids.length > 0 && notOf(pages)(p)).map((p) => p.kind);
+  } catch {
+    return [];
+  }
+}
+
+/** He cleared that request: what this phone has of it goes. */
+export function clearPaperCopy(editId: string, { pages, ...of }: ClearedPapers): void {
+  try {
+    window.localStorage.removeItem(keyOf(of, editId));
+    const own = readList(of, OWN);
+    if (own) writeList(of, OWN, { ...own, papers: own.papers.filter(notOf(pages)) });
+  } catch {
+    /* a browser that refuses storage has nothing stored */
+  }
+}

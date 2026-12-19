@@ -205,9 +205,10 @@ export function ownOpenRequestMessage(
       return `Your changes sent${at} already arrived and are waiting for approval. Anything you changed since was not sent — send it once they are decided.`;
     const arrived = `Your ${kindPhrase(open)}, sent${at}, already arrived and is waiting for review.`;
     // A page or a paper added since the first try, or a paper sent from another tab, is
-    // not in it: "already arrived" alone read as if it were (review, 2026-12-19).
+    // not in it: "already arrived" alone read as if it were (review, 2026-12-19). And a
+    // page that missed it must not be sent alone later: it would replace the whole paper.
     return openKind === 'paper'
-      ? `${arrived} Any page or paper you added or changed since was NOT sent. Send it once that request is decided.`
+      ? `${arrived} Anything you added or changed since was NOT sent. Once that request is decided you can send another paper. To add a page to a paper you sent, take all its pages again.`
       : `${arrived} It must be decided before you can send another.`;
   }
   const waiting = openKind === 'update' ? 'are still waiting for approval' : 'is still waiting for review';

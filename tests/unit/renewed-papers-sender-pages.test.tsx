@@ -404,8 +404,8 @@ describe('Work, for a Manager who sent a paper himself', () => {
     h.waiting = [request({ id: 'e-wait', pendingRole: 'ACCOUNTANT' })];
     onPhone('nmwc:create:u-mgr:papers:c1:e-back', [
       { kind: 'TAX_CARD', chosen: true, ids: ['t-new'] },
-      { kind: 'VAT_CERT', chosen: true, ids: ['v-new'] },
     ]);
+    onPhone('nmwc:create:u-mgr:papers:c1:new', [{ kind: 'VAT_CERT', chosen: true, ids: ['v-new'] }]);
     await work();
     // Only the one that was sent back, beside its card and not inside its link.
     const button = screen.getByRole('button', { name: CLEAR });
@@ -414,13 +414,13 @@ describe('Work, for a Manager who sent a paper himself', () => {
     const asked = screen.getByRole('dialog');
     expect(asked.textContent).toContain('Clear this renewed paper?');
     expect(asked.textContent).toContain('the photos still on this request are removed');
+    expect(asked.textContent).toContain('Your photos of VAT registration certificate are not part of it');
     fireEvent.click(within(asked).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/work'), { timeout: 10_000 });
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
-    // His phone's copy of it went too; a page of a paper it did not wait for is not its own.
+    // What his phone had of it went too; another paper is not its own.
     expect(phoneKeys()).toEqual(['nmwc:create:u-mgr:papers:c1:new']);
     expect(window.localStorage.getItem(phoneKeys()[0]!)).toContain('v-new');
-    expect(window.localStorage.getItem(phoneKeys()[0]!)).not.toContain('t-new');
   });
 
   it('a salesman’s paper that waited over three days on him is named among his stale approvals', async () => {
@@ -497,9 +497,11 @@ describe('Needs correction', () => {
       request(sentBack({ id: 'e-back', attachmentChanges: TWO_PAPERS })),
       change(sentBack({ id: 'e-upd' })),
     ];
-    onPhone('nmwc:create:u-sales:papers:c1:e-back', [
-      { kind: 'ID_CARD', chosen: true, ids: ['i-new'] },
+    onPhone('nmwc:create:u-sales:papers:c1:e-back', [{ kind: 'ID_CARD', chosen: true, ids: ['i-new'] }]);
+    onPhone('nmwc:create:u-sales:papers:c1:new', [
       { kind: 'VAT_CERT', chosen: true, ids: ['v-new'] },
+      // Went with the request, and no answer came: the request's, not a new one.
+      { kind: 'TAX_CARD', chosen: true, ids: ['t1'] },
     ]);
     await rejected();
     const paper = card('Al Noor Trading');
@@ -522,6 +524,7 @@ describe('Needs correction', () => {
     fireEvent.click(clearPaper!);
     const ofPaper = screen.getByRole('dialog');
     expect(ofPaper.textContent).toContain('the photos still on this request are removed');
+    expect(ofPaper.textContent).toContain('Your photos of VAT registration certificate are not part of it');
     fireEvent.click(within(ofPaper).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/rejected'), {
       timeout: 10_000,
@@ -529,7 +532,7 @@ describe('Needs correction', () => {
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
     expect(phoneKeys()).toEqual(['nmwc:create:u-sales:papers:c1:new']);
     expect(window.localStorage.getItem(phoneKeys()[0]!)).toContain('v-new');
-    expect(window.localStorage.getItem(phoneKeys()[0]!)).not.toContain('i-new');
+    expect(window.localStorage.getItem(phoneKeys()[0]!)).not.toContain('TAX_CARD');
   });
 
   it('sent back at the first step: the Manager’s to the sender of a paper, the Supervisor’s as ever on a change', async () => {

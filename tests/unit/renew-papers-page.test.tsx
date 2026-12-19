@@ -515,12 +515,12 @@ describe('a paper that was sent back', () => {
     expect(screen.queryByText(/^Also sent back to you/)).toBeNull();
     // The photos go with it when he clears it, so it says so (ClearReturned `paper`).
     // And new photos of another paper, taken on this form, are not lost with it: for that it
-    // is told whose copy on the phone it is, and the papers the request waits for.
+    // is told whose lists on the phone these are, and which pages went with the request.
     expect(h.cleared).toEqual([
       {
         editId: 'e-back',
         then: '/customers/c1',
-        paper: { userId: 'u-sales', customerId: 'c1', kinds: ['ID_CARD', 'TAX_CARD'] },
+        paper: { userId: 'u-sales', customerId: 'c1', pages: ['i1', 'i2', 't1'] },
         form: '/customers/c1/renew-papers',
       },
     ]);
@@ -582,8 +582,8 @@ describe('a paper that was sent back', () => {
   it('a plain visit says why but starts empty, and says what a send from it removes: the pages of that paper, never of the others', async () => {
     await open();
     expect(screen.getByText(/^Sent back to you by Manager Muna/)).toBeTruthy();
-    expect(screen.getByText(/The form below starts empty\./).textContent).toBe(
-      'The form below starts empty. If you send one of these papers from it, the pages you sent of that paper before are removed. The others stay on your list, with their pages.'
+    expect(screen.getByText(/The pages you sent are not in the form below\./).textContent).toBe(
+      'The pages you sent are not in the form below. If you send one of these papers from it, the pages you sent of that paper before are removed. The others stay on your list, with their pages.'
     );
     expect(link('Use the pages I sent')).toBe('/customers/c1/renew-papers?returned=e-back');
     expect(theForm()).toBeTruthy();
@@ -593,8 +593,8 @@ describe('a paper that was sent back', () => {
 
     h.toSend = { 'e-back': ['TAX_CARD'] };
     await open();
-    expect(screen.getByText(/The form below starts empty\./).textContent).toBe(
-      'The form below starts empty. If you send this paper from it, the pages you sent before are removed.'
+    expect(screen.getByText(/The pages you sent are not in the form below\./).textContent).toBe(
+      'The pages you sent are not in the form below. If you send this paper from it, the pages you sent before are removed.'
     );
   });
 
@@ -689,7 +689,7 @@ describe('a paper that was sent back', () => {
         )
       ).toBeTruthy();
       expect(screen.queryByRole('link', { name: 'Use the pages I sent' })).toBeNull();
-      expect(screen.queryByText(/The form below starts empty/)).toBeNull();
+      expect(screen.queryByText(/are not in the form below/)).toBeNull();
       // Nothing is left to delete.
       expect(screen.queryByText(THEN_DELETED)).toBeNull();
       expect(pagesOf(ID)).toEqual(returned ? ['empty'] : []);
@@ -775,7 +775,7 @@ describe('the pages his phone kept', () => {
   const slots = () => screen.queryAllByTestId('slot').map((s) => s.textContent);
   const NEW = 'nmwc:create:u-sales:papers:c1:new';
 
-  it('are put back on his form for this customer, and only the ones he has not sent for it', async () => {
+  it('are put back on his form for this customer, and no paper that has gone with a request of his', async () => {
     h.edits = [
       // Approved since: i1 and i2 went with it.
       request({
@@ -797,8 +797,10 @@ describe('the pages his phone kept', () => {
       { kind: 'TAX_CARD', chosen: true, ids: ['t1'] },
     ]);
     await open();
-    expect(slots()).toEqual(['i3', 'empty', 't1', 'empty']);
-    expect(screen.getByText(/^Restored 2 pages .* 2 more were sent since and are not here\./)).toBeTruthy();
+    // i3 was taken after the ID card had gone. Alone it would replace the whole card.
+    expect(slots()).toEqual(['t1', 'empty']);
+    expect(screen.getByText(/^Restored 1 page you had added on this phone/)).toBeTruthy();
+    expect(screen.getByText(/^Not sent, and not in the form: 1 page of Owner's ID card\./)).toBeTruthy();
   });
 
   it('for the request he corrects: its own pages while it holds them, and what he added', async () => {
@@ -814,9 +816,15 @@ describe('the pages his phone kept', () => {
     // i2 was removed from the request since, so it cannot be sent.
     expect(slots()).toEqual(['i1', 'i3', 'empty', 't1', 'empty']);
     cleanup();
-    // The empty form is another one: what he added there is not mixed in.
+    // The empty form is another one: what he took for the request is not mixed in.
     await open();
     expect(slots()).toEqual([]);
+    cleanup();
+    // The tax card was sent again since: it is not asked for a second time.
+    h.toSend = { 'e-back': ['ID_CARD'] };
+    await open('e-back');
+    expect(slots()).toEqual(['i1', 'i3', 'empty']);
+    expect((screen.getByRole('checkbox', { name: `Renew ${TAX}` }) as HTMLInputElement).checked).toBe(false);
   });
 
   it('are his: another user of the phone does not get them', async () => {

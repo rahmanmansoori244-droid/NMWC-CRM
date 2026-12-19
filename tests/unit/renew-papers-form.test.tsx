@@ -15,8 +15,8 @@
  *   - A photo that did not go up holds Submit: sent without it, the paper would pass
  *     for a whole one.
  *   - The pages are kept on the phone until they are sent (ids only), so Back, a reload
- *     or a dropped tab does not cost him the photos. A page he has sent since is not put
- *     back as unsent work.
+ *     or a dropped tab does not cost him the photos. Which list they are in, and what is not
+ *     put back, is lib/paper-copies.ts (paper-copies.test.ts); here, what he sees of it.
  *
  * The camera slot is mocked (tests/unit/photo-*.test.tsx hold it); which of the
  * four a customer has, and which pages he has sent, is the page's
@@ -48,7 +48,13 @@ vi.mock('@/lib/submit-client', async (importOriginal) => ({
 vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({
   PhotoCaptureSlot: (p: Slot) => {
     h.slots.push(p);
-    return <span data-testid="slot">{p.initial?.attachmentId ?? 'empty'}</span>;
+    return (
+      <span data-testid="slot">
+        {p.initial?.attachmentId ?? 'empty'}
+        {/* The phone's camera, as the real slot opens it. */}
+        <input type="file" />
+      </span>
+    );
   },
 }));
 vi.mock('next/link', () => ({
@@ -67,11 +73,13 @@ import {
   clearDeviceDrafts,
   countDeviceDrafts,
 } from '@/lib/device-drafts';
+import type { CreditDocumentKind } from '@/lib/credit-documents';
 import {
   LEAVE_FORM_LOST_QUESTION,
   LEAVE_FORM_QUESTION,
   NO_PULL_REFRESH_CLASS,
 } from '@/lib/leave-guard';
+import type { SentPaperRequest } from '@/lib/paper-copies';
 import { FIX_FIELDS_MESSAGE, PHOTO_UPLOADING_MESSAGE, UNCONFIRMED_MESSAGE } from '@/lib/submission';
 
 const SLOW = { timeout: 10_000 };
@@ -104,10 +112,23 @@ const props = (over: Partial<Props> = {}): Props => ({
   customerId: 'c1',
   onFile: [],
   byManager: false,
-  sentPages: [],
+  requests: [],
   ...over,
 });
 const open = (over: Partial<Props> = {}) => render(<RenewPapersForm {...props(over)} />);
+/** A request he has sent for this customer: its pages, and the papers of it that wait for him. */
+const went = (
+  id: string,
+  pages: Partial<Record<CreditDocumentKind, string[]>>,
+  waitsFor: CreditDocumentKind[] = []
+): SentPaperRequest => ({
+  id,
+  papers: Object.entries(pages).map(([kind, attachmentIds]) => ({
+    kind: kind as CreditDocumentKind,
+    attachmentIds,
+  })),
+  waitsFor,
+});
 
 /** One paper's own part of the form. */
 const paper = (name: string) => within(screen.getByRole('region', { name }));
@@ -234,6 +255,10 @@ describe('a replacement', () => {
   });
 });
 
+/** Under a paper he closed again, with pages of it taken here. */
+const KEPT =
+  'It will not be sent now. The new pages you took of it stay on this phone for 7 days.';
+
 describe('several papers at once', () => {
   it('go in one request, in the papers’ own order', async () => {
     h.post.mockResolvedValue(landed());
@@ -276,7 +301,7 @@ describe('several papers at once', () => {
     take('TAX_CARD', 't1');
     choose(ID);
     expect(pagesOf(ID)).toEqual([]);
-    expect(paper(ID).getByText('The pages you took of it will not be sent.')).toBeTruthy();
+    expect(paper(ID).getByText(KEPT)).toBeTruthy();
     choose(ID);
     expect(pagesOf(ID)).toEqual(['i1', 'empty']);
     choose(ID);
@@ -371,12 +396,20 @@ describe('a request that was sent back', () => {
     choose(VAT);
     take('VAT_CERT', 'v1');
     choose(VAT);
-    expect(paper(VAT).getByText('The pages you took of it will not be sent.')).toBeTruthy();
+    expect(paper(VAT).getByText(KEPT)).toBeTruthy();
     expect(paper(MEMBERSHIP).queryByText(/will not be sent/)).toBeNull();
     // Chosen again, its pages are there again and nothing is said.
     choose(ID);
     expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
     expect(paper(ID).queryByText(/will not be sent/)).toBeNull();
+    // With a page he took again here: that one is on the phone, not on the request.
+    act(() => pageSlot('i2').onChange!({ attachmentId: 'i2-again' }));
+    choose(ID);
+    expect(
+      paper(ID).getByText(
+        `${STAYS} The new pages you took of it stay on this phone for 7 days.`
+      )
+    ).toBeTruthy();
   });
 });
 
@@ -676,7 +709,7 @@ describe('leaving, and the phone', () => {
 
 describe('a photo that did not go up', () => {
   const HOLDS = (names: string) =>
-    `A photo did not go up: ${names}. In the red box, send it again, take another, or leave it out.`;
+    `A photo did not go up: ${names}. In the red box, send it again, take another, or go on without it.`;
   const unsent = (kind: string, now: boolean) => act(() => emptySlot(kind).onUnsentChange!(now));
 
   it('holds Submit and says which paper: sent without it, the paper would pass for a whole one', () => {
@@ -751,6 +784,18 @@ describe('the pages on the phone', () => {
     ],
   };
   const note = () => screen.queryByText(/^(Restored|Photos taken)/)?.textContent ?? null;
+  const leftNote = () => screen.queryByText(/^Not sent, and not in the form/)?.textContent ?? null;
+  /** Opens the phone's camera for a paper's empty slot; the file box it opened for. */
+  const camera = (name: string) => {
+    const box = paper(name).getAllByTestId('slot').at(-1)!.querySelector('input')!;
+    fireEvent.click(box);
+    return box;
+  };
+  /** `back` as a request that waits for both its papers. */
+  const waiting = went('e-back', { ID_CARD: ['i1', 'i2'], TAX_CARD: ['t1'] }, [
+    'ID_CARD',
+    'TAX_CARD',
+  ]);
 
   it('each page is kept the moment it is taken, as an id, and is there again after Back', async () => {
     h.post.mockResolvedValue(landed());
@@ -805,7 +850,7 @@ describe('the pages on the phone', () => {
     open();
     expect(box(VAT).checked).toBe(true);
     expect(box(TAX).checked).toBe(false);
-    expect(paper(TAX).getByText('The pages you took of it will not be sent.')).toBeTruthy();
+    expect(paper(TAX).getByText(KEPT)).toBeTruthy();
     choose(TAX);
     expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
   });
@@ -820,32 +865,195 @@ describe('the pages on the phone', () => {
     expect(window.localStorage.length).toBe(0);
   });
 
-  it('a page he has sent since is not put back; the ones he has not are', () => {
+  it('a paper that has gone since is not unsent work; one that has not is', () => {
     // Sent without an answer, then the phone was put away: it had arrived, and was decided.
     put(NEW, [
       { kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2'] },
       { kind: 'TAX_CARD', chosen: true, ids: ['t1'] },
     ]);
-    open({ sentPages: ['x9', 'i1', 'i2'] });
+    const first = open({ requests: [went('e-old', { ID_CARD: ['i1', 'i2'] })] });
     expect(note()).toBe(
-      'Restored 1 page you had added on this phone (saved 2 hours ago). 2 more were sent since and are not here. Check the papers, then submit.'
+      'Restored 1 page you had added on this phone (saved 2 hours ago). Check the papers, then submit.'
     );
-    expect(pagesOf(ID)).toEqual(['empty']);
-    expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
-    expect(screen.getByText(`Add at least one page of: ${ID}.`)).toBeTruthy();
-  });
-
-  it('all of them sent since: the form opens as on any day, and the list is gone from the phone', () => {
-    put(NEW, [{ kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2'] }]);
-    open({ sentPages: ['i1', 'i2'] });
-    expect(note()).toBeNull();
+    expect(leftNote()).toBeNull();
+    // Not ticked: "Add at least one page" would have him replace the paper that just went.
     expect(box(ID).checked).toBe(false);
+    expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+    expect(submitButton().disabled).toBe(false);
+    first.unmount();
+    // That one too: the form opens as on any day, and the list is gone from the phone.
+    open({ requests: [went('e-old', { ID_CARD: ['i1', 'i2'] }), went('e-2', { TAX_CARD: ['t1'] })] });
+    expect(note()).toBeNull();
+    expect([ID, TAX].map((name) => box(name).checked)).toEqual([false, false]);
     expect(window.localStorage.length).toBe(0);
   });
 
+  it('a page he took for it after it had gone is no paper: alone it would replace the whole one', () => {
+    put(NEW, [{ kind: 'VAT_CERT', chosen: true, ids: ['v1', 'v2', 'v3'] }]);
+    const first = open({ requests: [went('e-old', { VAT_CERT: ['v1', 'v2'] })] });
+    expect(note()).toBeNull();
+    expect(leftNote()).toBe(
+      'Not sent, and not in the form: 1 page of VAT registration certificate. The paper was sent or cleared without it. A paper is always sent whole: to send it again, take all its pages.'
+    );
+    expect(box(VAT).checked).toBe(false);
+    expect(screen.getByText('Choose the paper to renew.')).toBeTruthy();
+    first.unmount();
+    put(NEW, [
+      { kind: 'VAT_CERT', chosen: true, ids: ['v1', 'v3', 'v4'] },
+      { kind: 'TAX_CARD', chosen: true, ids: ['t1', 't2'] },
+    ]);
+    open({ requests: [went('e-old', { VAT_CERT: ['v1'], TAX_CARD: ['t1'] })] });
+    expect(leftNote()).toContain(
+      ': 2 pages of VAT registration certificate, 1 page of Tax card. The paper was sent or cleared without them.'
+    );
+  });
+
+  it('photos of another paper, taken while he corrects one, are there however that one ends', () => {
+    const first = open({ returned, requests: [waiting] });
+    choose(VAT);
+    take('VAT_CERT', 'v1');
+    take('VAT_CERT', 'v2');
+    first.unmount();
+    // Sent from the empty form, cleared on his other phone, or a Clear whose answer was lost.
+    open({ requests: [went('e-back', { ID_CARD: ['i1', 'i2'], TAX_CARD: ['t1'] })] });
+    expect(note()).toBe(
+      'Restored 2 pages you had added on this phone (saved just now). Check the papers, then submit.'
+    );
+    expect(pagesOf(VAT)).toEqual(['v1', 'v2', 'empty']);
+    expect(submitButton().disabled).toBe(false);
+  });
+
+  it('what he left out of a request stays when the others have gone', async () => {
+    h.post.mockResolvedValue(landed());
+    const first = open({ returned, requests: [waiting] });
+    act(() => pageSlot('i1').onChange!({ attachmentId: 'i1-again' }));
+    choose(ID);
+    choose(VAT);
+    take('VAT_CERT', 'v1');
+    choose(VAT);
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalled(), SLOW);
+    expect(bodies()[0]!.papers).toEqual([{ kind: 'TAX_CARD', attachmentIds: ['t1'] }]);
+    first.unmount();
+
+    // The request waits for the ID card still, and the page he took again is there: the
+    // one that was refused does not stand in its place with Submit open.
+    open({
+      returned: { id: 'e-back', papers: [returned.papers[0]!] },
+      requests: [
+        went('e-back', { ID_CARD: ['i1', 'i2'], TAX_CARD: ['t1'] }, ['ID_CARD']),
+        went('e-new', { TAX_CARD: ['t1'] }),
+      ],
+    });
+    expect(pagesOf(ID)).toEqual(['i1-again', 'i2', 'empty']);
+    expect(box(ID).checked).toBe(true);
+    expect(box(VAT).checked).toBe(false);
+    expect(paper(VAT).getByText(KEPT)).toBeTruthy();
+    expect(box(TAX).checked).toBe(false);
+  });
+
+  it('new pages of a paper that are on another form: said, with the way to them', () => {
+    put(NEW, [{ kind: 'ID_CARD', chosen: true, ids: ['n1', 'n2'] }]);
+    const first = open({ returned, requests: [waiting] });
+    expect(note()).toBeNull();
+    expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
+    expect(paper(ID).getByText(/^You also took/).textContent).toBe(
+      'You also took 2 pages of this paper that are not here. If you send the paper from here, they are removed. Show them'
+    );
+    expect(paper(ID).getByRole('link', { name: 'Show them' }).getAttribute('href')).toBe(
+      '/customers/c1/renew-papers'
+    );
+    expect(paper(TAX).queryByText(/^You also took/)).toBeNull();
+    first.unmount();
+    const second = open({ requests: [waiting] });
+    expect(pagesOf(ID)).toEqual(['n1', 'n2', 'empty']);
+    expect(screen.queryByText(/^You also took/)).toBeNull();
+    second.unmount();
+
+    // And the other way round: taken on the request's form, then he opens the empty one.
+    window.localStorage.clear();
+    const third = open({ returned, requests: [waiting] });
+    act(() => pageSlot('i1').onChange!({ attachmentId: 'i1-again' }));
+    third.unmount();
+    open({ requests: [waiting] });
+    expect(note()).toBeNull();
+    expect(paper(ID).getByText(/^You also took/).textContent).toBe(
+      'You also took 1 page of this paper that is not here. If you send the paper from here, it is removed. Show it'
+    );
+    expect(paper(ID).getByRole('link', { name: 'Show it' }).getAttribute('href')).toBe(
+      '/customers/c1/renew-papers?returned=e-back'
+    );
+  });
+
+  // Android drops the page behind the camera, and the photo with it.
+  it('a photo that was on its way when the page went is said when it opens again', () => {
+    const LOST =
+      'The last photo you took of Tax card did not get on. If a page is missing, take it again.';
+    const lost = () => screen.queryByText(/^The last photo you took/)?.textContent ?? null;
+    const ways: Array<() => void> = [
+      () => camera(TAX),
+      () => act(() => emptySlot('TAX_CARD').onBusyChange!(true)),
+      () => act(() => emptySlot('TAX_CARD').onUnsentChange!(true)),
+    ];
+    for (const onItsWay of ways) {
+      const first = open();
+      choose(TAX);
+      take('TAX_CARD', 't1');
+      onItsWay();
+      // Here he still sees for himself.
+      expect(lost()).toBeNull();
+      first.unmount();
+
+      const second = open();
+      expect(lost()).toBe(LOST);
+      expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+      // He says if the paper is whole without it.
+      expect(submitButton().disabled).toBe(false);
+      second.unmount();
+      // Until a photo of it gets on.
+      const third = open();
+      expect(lost()).toBe(LOST);
+      fireEvent(camera(TAX), new Event('cancel', { bubbles: true }));
+      expect(lost()).toBe(LOST);
+      take('TAX_CARD', 't2');
+      expect(lost()).toBeNull();
+      third.unmount();
+      const fourth = open();
+      expect(lost()).toBeNull();
+      fourth.unmount();
+      window.localStorage.clear();
+    }
+  });
+
+  it('on a request that was sent back, above all: the refused page stands there again', () => {
+    const first = open({ returned, requests: [waiting] });
+    fireEvent.click(screen.getAllByTestId('slot')[0]!.querySelector('input')!);
+    first.unmount();
+    open({ returned, requests: [waiting] });
+    expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
+    expect(screen.getByText(/^The last photo you took of Owner's ID card did not get on\./)).toBeTruthy();
+  });
+
+  it('the camera closed without a photo, or a photo left out: nothing is missing', () => {
+    const first = open();
+    choose(TAX);
+    take('TAX_CARD', 't1');
+    const box = camera(TAX);
+    expect(stored(NEW)!.papers).toEqual([
+      { kind: 'TAX_CARD', chosen: true, ids: ['t1'], coming: true },
+    ]);
+    fireEvent(box, new Event('cancel', { bubbles: true }));
+    expect(stored(NEW)!.papers).toEqual([{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    camera(TAX);
+    act(() => emptySlot('TAX_CARD').onUnsentChange!(true));
+    act(() => emptySlot('TAX_CARD').onUnsentChange!(false));
+    expect(stored(NEW)!.papers).toEqual([{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    first.unmount();
+  });
+
   it('a sent-back request: what he added, took off and left out is as he left it', () => {
-    const sentPages = ['i1', 'i2', 't1'];
-    const first = open({ returned, sentPages });
+    const requests = [waiting];
+    const first = open({ returned, requests });
     // As it opened: nothing of his own to keep yet.
     expect(window.localStorage.length).toBe(0);
     act(() => pageSlot('i2').onChange!(null));
@@ -854,7 +1062,7 @@ describe('the pages on the phone', () => {
     first.unmount();
     expect(window.localStorage.getItem(NEW)).toBeNull();
 
-    const second = open({ returned, sentPages });
+    const second = open({ returned, requests });
     expect(note()).toBe(
       'Restored 1 page you had added on this phone (saved just now). Check the papers, then submit.'
     );
@@ -864,28 +1072,27 @@ describe('the pages on the phone', () => {
 
     // The request no longer holds its own page (deleted after 30 days): it is not shown as
     // one that can be sent, though his phone still lists it.
-    open({ returned: { id: 'e-back', papers: [{ kind: 'ID_CARD', attachmentIds: [] }] }, sentPages });
+    open({
+      returned: { id: 'e-back', papers: [{ kind: 'ID_CARD', attachmentIds: [] }, returned.papers[1]!] },
+      requests,
+    });
     expect(pagesOf(ID)).toEqual(['i3', 'empty']);
     expect(note()).toContain('Restored 1 page');
   });
 
   it('only a page he took off is said in its own words', () => {
-    const sentPages = ['i1', 'i2', 't1'];
-    put(BACK, [
-      { kind: 'ID_CARD', chosen: true, ids: ['i1'] },
-      { kind: 'TAX_CARD', chosen: true, ids: ['t1'] },
-    ]);
-    open({ returned, sentPages });
+    put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['i1'] }]);
+    open({ returned, requests: [waiting] });
     expect(note()).toBe(
       'Restored the papers as you left them on this phone (saved 2 hours ago). Check the papers, then submit.'
     );
     expect(pagesOf(ID)).toEqual(['i1', 'empty']);
   });
 
-  it('each customer, each request and each user has a list of its own', () => {
+  it('each customer and each user has lists of its own', () => {
     put(NEW, [{ kind: 'TAX_CARD', chosen: true, ids: ['mine'] }]);
     put('nmwc:create:u2:papers:c1:new', [{ kind: 'VAT_CERT', chosen: true, ids: ['theirs'] }]);
-    for (const other of [{ customerId: 'c2' }, { returned }, { sessionUserId: 'u3' }]) {
+    for (const other of [{ customerId: 'c2' }, { sessionUserId: 'u3' }]) {
       const view = open(other);
       expect(note()).toBeNull();
       expect(screen.queryByText(/mine|theirs/)).toBeNull();
@@ -918,6 +1125,13 @@ describe('the pages on the phone', () => {
       'Photos taken on this phone 8 days ago were removed: unsent work is kept on the phone for 7 days. Take them again.'
     );
     expect(box(TAX).checked).toBe(false);
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('eight days after he only ticked a paper there is no photo to speak of', () => {
+    put(NEW, [{ kind: 'TAX_CARD', chosen: true, ids: [] }], Date.now() - 8 * 24 * HOUR);
+    open();
+    expect(note()).toBeNull();
     expect(window.localStorage.length).toBe(0);
   });
 
@@ -954,48 +1168,62 @@ describe('the pages on the phone', () => {
     expect(window.localStorage.length).toBe(0);
   });
 
-  it('cleared on this page: its list goes, and is not written back; another request cleared changes nothing', () => {
-    open({ returned });
-    take('ID_CARD', 'i3');
-    act(() => announceRequestClosed('e-other'));
-    expect(stored(BACK)).not.toBeNull();
-    act(() => announceRequestClosed('e-back'));
-    expect(stored(BACK)).toBeNull();
-    take('ID_CARD', 'i4');
-    expect(stored(BACK)).toBeNull();
-  });
-
-  it('cleared beside it, with new photos of another paper on it: the empty form has those, and nothing of the request', async () => {
-    h.clear.mockResolvedValue({ ok: true, data: { editId: 'e-back' } });
-    const view = render(
+  /** The form with "Nothing to send again" of the request above it, as the page has them. */
+  const withClear = () =>
+    render(
       <>
         <ClearReturned
           editId="e-back"
           then="/customers/c1"
-          paper={{ userId: 'u1', customerId: 'c1', kinds: ['ID_CARD', 'TAX_CARD'] }}
+          paper={{ userId: 'u1', customerId: 'c1', pages: ['i1', 'i2', 't1'] }}
           form="/customers/c1/renew-papers"
         />
-        <RenewPapersForm {...props({ returned })} />
+        <RenewPapersForm {...props({ returned, requests: [waiting] })} />
       </>
     );
+  const clearIt = () =>
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Nothing to send again — clear this' })
+    );
+  const confirmClear = () =>
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear it' }));
+
+  it('another request closed elsewhere on the page changes nothing here', () => {
+    open({ returned, requests: [waiting] });
+    act(() => announceRequestClosed('e-other'));
     take('ID_CARD', 'i3');
+    expect(stored(BACK)).not.toBeNull();
+  });
+
+  it('cleared beside it: what he took for it goes, his photos of another paper stay, and he is told both', async () => {
+    h.clear.mockResolvedValue({ ok: true, data: { editId: 'e-back' } });
+    const view = withClear();
+    take('ID_CARD', 'i3');
+    clearIt();
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'the photos still on this request are removed, with the new ones you took for it on this phone.'
+    );
+    expect(screen.getByRole('dialog').textContent).not.toContain('are not part of it');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     choose(VAT);
     take('VAT_CERT', 'v1');
     take('VAT_CERT', 'v2');
-    fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
-    fireEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear it' })
+    clearIt();
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'Your photos of VAT registration certificate are not part of it: they stay on this phone for 7 days, under Renew credit papers of this customer.'
     );
+    confirmClear();
     await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1/renew-papers'), SLOW);
     // Still on screen until the page has gone: it writes nothing back.
-    take('VAT_CERT', 'v3');
+    take('ID_CARD', 'i4');
     expect(stored(BACK)).toBeNull();
     view.unmount();
 
-    open({ sentPages: ['i1', 'i2', 't1'] });
+    open({ requests: [went('e-back', { ID_CARD: ['i1', 'i2'], TAX_CARD: ['t1'] })] });
     expect(note()).toBe(
       'Restored 2 pages you had added on this phone (saved just now). Check the papers, then submit.'
     );
+    expect(leftNote()).toBeNull();
     expect([ID, MEMBERSHIP, VAT, TAX].map((name) => box(name).checked)).toEqual([
       false,
       false,
@@ -1004,6 +1232,29 @@ describe('the pages on the phone', () => {
     ]);
     expect(pagesOf(VAT)).toEqual(['v1', 'v2', 'empty']);
     expect(submitButton().disabled).toBe(false);
+  });
+
+  it('Clear waits for a photo that is going up or did not get on: the page it leaves would lose it', () => {
+    const view = withClear();
+    // Said over the button, not only beside Submit below.
+    const why = () => view.container.querySelector('p[role="alert"]')?.textContent ?? null;
+    choose(VAT);
+    act(() => emptySlot('VAT_CERT').onBusyChange!(true));
+    clearIt();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(why()).toBe(PHOTO_UPLOADING_MESSAGE);
+    act(() => {
+      emptySlot('VAT_CERT').onUnsentChange!(true);
+      emptySlot('VAT_CERT').onBusyChange!(false);
+    });
+    clearIt();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(why()).toMatch(/^A photo did not go up: VAT registration certificate\./);
+    act(() => emptySlot('VAT_CERT').onUnsentChange!(false));
+    clearIt();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(why()).toBeNull();
+    expect(h.clear).not.toHaveBeenCalled();
   });
 
   it('what cannot be read, or asks for more than a paper may have, does no harm', () => {

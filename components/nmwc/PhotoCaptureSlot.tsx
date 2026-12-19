@@ -588,9 +588,9 @@ export function PhotoCaptureSlot({
    */
   onBusyChange?: (busy: boolean) => void;
   /**
-   * true when the slot comes to show a photo that did not get on (its upload failed, or
-   * this phone could not read it), then exactly one false when that ends: sent, another
-   * one taken, left out, or the slot gone and the photo with it. Asked for by the form
+   * true when the slot comes to show a photo that did not get on (its upload failed, this
+   * phone could not read it, or it is no image), then exactly one false when that ends: sent,
+   * another one taken, left out, or the slot gone and the photo with it. Asked for by the form
    * whose pages take the place of every page on file (renew-papers/RenewPapersForm.tsx):
    * sent one page short, the paper would look whole. Where it is asked for, the slot
    * also offers to leave that photo out, or the form could never go without it. Not with
@@ -758,6 +758,8 @@ export function PhotoCaptureSlot({
     setRemoveRefused(null);
     if (!file.type.startsWith('image/')) {
       setError('That file is not an image.');
+      // Where the form asks (onUnsentChange): what he picked for this page did not get on.
+      if (onUnsentChange) setProgress('error');
       return;
     }
     setProgress('compressing');
@@ -777,14 +779,16 @@ export function PhotoCaptureSlot({
       // hash's own words mean nothing to him. A photo kept from an earlier
       // failed upload goes, or Retry upload would send that one, not this.
       // On a Retake the photo on the slot is still attached and counted: the
-      // slot stays done and says so, not red as if it had lost it.
+      // slot stays done and says so, not red as if it had lost it. Where the form
+      // asks for a photo that did not get on, it is one: Submit stood open over the
+      // page he had just tried to replace (onUnsentChange; second review, 2026-12-19).
       const said =
         (e as Error).message === HEIC_PHOTO_MESSAGE ? HEIC_PHOTO_MESSAGE : PHOTO_UNREADABLE_MESSAGE;
       setError(photo ? `${said} ${PHOTO_KEPT_NOTE}` : said);
       unanswered.current = null;
       setRetainedBlob(null);
       setRetainedHash(null);
-      setProgress(photo ? 'done' : 'error');
+      setProgress(photo && !onUnsentChange ? 'done' : 'error');
       return;
     }
     // B-08: retain so a final-failure "Retry upload" works without re-photographing.

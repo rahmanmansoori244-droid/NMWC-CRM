@@ -18,17 +18,18 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { canEditCustomer, loadScope } from '@/lib/access';
 import { renewedPaperStepName } from '@/lib/approval-chains';
-import { CREDIT_DOCUMENT_KINDS } from '@/lib/credit-documents';
+import { CREDIT_DOCUMENT_KINDS, type CreditDocumentKind } from '@/lib/credit-documents';
 import { fieldLabel } from '@/lib/edit-values';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
 import { collectMissingMandatory } from '@/lib/mandatory-gate';
 import {
   RENEWED_PAPER_NOT_CREDIT_MESSAGE,
+  pagesSentWith,
   readRenewedPapers,
-  renewedPaperIds,
   type RenewedPaper,
 } from '@/lib/renewed-papers';
 import { renewedPaperPages, renewedPaperWhere } from '@/lib/renewed-papers-db';
+import type { SentPaperRequest } from '@/lib/paper-copies';
 import { DECISION_TRAIL, sentBackTrail } from '@/lib/request-reasons';
 import { RETENTION_RULES, retentionCutoff } from '@/lib/retention-rules';
 import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
@@ -55,16 +56,21 @@ const BANNER_LINK =
 const PAGES_KEPT = RETENTION_RULES['photo-detached-30d'];
 
 /**
- * Every page of a renewed paper he has ever sent for this customer, whatever became of
- * it, from the requests themselves: the form does not put one back as unsent work from
- * what his phone still lists. The ones he sent, and not the ones he has yet to send:
- * Back shows this page as it was first loaded, and a list of unsent pages from then
- * would miss every one he took since.
+ * Every renewed-papers request he has ever sent for this customer, whatever became of it:
+ * its pages, and which of its papers still wait for him. The form does not put a page of
+ * one back as unsent work from what his phone still lists. The ones he sent, and not the
+ * ones he has yet to send: Back shows this page as it was first loaded, and a list of
+ * unsent pages from then would miss every one he took since.
  */
-async function pagesSent(userId: string, customerId: string): Promise<string[]> {
+async function requestsSent(
+  userId: string,
+  customerId: string,
+  toSend: ReadonlyMap<string, CreditDocumentKind[]>
+): Promise<SentPaperRequest[]> {
   const requests = await prisma.customerEdit.findMany({
     where: { customerId, submittedById: userId, ...renewedPaperWhere },
     select: {
+      id: true,
       process: true,
       target: true,
       branchId: true,
@@ -75,7 +81,9 @@ async function pagesSent(userId: string, customerId: string): Promise<string[]> 
   });
   return requests.flatMap((e) => {
     const read = readRenewedPapers(e);
-    return read.state === 'papers' ? renewedPaperIds(read.papers) : [];
+    return read.state === 'papers'
+      ? [{ id: e.id, papers: read.papers, waitsFor: toSend.get(e.id) ?? [] }]
+      : [];
   });
 }
 
@@ -295,7 +303,7 @@ export default async function RenewPapersPage({
           {canSend && !fillIn && keptPages > 0 && (
             <>
               <p className="mt-1">
-                The form below starts empty.{' '}
+                The pages you sent are not in the form below.{' '}
                 {sentPapers.length > 1
                   ? 'If you send one of these papers from it, the pages you sent of that paper before are removed. The others stay on your list, with their pages.'
                   : 'If you send this paper from it, the pages you sent before are removed.'}
@@ -318,7 +326,7 @@ export default async function RenewPapersPage({
             <ClearReturned
               editId={returned.id}
               then={`/customers/${customer.id}`}
-              paper={{ userId, customerId: customer.id, kinds: toSend.get(returned.id) ?? [] }}
+              paper={{ userId, customerId: customer.id, pages: pagesSentWith(returned) }}
               form={canSend ? `/customers/${customer.id}/renew-papers` : undefined}
             />
           </div>
@@ -372,7 +380,7 @@ export default async function RenewPapersPage({
           customerId={customer.id}
           onFile={CREDIT_DOCUMENT_KINDS.filter((kind) => filed.some((a) => a.kind === kind))}
           byManager={!isSalesman}
-          sentPages={await pagesSent(userId, customer.id)}
+          requests={await requestsSent(userId, customer.id, toSend)}
           returned={fillIn ? { id: returned.id, papers: kept } : undefined}
         />
       ) : (

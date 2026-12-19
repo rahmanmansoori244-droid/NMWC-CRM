@@ -14,7 +14,7 @@ import { StatusBadge } from '@/components/nmwc/StatusBadge';
 import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
 import { managerQueueWhere, SUPERVISOR_STEP_OR } from '@/lib/manager-queue';
 import { accountantQueueWhere } from '@/lib/accountant-queue';
-import { carriesRenewedPaper, type RenewedPaperEdit } from '@/lib/renewed-papers';
+import { carriesRenewedPaper, pagesSentWith, type RenewedPaperEdit } from '@/lib/renewed-papers';
 import { renewedPaperWhere } from '@/lib/renewed-papers-db';
 import { stepName } from '@/lib/approval-chains';
 import { omanDateTime } from '@/lib/tz';
@@ -23,7 +23,7 @@ import { stalledDailyLoadItem, stalledDailyLoadWhere } from '@/lib/temix-daily-a
 import { loadPilotWaiting } from '@/lib/temix-daily-check-load';
 import { paperWaitsFor, papersOf, stillToSendWords } from '../customers/[id]/renew-papers/words';
 import { ClearReturned } from '../rejected/ClearReturned';
-import type { ClearedPapers } from '@/lib/device-drafts';
+import type { ClearedPapers } from '@/lib/paper-copies';
 
 export const metadata = { title: 'Work items · NMWC' };
 
@@ -357,7 +357,7 @@ export default async function WorkPage() {
     items = [
       ...returnedPapers.map((e) => ({
         ...returnedPaperItem(e, toSend),
-        clears: { userId, customerId: e.customerId ?? '', kinds: toSend.get(e.id) ?? [] },
+        clears: { userId, customerId: e.customerId ?? '', pages: pagesSentWith(e) },
       })),
       ...stale.map((e) => ({
         id: e.id,

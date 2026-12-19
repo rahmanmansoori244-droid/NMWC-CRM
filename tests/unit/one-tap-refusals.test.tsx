@@ -61,7 +61,7 @@ describe('a refused one-tap decision is read out', () => {
 
   // A renewed credit paper is cleared beside the form that corrects it, which keeps a
   // list of its pages on the phone until this says the request is closed.
-  const paper = { userId: 'u1', customerId: 'c1', kinds: ['TAX_CARD'] as const };
+  const paper = { userId: 'u1', customerId: 'c1', pages: ['t1'] };
   it('a cleared one is announced before the page leaves; a refused one is not', async () => {
     const closed: string[] = [];
     const off = onRequestClosed('e1', () => closed.push(`e1, ${vi.mocked(hardReplace).mock.calls.length} loads`));
@@ -82,35 +82,45 @@ describe('a refused one-tap decision is read out', () => {
     off();
   });
 
-  it('new photos of another paper are not lost with it: he goes on with them, where the page has the form', async () => {
+  it('new photos of another paper stay: he is told before, and goes on with them where the page has the form', async () => {
     const own = paperPagesDraftKey('u1', 'c1', 'e1');
     const empty = paperPagesDraftKey('u1', 'c1', null);
-    const onPhone = (kind: string, ids: string[]) =>
+    const onPhone = (key: string, kind: string, ids: string[]) =>
       window.localStorage.setItem(
-        own,
+        key,
         JSON.stringify({ v: 1, savedAt: Date.now(), papers: [{ kind, chosen: true, ids }] })
       );
     const clearIt = async (form?: string) => {
       vi.mocked(hardReplace).mockClear();
       const view = render(<ClearReturned editId="e1" then="/customers/c1" paper={paper} form={form} />);
       fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+      const said = screen.getByRole('dialog').textContent!;
       confirm();
       await waitFor(() => expect(hardReplace).toHaveBeenCalledTimes(1));
       view.unmount();
-      return vi.mocked(hardReplace).mock.calls[0]![0];
+      return { goesTo: vi.mocked(hardReplace).mock.calls[0]![0], said };
     };
     window.localStorage.clear();
     h.clear.mockResolvedValue({ ok: true, data: { editId: 'e1' } });
     // Only its own paper: nothing is left to send.
-    onPhone('TAX_CARD', ['t2']);
-    expect(await clearIt('/customers/c1/renew-papers')).toBe('/customers/c1');
+    onPhone(own, 'TAX_CARD', ['t1', 't2']);
+    const alone = await clearIt('/customers/c1/renew-papers');
+    expect(alone.goesTo).toBe('/customers/c1');
+    expect(alone.said).not.toContain('stay on this phone');
     expect(window.localStorage.length).toBe(0);
-    // Another paper's page: on the form, else where he was.
-    onPhone('VAT_CERT', ['v1']);
-    expect(await clearIt('/customers/c1/renew-papers')).toBe('/customers/c1/renew-papers');
+    // Another paper's page: on the form, else where he was. On a list nobody else tells him.
+    onPhone(own, 'TAX_CARD', ['t2']);
+    onPhone(empty, 'VAT_CERT', ['v1']);
+    const STAY =
+      'Your photos of VAT registration certificate are not part of it: they stay on this phone for 7 days, under Renew credit papers of this customer.';
+    const beside = await clearIt('/customers/c1/renew-papers');
+    expect(beside.goesTo).toBe('/customers/c1/renew-papers');
+    expect(beside.said).toContain(STAY);
     expect(window.localStorage.getItem(own)).toBeNull();
     expect(window.localStorage.getItem(empty)).toContain('v1');
-    expect(await clearIt()).toBe('/customers/c1');
+    const onAList = await clearIt();
+    expect(onAList.goesTo).toBe('/customers/c1');
+    expect(onAList.said).toContain(STAY);
     window.localStorage.clear();
   });
 
