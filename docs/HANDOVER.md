@@ -253,6 +253,16 @@ the server, items 40b and 41).
   working agreement (§2) gives Codex **no production access, including reads**; production
   work is written up for the owner to have Claude run.
 
+**Document expiry (2026-12-19; branch `claude/document-expiry`, not merged)**
+- The owner wants the expiry dates of the stored papers **read by a machine**, not typed by a
+  person. He has not chosen where the reading runs or who hosts it, and has not approved the
+  worker or any of its other rules: `docs/DOCUMENT-EXPIRY-WORKER.md` part 4 lists what is
+  still his to decide.
+- The CRM **should allow a renewed ID card, membership certificate, VAT certificate or tax
+  card to be recorded for an existing customer**; they are mandatory papers. Who may add it,
+  whether it needs an approval and what happens to the old picture are not decided: ask, do
+  not build on a guess.
+
 **Kept unchanged without asking the owner** (defaults, not decisions — changing either is a
 product rule, so ask): the visit day cannot be cleared once set; a salesman's own CLOSED or
 SUSPENDED branches still gate his submit. Engineering choices, not owner decisions: a

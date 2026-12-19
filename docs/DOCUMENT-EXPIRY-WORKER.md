@@ -35,8 +35,10 @@ in the repository. It does not make it ready to use.
   own commit.
 - **Deployed:** nowhere. There is no computer set up for it. Nothing in Vercel or GitHub
   Actions starts it.
-- **Approved:** no. You have not approved the feature or any of its rules. Part 4 lists the
-  questions.
+- **Approved:** not yet. On 2026-12-19 you said you want the dates read by a machine, and
+  that the CRM should take a renewed paper for an existing customer. You have not approved
+  this worker, where it would run, or any of its other rules. Part 4 lists the questions and
+  marks the ones you have answered.
 - **What the app gains from this branch:** one new kind of inbox note ("Document expiry") that
   the inbox can show. Nothing writes that kind of note while the switch is off.
 
@@ -47,15 +49,18 @@ Say this plainly to anyone who asks:
 - **Nothing in it has been run against real documents here.** Nobody has measured how often it
   reads a date right on real phone pictures from the CRM.
 - **Tesseract, the text reader, is installed on the review computer only since 19 December
-  2026** (version 5.4.0, the official Windows build). The reader tests now run, the two that
-  need Tesseract included. With it, the whole chain (worker, `scan.py`, Tesseract) was run on
-  that day on **made-up pictures only**: pages drawn there with invented text that contains the
-  words the reader looks for. Clean pages and pages saved the way the CRM saves an upload were
-  read right; pages turned sideways or upside down, and a page with a strong uneven shadow,
-  were "not recognised". This shows the chain works with the real reader. It says nothing about
-  how well it reads real papers, whose layouts were not available.
-- **It was never run on Linux**, the system it is written for. The review computer runs
-  Windows.
+  2026** (version 5.4.0, the Windows installer the Tesseract project points to). With
+  `EXPIRY_TESSERACT` set, all the reader tests run there, the two that need Tesseract
+  included; no CI job runs them. With it, the whole chain (worker, `scan.py`, Tesseract) was
+  run on that day on **made-up pictures only**: pages drawn there with invented text that
+  contains the words the reader looks for. Clean pages and pages saved the way the CRM saves an
+  upload were read right. Pages turned sideways or upside down, and most pages with a strong
+  uneven shadow, were "not recognised"; none gave a wrong date. This shows the chain works
+  with the real reader. It says nothing about how well it reads real papers, whose layouts
+  were not available.
+- **The real text reader was never run on Linux**, the system the worker is written for. The
+  review computer runs Windows. On Linux only GitHub's checks have run: the unit tests and the
+  database suite of part 10, with stand-ins for storage and the text reader.
 - **It was never run against real storage or real data.** One test suite runs it against a
   real, empty, throw-away Postgres database (also as the restricted `nmwc_app` login), with
   stand-ins for storage and the text reader. A manual run on the review computer used the real
@@ -63,7 +68,8 @@ Say this plainly to anyone who asks:
   production.
 - **Arabic-only pages are not read.** The reader knows English words only.
 - **The reading rules were tuned by the bundle's author on 23 sample pages** that are not in
-  the repository. Who those papers belonged to is not known (question 30 below).
+  the repository. You have said they were NMWC's own sample papers and that the author was an
+  outside AI assistant; where the pages were processed is not known (question 30 below).
 - **The Python packages are pinned to exact versions, but not by checksum,** and nobody checked
   that those versions are at least two weeks old.
 - **The text reader runs as the same computer user as the worker,** which holds the database
@@ -73,8 +79,10 @@ Say this plainly to anyone who asks:
 
 ## 4. The decisions that are yours
 
-None of these has an answer yet. The code keeps the bundle's choice for each, so that nothing
-is decided by accident. Each question says what the code does today.
+You answered questions 1 and 6, 24 and 30 on 2026-12-19; each is marked "Your answer" below,
+with what it leaves open. The others have no answer yet. The code keeps the bundle's choice
+for each, so that nothing is decided by accident. Each question says what the code does
+today.
 
 **The approach**
 
@@ -82,6 +90,8 @@ is decided by accident. Each question says what the code does today.
    computer; (b) a scheduled GitHub job (but this repository is public, so its logs are
    public); (c) people type the expiry date when a document is approved, and the CRM checks
    the dates each night; (d) reading the date when the picture is uploaded. _Today:_ (a).
+   _Your answer (2026-12-19):_ yes, you want the dates read by a machine. Still open: which
+   of (a), (b) and (d), and question 2.
 2. **Who would set up, patch and watch that separate computer, and where would it be?** It
    would hold database and storage passwords. _Today:_ nobody; it does not exist.
 3. **Should a stopped worker raise an alarm?** _Today:_ no. It writes no heartbeat, so the
@@ -99,6 +109,8 @@ is decided by accident. Each question says what the code does today.
    card. The number is never stored or shown. The card's expiry date is stored (questions 25
    and 26).
 6. **Should the date be read by a machine, or typed by a person?** _Today:_ read by a machine.
+   _Your answer (2026-12-19):_ read by a machine. Question 25 (may a Steward correct a date
+   the machine got wrong) is still open.
 7. **Which customers?** _Today:_ active customers only: not test, not archived, not merged.
    Cash and credit customers alike. Suspended and closed customers are left out. Customers
    that came from an import usually have only a CR picture, so only the CR is checked for
@@ -163,7 +175,9 @@ is decided by accident. Each question says what the code does today.
 24. **How is a renewed paper recorded?** _Today:_ it cannot be. For an existing customer only
     the CR picture can be replaced. A new ID card, VAT, tax or membership paper has no place
     to go, so the old one stays "expired" for ever. This should be settled before any note is
-    sent.
+    sent. _Your answer (2026-12-19):_ the CRM should allow it; these are mandatory papers.
+    Still open, and not built: who may add the renewed paper, whether it needs an approval,
+    and what happens to the old picture.
 25. **Should a Steward be able to record the date he checked on the original?** _Today:_ no.
     If the reader gets a date wrong, nobody can correct it, and the wrong date drives the
     reminders.
@@ -189,7 +203,9 @@ is decided by accident. Each question says what the code does today.
     who is told when it does? (Today nobody is told: a failure sends no note, and every run
     exits 2 while a picture is on hold.)
 30. **Whose papers were the bundle author's 23 sample pages, and where were they processed?**
-    _Today:_ not known.
+    _Your answer (2026-12-19):_ the bundle was written by an outside AI assistant and tested
+    on NMWC's own sample papers. Still open: whether those pages were real customers' papers,
+    where they were processed, and whether copies are kept outside NMWC.
 31. **Is machine reading of ID cards allowed under Omani data-protection law?** This is a
     question for counsel: `docs/compliance/PDPL-ASSESSMENT.md` Q7.
 32. **How would a test run on UAT be done?** _Today:_ it cannot. UAT shares the production photo
@@ -464,4 +480,9 @@ counters in the journal (`journalctl -u nmwc-expiry.service`): exit 1, a growing
 - a summary note instead of one note per document;
 - running the reader under another user, without network;
 - any change to the reading rules (date pattern, document words, ID-card crop, year window,
-  the multi-page "wrong" rule).
+  the multi-page "wrong" rule);
+- turning a sideways or upside-down picture upright before reading (the 2026-12-19 run on
+  made-up pictures: such pages are "not recognised", so they give a review note);
+- a start-up self-test that reads drawn text (today it lists the language, asks the version
+  and reads a blank picture, so a reader that starts but cannot recognise text is found only
+  at the first page: held, exit 2).
