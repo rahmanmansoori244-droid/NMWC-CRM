@@ -18,7 +18,7 @@
  *   - a new customer (CREATE): every draft branch's route in his regions — one
  *     route per request today, so this is the rule it always had.
  */
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { Branch, Prisma, PrismaClient } from '@prisma/client';
 import { managesEveryBranch, requestScopeBranches } from './permissions';
 import { parseSubmitGate } from './edit-scope';
 
@@ -29,13 +29,30 @@ import { parseSubmitGate } from './edit-scope';
  */
 export const SUPERVISOR_STEP_OR: Prisma.CustomerEditWhereInput[] = [{ pendingRole: 'SUPERVISOR' }, { pendingRole: null }];
 
-export async function managerQueueWhere(
+/** The live branches in his regions, and the live branches in any other. */
+export function regionBranchFilters(managedRegionIds: string[]): {
+  inMine: Prisma.BranchWhereInput;
+  elsewhere: Prisma.BranchWhereInput;
+} {
+  return {
+    inMine: { regionId: { in: managedRegionIds }, deletedAt: null },
+    elsewhere: { regionId: { notIn: managedRegionIds }, deletedAt: null },
+  };
+}
+
+/**
+ * The pending requests at this step on a customer with live branches both in his
+ * regions and elsewhere, judged one by one: the ids of those whose scope
+ * (requestScopeBranches, as the decision reads it) `covers` says is his. Shared
+ * with the Accountant's queue (lib/accountant-queue.ts), whose rule differs.
+ */
+export async function coveredMixedIds(
   db: Pick<PrismaClient, 'customerEdit'>,
   managedRegionIds: string[],
-  stepOr: Prisma.CustomerEditWhereInput[]
-): Promise<Prisma.CustomerEditWhereInput> {
-  const inMine: Prisma.BranchWhereInput = { regionId: { in: managedRegionIds }, deletedAt: null };
-  const elsewhere: Prisma.BranchWhereInput = { regionId: { notIn: managedRegionIds }, deletedAt: null };
+  stepOr: Prisma.CustomerEditWhereInput[],
+  covers: (scope: ReadonlyArray<Pick<Branch, 'regionId' | 'deletedAt'>>) => boolean
+): Promise<string[]> {
+  const { inMine, elsewhere } = regionBranchFilters(managedRegionIds);
   const mixed = await db.customerEdit.findMany({
     where: {
       state: 'SUBMITTED',
@@ -58,10 +75,9 @@ export async function managerQueueWhere(
       },
     },
   });
-  const covered = mixed
+  return mixed
     .filter((e) =>
-      managesEveryBranch(
-        managedRegionIds,
+      covers(
         requestScopeBranches({
           branches: e.customer?.branches ?? [],
           fieldChanges: e.fieldChanges,
@@ -73,6 +89,17 @@ export async function managerQueueWhere(
       )
     )
     .map((e) => e.id);
+}
+
+export async function managerQueueWhere(
+  db: Pick<PrismaClient, 'customerEdit'>,
+  managedRegionIds: string[],
+  stepOr: Prisma.CustomerEditWhereInput[]
+): Promise<Prisma.CustomerEditWhereInput> {
+  const { inMine, elsewhere } = regionBranchFilters(managedRegionIds);
+  const covered = await coveredMixedIds(db, managedRegionIds, stepOr, (scope) =>
+    managesEveryBranch(managedRegionIds, scope)
+  );
   const regionOr: Prisma.CustomerEditWhereInput[] = [
     { customer: { branches: { some: inMine, none: elsewhere } } },
     ...(covered.length > 0 ? [{ id: { in: covered } }] : []),
