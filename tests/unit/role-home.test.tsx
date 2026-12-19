@@ -14,6 +14,9 @@
  *   - the queue they land on is not their own step. The query's `where` is read
  *     whole: every `pendingRole` in it must be the viewer's role and must sit on
  *     an AND path, because one under an OR would let other steps' rows through.
+ *     The query is the one that lists the cards: an Accountant's page first reads
+ *     the few requests at his step on customers with shops in other regions too
+ *     (lib/accountant-queue.ts, owner decisions 2026-12-19), to judge them.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
@@ -22,7 +25,7 @@ import type { Role } from '@prisma/client';
 const h = vi.hoisted(() => ({
   role: 'ACCOUNTANT',
   regions: ['r-north'] as string[],
-  wheres: [] as unknown[],
+  reads: [] as Array<{ where: unknown; take?: number }>,
 }));
 
 vi.mock('@/lib/auth', () => ({
@@ -40,8 +43,8 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     customerEdit: {
-      findMany: async (args: { where: unknown }) => {
-        h.wheres.push(args.where);
+      findMany: async (args: { where: unknown; take?: number }) => {
+        h.reads.push(args);
         return [];
       },
       // The queue header's true pending count (approvals page) reads the same
@@ -72,9 +75,16 @@ function pendingRoleConstraints(
   );
 }
 
+/** The one query whose rows the page lists: the read with a page size. */
+function queueWhere(): Record<string, unknown> {
+  const lists = h.reads.filter((r) => r.take !== undefined);
+  expect(lists).toHaveLength(1);
+  return lists[0]!.where as Record<string, unknown>;
+}
+
 beforeEach(() => {
   h.regions = ['r-north'];
-  h.wheres = [];
+  h.reads = [];
 });
 afterEach(cleanup);
 
@@ -105,7 +115,7 @@ describe('the approvals page admits each approver role and shows it its own step
     h.role = role;
     render(await ApprovalsPage());
     expect(screen.getByRole('heading', { name: 'Approval queue' })).toBeTruthy();
-    expect(h.wheres).toHaveLength(1);
+    expect(queueWhere().state).toBe('SUBMITTED');
   });
 
   it.each(APPROVERS)(
@@ -113,11 +123,15 @@ describe('the approvals page admits each approver role and shows it its own step
     async (role) => {
       h.role = role;
       render(await ApprovalsPage());
-      const where = h.wheres[0] as Record<string, unknown>;
+      const where = queueWhere();
       expect(where.state).toBe('SUBMITTED');
       const constraints = pendingRoleConstraints(where);
       expect(constraints.length).toBeGreaterThan(0);
       expect(constraints).toEqual(constraints.map(() => ({ value: role, underOr: false })));
+      // Nor does any other read of requests look at a step that is not his.
+      for (const read of h.reads) {
+        expect(new Set(pendingRoleConstraints(read.where).map((c) => c.value))).toEqual(new Set([role]));
+      }
     }
   );
 
@@ -127,13 +141,13 @@ describe('the approvals page admits each approver role and shows it its own step
     render(await ApprovalsPage());
     // Told why it is empty (tests/unit/approvals-no-region.test.tsx).
     expect(screen.getByText(/No regions are assigned to this account/)).toBeTruthy();
-    expect((h.wheres[0] as Record<string, unknown>).id).toBe('__none__');
+    expect(queueWhere().id).toBe('__none__');
   });
 
   it('control: the Manager fallback queue is the Supervisor step, so the reader above is not vacuous', async () => {
     h.role = 'MANAGER';
     render(await ApprovalsPage());
-    const values = pendingRoleConstraints(h.wheres[0]).map((c) => c.value);
+    const values = pendingRoleConstraints(queueWhere()).map((c) => c.value);
     expect(values).toEqual(['SUPERVISOR', null]);
   });
 });

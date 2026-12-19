@@ -2,8 +2,8 @@
 /**
  * CREATE-REGION-WEDGE (final-hunt #7/#15, RK-2) — a net-new CREATE request's approval
  * VISIBILITY follows the draft's CURRENT route region, not the frozen
- * EditBranchDraft.regionId snapshot. This exercises the exact OR-clause the
- * accountant queue page uses.
+ * EditBranchDraft.regionId snapshot. This asks the very `where` the Accountant's
+ * queue on /approvals and the Work page uses (lib/accountant-queue.ts).
  *
  * Gap 16, restated by the owner on 2026-10-11: a route NEVER moves to another
  * region. The case this suite was written for — a route re-regioned mid-chain,
@@ -32,17 +32,11 @@ describe.skipIf(!ENABLED)('CREATE approval visibility follows the route, which n
   const tag = randomUUID().slice(0, 8);
   const ids = { regionA: '', regionB: '', route: '', sales: `ZZRW-sales-${tag}`, edit: '' };
 
-  // The exact accountant-queue OR-clause from app/(app)/work + approvals pages.
-  const acctWhere = (managed: string[]) => ({
-    state: 'SUBMITTED' as const,
-    pendingRole: 'ACCOUNTANT' as const,
-    OR: [
-      { customer: { branches: { some: { regionId: { in: managed }, deletedAt: null } } } },
-      { branchDrafts: { some: { route: { regionId: { in: managed } } } } },
-    ],
-  });
-  const seesEdit = async (managed: string[]) =>
-    (await prisma.customerEdit.count({ where: { id: ids.edit, ...acctWhere(managed) } })) === 1;
+  const seesEdit = async (managed: string[]) => {
+    const { accountantQueueWhere } = await import('@/lib/accountant-queue');
+    const queue = await accountantQueueWhere(prisma, managed);
+    return (await prisma.customerEdit.count({ where: { AND: [{ id: ids.edit }, queue] } })) === 1;
+  };
 
   beforeAll(async () => {
     if (pointsAtProduction(process.env.DATABASE_URL ?? '')) throw new Error('ABORT: production');
