@@ -414,7 +414,7 @@ describe('Work, for a Manager who sent a paper himself', () => {
     const asked = screen.getByRole('dialog');
     expect(asked.textContent).toContain('Clear this renewed paper?');
     expect(asked.textContent).toContain('Tax card will not be sent again, and the photos of this request are removed');
-    expect(asked.textContent).toContain('Other photos you took for this customer stay on this phone.');
+    expect(asked.textContent).toContain('Other photos that you have not sent yet stay on this phone.');
     fireEvent.click(within(asked).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/work'), { timeout: 10_000 });
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
@@ -527,7 +527,7 @@ describe('Needs correction', () => {
     expect(ofPaper.textContent).toContain(
       "Owner's ID card and Tax card will not be sent again, and the photos of this request are removed"
     );
-    expect(ofPaper.textContent).toContain('Other photos you took for this customer stay on this phone.');
+    expect(ofPaper.textContent).toContain('Other photos that you have not sent yet stay on this phone.');
     fireEvent.click(within(ofPaper).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/rejected'), {
       timeout: 10_000,

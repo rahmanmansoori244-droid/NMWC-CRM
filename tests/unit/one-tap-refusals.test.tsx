@@ -132,7 +132,7 @@ describe('a refused one-tap decision is read out', () => {
     // Another paper's page: on the form, else where he was. On a list nobody else tells him.
     onPhone(own, 'TAX_CARD', ['t2']);
     onPhone(empty, 'VAT_CERT', ['v1']);
-    const STAY = ' Other photos you took for this customer stay on this phone. ';
+    const STAY = ' Other photos that you have not sent yet stay on this phone. ';
     const beside = await clearIt('/customers/c1/renew-papers');
     expect(beside.goesTo).toBe('/customers/c1/renew-papers');
     expect(beside.said).toContain(STAY);

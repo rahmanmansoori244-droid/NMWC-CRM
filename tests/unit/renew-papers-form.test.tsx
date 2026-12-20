@@ -751,10 +751,12 @@ describe('leaving, and the phone', () => {
     choose(TAX);
     take('TAX_CARD', 't1');
     fireEvent.click(submitButton());
-    await waitFor(() => expect(submitButton().textContent).toBe('Sent ✓'), SLOW);
+    // The guard goes with an effect, a moment after the button says it: one run in a hundred
+    // tapped in between.
+    await waitFor(() => expect(reloadAsks()).toBe(false), SLOW);
+    expect(submitButton().textContent).toBe('Sent ✓');
     tapAway();
     expect(confirm).not.toHaveBeenCalled();
-    expect(reloadAsks()).toBe(false);
   });
 
   it('a pull down at the top does not reload it, until it arrived', async () => {
@@ -908,7 +910,7 @@ describe('the pages on the phone', () => {
     expect(note()).toBeNull();
   });
 
-  it('a paper he opened and one he closed again come back so', () => {
+  it('a paper he closed again comes back so, with its pages; one he only ticked does not come back', () => {
     const first = open();
     choose(VAT);
     choose(TAX);
@@ -916,7 +918,7 @@ describe('the pages on the phone', () => {
     choose(TAX);
     first.unmount();
     open();
-    expect(box(VAT).checked).toBe(true);
+    expect(box(VAT).checked).toBe(false);
     expect(box(TAX).checked).toBe(false);
     expect(paper(TAX).getByText(KEPT)).toBeTruthy();
     choose(TAX);
@@ -1093,6 +1095,25 @@ describe('the pages on the phone', () => {
     }
   });
 
+  it('a page taken again while another of the paper is still going up: that one gets on, and the lost one is said', () => {
+    const first = open();
+    choose(TAX);
+    take('TAX_CARD', 't1');
+    camera(TAX);
+    const second = emptySlot('TAX_CARD');
+    act(() => second.onBusyChange!(true));
+    // The camera again, over the first page.
+    fireEvent.click(paper(TAX).getAllByTestId('slot')[0]!.querySelector('input')!);
+    act(() => {
+      second.onChange!({ attachmentId: 't2' });
+      second.onBusyChange!(false);
+    });
+    first.unmount();
+    open();
+    expect(pagesOf(TAX)).toEqual(['t1', 't2', 'empty']);
+    expect(screen.getByText(/^The last photo you took of Tax card was not uploaded\./)).toBeTruthy();
+  });
+
   it('on a request that was sent back, above all: the refused page stands there again', () => {
     const first = open({ returned, requests: [waiting] });
     fireEvent.click(screen.getAllByTestId('slot')[0]!.querySelector('input')!);
@@ -1102,7 +1123,7 @@ describe('the pages on the phone', () => {
     expect(screen.getByText(/^The last photo you took of Owner's ID card was not uploaded\./)).toBeTruthy();
   });
 
-  it('the camera closed without a photo, or a photo left out: nothing is missing', () => {
+  it('the camera closed without a photo, a photo left out, or one that got on: nothing is missing', () => {
     const first = open();
     choose(TAX);
     take('TAX_CARD', 't1');
@@ -1116,6 +1137,9 @@ describe('the pages on the phone', () => {
     act(() => emptySlot('TAX_CARD').onUnsentChange!(true));
     act(() => emptySlot('TAX_CARD').onUnsentChange!(false));
     expect(stored(NEW)!.papers).toEqual([{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    camera(TAX);
+    take('TAX_CARD', 't2');
+    expect(stored(NEW)!.papers).toEqual([{ kind: 'TAX_CARD', chosen: true, ids: ['t1', 't2'] }]);
     first.unmount();
   });
 
@@ -1206,6 +1230,50 @@ describe('the pages on the phone', () => {
     expect(window.localStorage.length).toBe(0);
   });
 
+  it('the phone refuses its lists once, as the form opens: the form leaves them alone, and says so', async () => {
+    const SAID =
+      'This phone could not keep a list of these pages. Keep this page open until you have sent them.';
+    const taken = [{ kind: 'TAX_CARD', chosen: true, ids: ['t1', 't2'] }];
+    put(NEW, taken);
+    // It cannot read them.
+    const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new Error('SecurityError');
+    });
+    const first = open();
+    read.mockRestore();
+    expect(screen.getByText(SAID)).toBeTruthy();
+    choose(VAT);
+    take('VAT_CERT', 'v1');
+    expect(screen.getByText(SAID)).toBeTruthy();
+    expect(stored(NEW)!.papers).toEqual(taken);
+    // Nor when he sends that paper: he has not heard of those two. The next form tells him.
+    h.post.mockResolvedValue(landed());
+    choose(TAX);
+    take('TAX_CARD', 't9');
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(submitButton().textContent).toBe('Sent ✓'), SLOW);
+    expect(stored(NEW)!.papers).toEqual(taken);
+    first.unmount();
+    const again = open();
+    expect(pagesOf(TAX)).toEqual(['t1', 't2', 'empty']);
+    expect(screen.queryByText(SAID)).toBeNull();
+    again.unmount();
+
+    // It has no room to move a paper to the request it went with.
+    const kept = [{ kind: 'TAX_CARD', chosen: true, ids: ['t1', 't9'] }];
+    put(NEW, kept);
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new Error('QuotaExceededError');
+    });
+    const full = open({ requests: [waiting] });
+    write.mockRestore();
+    expect(screen.getByText(SAID)).toBeTruthy();
+    expect(stored(NEW)!.papers).toEqual(kept);
+    full.unmount();
+    open({ returned, requests: [waiting] });
+    expect(pagesOf(TAX)).toEqual(['t1', 't9', 'empty']);
+  });
+
   it('no answer: it stays, and after a reload the same pages can be sent', async () => {
     h.post.mockResolvedValue({ kind: 'unconfirmed' });
     const first = open();
@@ -1285,7 +1353,7 @@ describe('the pages on the phone', () => {
     take('VAT_CERT', 'v2');
     clearIt();
     expect(screen.getByRole('dialog').textContent).toContain(
-      'with any new ones you took for it. Other photos you took for this customer stay on this phone. Do this when'
+      'with any new ones you took for it. Other photos that you have not sent yet stay on this phone. Do this when'
     );
     confirmClear();
     await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1/renew-papers'), SLOW);

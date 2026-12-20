@@ -83,7 +83,7 @@ import {
 type Paper = {
   chosen: boolean;
   pages: DocumentPages;
-  /** The camera was opened for it and no photo has come in since: on this visit, or on an earlier one. */
+  /** 'now': the camera is open for it. 'before': a photo of it was lost with the page on an earlier visit. */
   awaited?: 'now' | 'before';
 };
 type Papers = Record<CreditDocumentKind, Paper>;
@@ -153,6 +153,11 @@ export function RenewPapersForm({
   const locked = sending || arrived;
   const setPaper = (kind: CreditDocumentKind, change: (p: Paper) => Paper) =>
     setPapers((all) => ({ ...all, [kind]: change(all[kind]) }));
+  const onPhotoGoingUp = (kind: CreditDocumentKind, now: boolean) => {
+    setGoingUp((all) => counted(all, kind, now));
+    // The camera has closed. It may be open again, for another page, before this one is there.
+    if (now) setPaper(kind, (p) => (p.awaited === 'now' ? { ...p, awaited: undefined } : p));
+  };
   const onPhotoUnsent = (kind: CreditDocumentKind, now: boolean) => {
     setUnsent((all) => counted(all, kind, now));
     // Left out, or sent again, which says so itself.
@@ -162,7 +167,7 @@ export function RenewPapersForm({
     setPaper(kind, (p) => {
       const pages = update(p.pages);
       const gotOn = pages.ids.some((id) => !p.pages.ids.includes(id));
-      return { ...p, pages, awaited: gotOn ? undefined : p.awaited };
+      return { ...p, pages, awaited: gotOn && p.awaited === 'before' ? undefined : p.awaited };
     });
 
   const chosen = CREDIT_DOCUMENT_KINDS.filter((kind) => papers[kind].chosen);
@@ -215,12 +220,17 @@ export function RenewPapersForm({
   const [storageFailed, setStorageFailed] = useState(false);
   // Sent, cleared or signing out: nothing is written back while the page is still on screen.
   const goneRef = useRef(false);
+  // Nor at any time when the phone refused its lists as the form opened: he would lose what
+  // is in them, and nothing here told him of it. The next form puts them in order, and does.
+  const refusedRef = useRef(false);
 
   const restoredRef = useRef(false);
   useEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
     const opened = openPaperCopies(of, returned, requests);
+    refusedRef.current = opened.refused;
+    setStorageFailed(opened.refused);
     const notes: string[] = [];
     if (opened.expired !== null) {
       notes.push(
@@ -272,7 +282,7 @@ export function RenewPapersForm({
 
   // Written with every change: the next thing he does is open the camera again.
   useEffect(() => {
-    if (!hydrated || arrived || goneRef.current) return;
+    if (!hydrated || arrived || goneRef.current || refusedRef.current) return;
     try {
       keepPaperCopies(
         { userId: sessionUserId, customerId },
@@ -382,7 +392,7 @@ export function RenewPapersForm({
         return;
       }
       goneRef.current = true;
-      dropSentPapers(of, returned, chosen);
+      if (!refusedRef.current) dropSentPapers(of, returned, requests, chosen);
       setArrived(true);
       // It had already arrived: said beside the button. Stay, or moving on would hide it.
       if (result.data.replayed) return;
@@ -537,7 +547,7 @@ export function RenewPapersForm({
                   readOnly={false}
                   locked={locked}
                   error={errors[paperErrorKey(kind)]}
-                  onBusyChange={(now) => setGoingUp((all) => counted(all, kind, now))}
+                  onBusyChange={(now) => onPhotoGoingUp(kind, now)}
                   onUnsentChange={(now) => onPhotoUnsent(kind, now)}
                 />
               </div>

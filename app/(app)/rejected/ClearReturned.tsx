@@ -114,7 +114,7 @@ export function ClearReturned({
         message={
           paper
             ? `${renewedPapersLabel(paper.papers.map((kind) => ({ kind })))} will not be sent again, and the photos of this request are removed, with any new ones you took for it.${
-                othersStay ? ' Other photos you took for this customer stay on this phone.' : ''
+                othersStay ? ' Other photos that you have not sent yet stay on this phone.' : ''
               } Do this when nothing needs sending again, for example when ${
                 several ? 'the papers on file are' : 'the paper on file is'
               } still good. The customer is not changed, and the request stays on record as sent back.`
