@@ -33,6 +33,20 @@ describe('scrub', () => {
   it('leaves short numbers and ordinary text alone', () => {
     expect(scrub('route C4 visit 3 of 7')).toBe('route C4 visit 3 of 7');
   });
+
+  // PostgreSQL quotes the whole record it refused: a raw statement's error ends with it,
+  // a model statement's has it in the engine's own words, quotes escaped.
+  it('cuts off a record the database refused, whatever its values hold, and keeps what comes before', () => {
+    const record = '(c1, ZZ Shop (Seeb), Example Person, pays late,\ncall "the brother"). See, null)';
+    const raw = `Raw query failed. Code: \`23514\`. Message: \`ERROR: new row for relation "Branch" violates check constraint "Branch_gps_in_oman"\nDETAIL: Failing row contains ${record}.\``;
+    const model = `PostgresError { code: "23514", message: "new row for relation \\"Customer\\" violates check constraint \\"Customer_crNumberNorm_shape\\"", severity: "ERROR", detail: Some("Failing row contains ${record}."), column: None, hint: None }`;
+    expect(scrub(raw)).toBe(
+      'Raw query failed. Code: `23514`. Message: `ERROR: new row for relation "Branch" violates check constraint "Branch_gps_in_oman"\nDETAIL: Failing row contains [record]'
+    );
+    expect(scrub(model)).toBe(
+      'PostgresError { code: "23514", message: "new row for relation \\"Customer\\" violates check constraint \\"Customer_crNumberNorm_shape\\"", severity: "ERROR", detail: Some("Failing row contains [record]'
+    );
+  });
 });
 
 describe('scrubEvent', () => {

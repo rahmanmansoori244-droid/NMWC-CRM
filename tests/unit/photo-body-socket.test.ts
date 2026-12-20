@@ -236,7 +236,8 @@ describe('guardStoreBody on real sockets', () => {
     // Back in the pool at once: nothing downstream holds the store connection.
     await until(() => inUse() === 0 && free() === 1, 500);
     expect(Date.now() - readAt).toBeLessThan(500);
-    expect(photoSentAt).toBeGreaterThan(0);
+    // The store's own "sent" can come a moment after the last byte has been read here.
+    await until(() => photoSentAt > 0, 500);
     expect(Date.now() - photoSentAt).toBeLessThan(1000);
     // Nobody consumes the bytes for 2 s; the pool stays free and the socket is reused.
     await new Promise((r) => setTimeout(r, 2000));

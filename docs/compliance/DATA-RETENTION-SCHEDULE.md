@@ -47,7 +47,7 @@ Two columns matter more than the periods themselves: **Enforced by** and **Prove
 | Database dumps (`nmwc-backups`, prefix `db/`) | 30 days | R2 lifecycle rule, **now set and checkable from code** | `npx tsx scripts/ops/r2-backups-lifecycle.ts --check` | — |
 | Neon point-in-time recovery | 7 days | Neon plan setting | — | — |
 | Error telemetry (Sentry) | **[OWNER]** — Sentry org retention, typically 90 days | Sentry | — | — |
-| Application logs (Vercel) | 30 days on Pro with Observability Plus (since 2026-09-27; 1 day without it). The app's own lines and Prisma's error lines are scrubbed of phones, e-mails and 7–12 digit runs before they are written. **Not scrubbed:** the request path and query string Vercel records for every request (a customer search carries the typed phone number or name in `?q=`), and Next's own printout of an unhandled server error. **Known gap** — see gap 7 below | Vercel | — | — |
+| Application logs (Vercel) | 30 days on Pro with Observability Plus (since 2026-09-27; 1 day without it). The app's own lines and Prisma's error lines are scrubbed of phones, e-mails and 7–12 digit runs before they are written, and of a record the database refused, which its error quotes whole (since 2026-12-20; until then such a line held the customer's name, contact person and notes). **Not scrubbed:** the request path and query string Vercel records for every request (a customer search carries the typed phone number or name in `?q=`), and Next's own printout of an unhandled server error. **Known gap** — see gap 7 below | Vercel | — | — |
 
 **Dated note, 2026-11-11 — the go-live clean start (owner decision of 2026-11-11).** The
 ledgers, logs and history above that are "indefinite, by design" are indefinite **from the
