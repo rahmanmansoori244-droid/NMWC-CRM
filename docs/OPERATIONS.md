@@ -611,7 +611,10 @@ No line again means nothing to look at. `SHOP` (shop front) and `SIGNBOARD` are 
 - *`R2_BUCKET` is not the production photo bucket*: the variable was changed or mistyped. If production really moved to another bucket, change `PRODUCTION_PHOTO_BUCKET` in `lib/r2.ts` too;
 - *cannot tell which database this is*: `DATABASE_URL` cannot be read, or names its host in a `host=` option.
 
-**To stop it** (say, while a wrong removal is being looked into): there is no switch. Remove the `photo-gc` line from `crons` in `vercel.json` and deploy; its heartbeat reads `stale` after three days.
+**To stop it** (say, while a wrong removal is being looked into):
+
+- **At once, without a deploy:** in Vercel, the project → Observability → Schedules → Cron Jobs → **Disable Cron Jobs** (so in Vercel's documentation of 2026-12-11; it was under Settings → Cron Jobs before). That stops **every** job in `vercel.json`, the nightly watch and the e-mails among them, so enable them again as soon as the next step is live.
+- **This job alone:** remove the `photo-gc` line from `crons` in `vercel.json` and deploy. Two checks hold that line and have to be changed in the same commit, or CI is red: `tests/unit/photo-gc-guard.test.ts` ("it runs every night") and `tests/unit/smoke-cron-coverage-guard.test.ts` ("one line for each"). The heartbeat reads `stale` after three days.
 
 ## 5m. Go-live clean start (owner decision 2026-11-11)
 
