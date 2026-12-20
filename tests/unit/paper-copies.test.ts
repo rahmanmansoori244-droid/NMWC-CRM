@@ -41,10 +41,11 @@ const stored = (key: string) => {
   const raw = window.localStorage.getItem(key);
   return raw === null ? null : (JSON.parse(raw) as { savedAt: number; papers: KeptPaper[] });
 };
-/** Its papers, without what the form knew of. */
+/** Its papers, without what the form knew of and what he took off. */
 const papersIn = (key: string) =>
   stored(key)?.papers.map((p) => {
     delete p.knew;
+    delete p.off;
     return p;
   }) ?? null;
 
@@ -261,6 +262,54 @@ describe('a paper that has gone with a request since', () => {
     expect(papersIn(keyOf('e1'))).toBeNull();
   });
 
+  // He had begun to correct it here, and sent it again from his other phone: the page he took
+  // there stood on no form of this phone, and the paper could have gone without it.
+  it('sent again from his other phone, and sent back: every page that went is there, with the one he took here', () => {
+    const first = sent('e1', VAT);
+    const second = sent('e2', { VAT_CERT: ['v1', 'other'] }, ['VAT_CERT']);
+    put(keyOf('e1'), [paper('VAT_CERT', ['v1', 'v3'])]);
+    expect(openPaperCopies(me, formOf(second), [first, second])).toMatchObject({
+      papers: [paper('VAT_CERT', ['v1', 'other', 'v3'])],
+      left: [],
+    });
+    // He had only taken a page off here, and left it on there. It stays off: he did that.
+    window.localStorage.clear();
+    const third = sent('e3', { VAT_CERT: ['v1', 'v2', 'other'] }, ['VAT_CERT']);
+    const back = { ...first, waitsFor: ['VAT_CERT' as const], stands: false };
+    keepPaperCopies(me, formOf(back), [back], [paper('VAT_CERT', ['v1'])]);
+    expect(openPaperCopies(me, formOf(third), [first, third])).toMatchObject({
+      papers: [paper('VAT_CERT', ['v1', 'other'])],
+      left: [],
+    });
+    // No room on the paper for one more: the pages that went stand, and the one he took is told.
+    window.localStorage.clear();
+    const full = sent('e2', { VAT_CERT: ['v1', 'o2', 'o3', 'o4'] }, ['VAT_CERT']);
+    put(keyOf('e1'), [paper('VAT_CERT', ['v1', 'v3'])]);
+    expect(openPaperCopies(me, formOf(full), [first, full])).toMatchObject({
+      papers: [],
+      left: [{ kind: 'VAT_CERT', pages: 1 }],
+    });
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  // With no answer he does not know that it went, and corrects it where it stands.
+  it('corrected here after it had gone, and sent back: it is as he left it, and no page he took off is there again', () => {
+    const back = sent('e1', VAT, ['VAT_CERT']);
+    const left = (...steps: string[][]) => {
+      window.localStorage.clear();
+      for (const ids of [['v1', 'v2'], ...steps]) keepPaperCopies(me, undefined, [], [paper('VAT_CERT', ids)]);
+      const opened = openPaperCopies(me, formOf(back), [back]);
+      expect(opened).toMatchObject({ left: [], elsewhere: [] });
+      return opened.papers.map((p) => p.ids);
+    };
+    // The second page taken again, and the first; one taken off; one more; a retake taken again.
+    expect(left(['v1', 'v3'])).toEqual([['v1', 'v3']]);
+    expect(left(['v3', 'v2'])).toEqual([['v3', 'v2']]);
+    expect(left(['v1'])).toEqual([['v1']]);
+    expect(left(['v1', 'v2', 'v3'])).toEqual([['v1', 'v2', 'v3']]);
+    expect(left(['v1', 'v3'], ['v1', 'v4'])).toEqual([['v1', 'v4']]);
+  });
+
   it('what that request’s form has already stays as it is there', () => {
     const back = sent('e1', VAT, ['VAT_CERT']);
     put(OWN, [paper('VAT_CERT', ['v1', 'v2', 'v3', 'v4'])]);
@@ -466,6 +515,53 @@ describe('past the keep time', () => {
     }
   });
 
+  it('so does what he took for a customer that was merged into this one: it is not as young as this one’s list', () => {
+    const there = (list: string | null) => paperPagesDraftKey('u1', 'c-gone', list);
+    const opens = () => openPaperCopies(me, undefined, [], ['c-gone']);
+    put(there(null), [paper('VAT_CERT', ['v1'])], old);
+    put(OWN, [paper('TAX_CARD', ['t1'])]);
+    expect(opens()).toMatchObject({
+      papers: [paper('TAX_CARD', ['t1'])],
+      expired: { kinds: ['VAT_CERT'], savedAt: old },
+    });
+    expect(Object.keys(window.localStorage)).toEqual([OWN]);
+    // Said also when the phone has no room for the younger ones.
+    put(there(null), [paper('VAT_CERT', ['v1'])], old);
+    put(there('e-back'), [paper('ID_CARD', ['i1'])]);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    expect(opens()).toMatchObject({ papers: [], expired: { kinds: ['VAT_CERT'] }, refused: true });
+    expect(Object.keys(window.localStorage).sort()).toEqual([OWN, there('e-back')].sort());
+  });
+
+  // Each call to the phone's storage refused in turn, while lists are deleted and joined.
+  it('a phone that refuses one call meanwhile: no photo goes without a word', () => {
+    const there = (customerId: string) => paperPagesDraftKey('u1', customerId, null);
+    const opens = () => openPaperCopies(me, undefined, [], ['c-gone', 'c-two']);
+    const real = { ...Object.getOwnPropertyDescriptors(Storage.prototype) };
+    for (let refused = 1, calls = 1; calls >= refused; refused += 1) {
+      window.localStorage.clear();
+      put(there('c-gone'), [paper('TAX_CARD', ['t1'])], old);
+      put(there('c-two'), [paper('ID_CARD', ['i1'])]);
+      put(OWN, [paper('VAT_CERT', ['v1'])]);
+      calls = 0;
+      for (const name of ['getItem', 'setItem', 'removeItem'] as const) {
+        vi.spyOn(Storage.prototype, name).mockImplementation(function (this: Storage, ...args: string[]) {
+          calls += 1;
+          if (calls === refused) throw new Error('SecurityError');
+          return (real[name].value as (...a: string[]) => never).apply(this, args);
+        });
+      }
+      const first = opens();
+      vi.restoreAllMocks();
+      const next = opens();
+      const told = [first, next].flatMap((o) => o.expired?.kinds ?? []);
+      expect(told, `call ${refused}`).toEqual(['TAX_CARD']);
+      expect(next.papers.flatMap((p) => p.ids).sort(), `call ${refused}`).toEqual(['i1', 'v1']);
+    }
+  });
+
   it('another form of the app, opened before, leaves them for this one to tell', () => {
     put(OWN, [paper('TAX_CARD', ['t1'])], old);
     expect(sweepExpiredDeviceDrafts('u1')).toBe(0);
@@ -505,7 +601,12 @@ describe('keeping what is on the form', () => {
         paper('TAX_CARD', ['t1'], { knew: [] }),
       ],
     });
-    keepPaperCopies(me, undefined, [], [none('ID_CARD'), paper('MEMBERSHIP_CERT', []), none('TAX_CARD')]);
+    // Closed again, also the one whose photo was lost: the next form has nothing to restore.
+    keepPaperCopies(me, undefined, [], [
+      paper('ID_CARD', [], { chosen: false, coming: true }),
+      paper('MEMBERSHIP_CERT', []),
+      none('TAX_CARD'),
+    ]);
     expect(window.localStorage.length).toBe(0);
   });
 

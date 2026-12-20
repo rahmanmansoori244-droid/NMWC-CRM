@@ -40,6 +40,24 @@ export async function survivorOf(client: Reader, customerId: string): Promise<Su
   return null;
 }
 
+/**
+ * The same chain from its other end: every customer that ended up in this one. The renewed-papers
+ * form asks, for the photos a phone still lists under the customer they were taken for.
+ */
+export async function mergedAwayInto(client: Reader, customerId: string): Promise<string[]> {
+  const found = new Set<string>();
+  let into = [customerId];
+  for (let step = 0; step <= MERGE_CHAIN_LIMIT && into.length > 0; step += 1) {
+    const rows = await client.customer.findMany({
+      where: { mergedIntoId: { in: into } },
+      select: { id: true },
+    });
+    into = rows.map((c) => c.id).filter((id) => id !== customerId && !found.has(id));
+    for (const id of into) found.add(id);
+  }
+  return [...found];
+}
+
 export type MergedMatch = { id: string; code: string; survivor: Survivor };
 
 /**

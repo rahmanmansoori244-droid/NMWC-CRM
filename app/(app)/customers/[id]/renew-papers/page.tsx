@@ -22,6 +22,7 @@ import { CREDIT_DOCUMENT_KINDS, type CreditDocumentKind } from '@/lib/credit-doc
 import { fieldLabel } from '@/lib/edit-values';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
 import { collectMissingMandatory } from '@/lib/mandatory-gate';
+import { mergedAwayInto } from '@/lib/merged-customers';
 import {
   RENEWED_PAPER_NOT_CREDIT_MESSAGE,
   pagesSentWith,
@@ -86,15 +87,6 @@ async function requestsSent(
     const stands = e.state === 'SUBMITTED' || e.state === 'APPROVED';
     return [{ id: e.id, papers: read.papers, waitsFor: toSend.get(e.id) ?? [], stands }];
   });
-}
-
-/** The customers that were merged into this one: his phone has what he took for them under their ids. */
-async function mergedInto(customerId: string): Promise<string[]> {
-  const merged = await prisma.customer.findMany({
-    where: { mergedIntoId: customerId },
-    select: { id: true },
-  });
-  return merged.map((c) => c.id);
 }
 
 const pageCount = (papers: readonly RenewedPaper[]) =>
@@ -396,7 +388,7 @@ export default async function RenewPapersPage({
           onFile={CREDIT_DOCUMENT_KINDS.filter((kind) => filed.some((a) => a.kind === kind))}
           byManager={!isSalesman}
           requests={await requestsSent(userId, customer.id, toSend)}
-          merged={await mergedInto(customer.id)}
+          merged={await mergedAwayInto(prisma, customer.id)}
           returned={fillIn ? { id: returned.id, papers: kept } : undefined}
         />
       ) : (

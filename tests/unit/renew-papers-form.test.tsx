@@ -382,10 +382,11 @@ describe('a request that was sent back', () => {
     expect(submitButton().disabled).toBe(false);
   });
 
-  it('a paper he leaves out stays on his list, with the pages he sent; one he only began here does not', () => {
-    // Clear takes the whole request, so it is not offered for one paper of it.
+  it('a paper he leaves out stays on his list; one he only began here does not', () => {
+    // Clear takes the whole request, so it is not offered for one paper of it. Nothing is said of
+    // the pages he sent: the list keeps the paper longer than those, and the page says how long.
     const STAYS =
-      'It will not be sent now. It stays on your list, with the pages you sent, until you send it or clear the whole request.';
+      'It will not be sent now. It stays on your list until you send it or clear the whole request.';
     open({
       returned: {
         id: 'e-back',
@@ -397,11 +398,7 @@ describe('a request that was sent back', () => {
     choose(ID);
     expect(paper(ID).getByText(STAYS)).toBeTruthy();
     choose(TAX);
-    expect(
-      paper(TAX).getByText(
-        'It will not be sent now. It stays on your list until you send it or clear the whole request.'
-      )
-    ).toBeTruthy();
+    expect(paper(TAX).getByText(STAYS)).toBeTruthy();
     choose(VAT);
     take('VAT_CERT', 'v1');
     choose(VAT);
@@ -425,7 +422,7 @@ describe('a request that was sent back', () => {
     choose(ID);
     expect(
       paper(ID).getByText(
-        'It will not be sent now. It stays on your list, with the pages you sent, until you send it or clear it.'
+        'It will not be sent now. It stays on your list until you send it or clear it.'
       )
     ).toBeTruthy();
   });
@@ -968,7 +965,7 @@ describe('the pages on the phone', () => {
     const first = open({ requests: [went('e-old', { VAT_CERT: ['v1', 'v2'] })] });
     expect(note()).toBeNull();
     expect(leftNote()).toBe(
-      'Not sent, and not in the form: 1 page of VAT registration certificate. The paper was sent or cleared without it. A paper is always sent whole: to send it again, take all its pages.'
+      'Not sent, and not in the form: 1 page of VAT registration certificate. The paper was sent or cleared without it. A paper is always sent whole: if you send it again, check that all its pages are in the form.'
     );
     expect(box(VAT).checked).toBe(false);
     expect(screen.getByText('Choose the paper to renew.')).toBeTruthy();
@@ -979,7 +976,7 @@ describe('the pages on the phone', () => {
     ]);
     open({ requests: [went('e-old', { VAT_CERT: ['v1'], TAX_CARD: ['t1'] })] });
     expect(leftNote()).toBe(
-      'Not sent, and not in the form: 2 pages of VAT registration certificate, 1 page of Tax card. These papers were sent or cleared without them. A paper is always sent whole: to send one again, take all its pages.'
+      'Not sent, and not in the form: 2 pages of VAT registration certificate, 1 page of Tax card. These papers were sent or cleared without them. A paper is always sent whole: if you send one again, check that all its pages are in the form.'
     );
   });
 
@@ -1093,6 +1090,33 @@ describe('the pages on the phone', () => {
     expect(paper(ID).getByRole('link', { name: 'Show it' }).getAttribute('href')).toBe(
       '/customers/c1/renew-papers?returned=e-back'
     );
+  });
+
+  // Two of his, one of each customer, sent back for the same paper before the two were merged.
+  it('on two other forms: each is said, with its own way there', () => {
+    const other = went('e-other', { ID_CARD: ['x1'] }, ['ID_CARD']);
+    put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2', 'b1'] }]);
+    put(BACK.replace('e-back', 'e-other'), [{ kind: 'ID_CARD', chosen: true, ids: ['x1', 'x2', 'x3'] }]);
+    open({ requests: [waiting, other] });
+    expect(paper(ID).getAllByText(/^You also took/).map((p) => p.textContent!.slice(0, 22))).toEqual([
+      'You also took 1 page o',
+      'You also took 2 pages ',
+    ]);
+    expect(paper(ID).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+      '/customers/c1/renew-papers?returned=e-back',
+      '/customers/c1/renew-papers?returned=e-other',
+    ]);
+  });
+
+  it('and not said any more once the request has arrived: nothing goes from here then', async () => {
+    h.post.mockResolvedValue(landed({ replayed: true }));
+    put(NEW, [{ kind: 'ID_CARD', chosen: true, ids: ['n1'] }]);
+    open({ returned, requests: [waiting] });
+    expect(paper(ID).getByText(/^You also took 1 page/)).toBeTruthy();
+    fireEvent.click(submitButton());
+    await waitFor(() => expect(submitButton().textContent).toBe('Sent ✓'), SLOW);
+    expect(paper(ID).queryByText(/^You also took/)).toBeNull();
+    expect(stored(NEW)).toBeNull();
   });
 
   // Android drops the page behind the camera, and the photo with it.
@@ -1284,6 +1308,14 @@ describe('the pages on the phone', () => {
     choose(VAT);
     take('VAT_CERT', 'v1');
     expect(screen.getByText(SAID)).toBeTruthy();
+    // Nor does the sentence under a paper that he closes promise it.
+    choose(VAT);
+    expect(
+      paper(VAT).getByText(
+        'It will not be sent now. This phone could not keep the new pages you took of it. If you do not send them now, you may have to take them again.'
+      )
+    ).toBeTruthy();
+    choose(VAT);
     expect(stored(NEW)!.papers).toEqual(taken);
     // Nor when he sends that paper: he has not heard of those two. The next form tells him.
     h.post.mockResolvedValue(landed());

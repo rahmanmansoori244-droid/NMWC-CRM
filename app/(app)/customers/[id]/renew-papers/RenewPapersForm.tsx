@@ -273,7 +273,7 @@ export function RenewPapersForm({
           more.length > 0
             ? 'These papers were sent or cleared without them'
             : `The paper was sent or cleared without ${one!.pages === 1 ? 'it' : 'them'}`
-        }. A paper is always sent whole: to send ${more.length > 0 ? 'one' : 'it'} again, take all its pages.`
+        }. A paper is always sent whole: if you send ${more.length > 0 ? 'one' : 'it'} again, check that all its pages are in the form.`
       );
     }
     setElsewhere(opened.elsewhere);
@@ -468,7 +468,8 @@ export function RenewPapersForm({
         const { chosen: isChosen, pages } = papers[kind];
         const isOnFile = onFile.includes(kind);
         const before = sentBefore(kind);
-        const other = elsewhere.find((p) => p.kind === kind);
+        // On two other forms, where a merge brought together two requests that wait for this paper.
+        const others = arrived ? [] : elsewhere.filter((p) => p.kind === kind);
         const id = `${uid}-${kind}`;
         return (
           <section
@@ -510,14 +511,16 @@ export function RenewPapersForm({
             {!isChosen && (before || pages.ids.length > 0) && (
               <p className="text-sm text-slate-600">
                 {before
-                  ? `It will not be sent now. It stays on your list${before.attachmentIds.length > 0 ? ', with the pages you sent,' : ''} until you send it or clear ${returned!.papers.length > 1 ? 'the whole request' : 'it'}.`
+                  ? `It will not be sent now. It stays on your list until you send it or clear ${returned!.papers.length > 1 ? 'the whole request' : 'it'}.`
                   : 'It will not be sent now.'}
                 {pages.ids.some((x) => !kept.has(x)) &&
-                  ' The new pages you took of it stay on this phone.'}
+                  (storageFailed
+                    ? ' This phone could not keep the new pages you took of it. If you do not send them now, you may have to take them again.'
+                    : ' The new pages you took of it stay on this phone.')}
               </p>
             )}
-            {other && (
-              <p className="text-sm text-slate-600">
+            {others.map((other) => (
+              <p key={other.returned} className="text-sm text-slate-600">
                 You also took {pagesText(other.pages)} of this paper that{' '}
                 {other.pages === 1 ? 'is' : 'are'} not here. If you send the paper from here,{' '}
                 {other.pages === 1 ? 'it is' : 'they are'} removed.{' '}
@@ -532,7 +535,7 @@ export function RenewPapersForm({
                   Show {other.pages === 1 ? 'it' : 'them'}
                 </Link>
               </p>
-            )}
+            ))}
             {isChosen && (
               <div className="mt-1 space-y-2">
                 <p className="text-sm text-slate-600">

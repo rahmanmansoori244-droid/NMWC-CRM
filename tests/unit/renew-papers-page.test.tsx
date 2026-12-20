@@ -846,13 +846,15 @@ describe('the pages his phone kept', () => {
     h.customers = [
       customer(),
       customer({ id: 'c-gone', deletedAt: new Date('2026-12-18T06:00:00Z'), mergedIntoId: 'c1' }),
+      customer({ id: 'c-before', deletedAt: new Date('2026-12-17T06:00:00Z'), mergedIntoId: 'c-gone' }),
       customer({ id: 'c-other', deletedAt: new Date('2026-12-18T06:00:00Z'), mergedIntoId: 'c7' }),
     ];
     const under = (id: string) => `nmwc:create:u-sales:papers:${id}:new`;
     keep(under('c-gone'), [{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    keep(under('c-before'), [{ kind: 'ID_CARD', chosen: true, ids: ['i1'] }]);
     keep(under('c-other'), [{ kind: 'VAT_CERT', chosen: true, ids: ['v1'] }]);
     await open();
-    expect(slots()).toEqual(['t1', 'empty']);
+    expect(slots()).toEqual(['i1', 'empty', 't1', 'empty']);
     expect(Object.keys(window.localStorage).sort()).toEqual([NEW, under('c-other')].sort());
   });
 

@@ -14,11 +14,17 @@
  * left of one that has gone without it is never put back as a paper: openPaperCopies takes
  * it out and counts it, and the form tells him. That holds however the paper went: with no
  * answer, or from his other phone. So each paper on the phone names the requests that the form
- * he worked on knew of: one it does not name was sent since, and no clock is asked. Random
- * stories were played over these functions to find what still slipped through (2026-12-20).
+ * he worked on knew of: one it does not name was sent since, and no clock is asked. After a
+ * merge it can be an older one, sent for the other of the two customers: told as well, because
+ * nothing here can say which was first. Random stories were played over these functions to find
+ * what still slipped through (2026-12-20).
  */
 import { parsePaperPagesCopy, type KeptPaper, type PaperPagesCopy } from './create-draft';
-import { CREDIT_DOCUMENT_KINDS, type CreditDocumentKind } from './credit-documents';
+import {
+  CREDIT_DOCUMENT_KINDS,
+  MAX_PAGES_PER_DOCUMENT,
+  type CreditDocumentKind,
+} from './credit-documents';
 import { deviceDraftExpired, paperPagesDraftKey } from './device-drafts';
 import { renewedPaperIds, type RenewedPaper } from './renewed-papers';
 
@@ -141,13 +147,6 @@ export function openPaperCopies(
     expired: null,
     refused: false,
   };
-  let lists: Map<string, PaperPagesCopy>;
-  try {
-    for (const customerId of merged) bringMerged({ ...of, customerId }, of);
-    lists = readLists(of);
-  } catch {
-    return { ...opened, refused: true };
-  }
   const sent = new Set(requests.flatMap((r) => renewedPaperIds(r.papers)));
   const unsent = (p: KeptPaper) => p.ids.filter((id) => !sent.has(id));
   // That paper has gone with a request that the form he worked on did not know of.
@@ -156,21 +155,31 @@ export function openPaperCopies(
       (r) => r.stands && r.papers.some((x) => x.kind === p.kind) && !p.knew?.includes(r.id)
     );
 
-  // Past their keep time: deleted, whichever of the customer's forms this is.
-  const old = new Set<CreditDocumentKind>();
-  let since: number | null = null;
-  for (const [list, { papers, savedAt }] of lists) {
-    if (!deviceDraftExpired(savedAt)) continue;
-    lists.delete(list);
-    window.localStorage.removeItem(keyOf(of, list));
-    for (const p of papers) {
-      if (unsent(p).length === 0) continue;
-      old.add(p.kind);
-      since = oldest(since, savedAt);
+  let lists: Map<string, PaperPagesCopy>;
+  try {
+    const gone = merged.map((customerId): PaperCopiesOf => ({ ...of, customerId }));
+    // Past their keep time: deleted, whichever of the customer's forms this is. And before a
+    // list is joined to a younger one: it would be as young as that.
+    const old = new Set<CreditDocumentKind>();
+    let since: number | null = null;
+    for (const [whose, all] of [of, ...gone].map((x) => [x, readLists(x)] as const)) {
+      for (const [list, { papers, savedAt }] of all) {
+        if (!deviceDraftExpired(savedAt)) continue;
+        window.localStorage.removeItem(keyOf(whose, list));
+        for (const p of papers) {
+          if (unsent(p).length === 0) continue;
+          old.add(p.kind);
+          since = oldest(since, savedAt);
+        }
+      }
     }
-  }
-  if (old.size > 0) {
-    opened.expired = { kinds: CREDIT_DOCUMENT_KINDS.filter((kind) => old.has(kind)), savedAt: since };
+    if (old.size > 0) {
+      opened.expired = { kinds: CREDIT_DOCUMENT_KINDS.filter((kind) => old.has(kind)), savedAt: since };
+    }
+    for (const from of gone) bringMerged(from, of);
+    lists = readLists(of);
+  } catch {
+    return { ...opened, refused: true };
   }
 
   const now = new Map<string, PaperPagesCopy>();
@@ -188,19 +197,31 @@ export function openPaperCopies(
   const gained = new Set<string>();
   for (const { paper, savedAt } of misplaced) {
     // It went, no answer came, and it stayed here. If it was sent back since, it is that
-    // request's paper, with whatever he added to it after it had gone.
+    // request's paper, as he has left it since. A page that went and never was on this phone is
+    // put back with it: he had corrected the same paper on his other phone, and without that
+    // page this one would be a page short. One that he took off here stays off.
     const back = requests.find(
       (r) =>
         r.waitsFor.includes(paper.kind) &&
         renewedPaperIds(r.papers).some((id) => paper.ids.includes(id))
     );
     const its = back && now.get(back.id);
-    if (back && !its?.papers.some((p) => p.kind === paper.kind)) {
+    const went = back?.papers.find((p) => p.kind === paper.kind)?.attachmentIds ?? [];
+    const stays = went.filter((id) => !paper.off?.includes(id));
+    const ids = stays.every((id) => paper.ids.includes(id))
+      ? paper.ids
+      : [...stays, ...unsent(paper)];
+    if (
+      back &&
+      ids.length <= MAX_PAGES_PER_DOCUMENT &&
+      !its?.papers.some((p) => p.kind === paper.kind)
+    ) {
+      const whole = { ...paper, ids };
       now.set(
         back.id,
         its
-          ? { papers: [...its.papers, paper], savedAt: newest(its.savedAt, savedAt) }
-          : { papers: [paper], savedAt }
+          ? { papers: [...its.papers, whole], savedAt: newest(its.savedAt, savedAt) }
+          : { papers: [whole], savedAt }
       );
       gained.add(back.id);
     } else {
@@ -285,11 +306,23 @@ export function keepPaperCopies(
     // As it will be read back.
     const after = parsePaperPagesCopy(JSON.stringify({ papers: next }))?.papers ?? [];
     if (after.length === before.length && after.every((p, i) => sameWork(p, before[i]))) return;
+    const shown = (p: KeptPaper) =>
+      list === returned?.id
+        ? (returned.papers.find((x) => x.kind === p.kind)?.attachmentIds ?? [])
+        : [];
     writeList(of, list, {
       papers: after.map((p) => {
-        const knew = before.find((x) => x.kind === p.kind)?.knew ?? [];
         // This form opened with it, so it knows what that one knew as well.
-        return { knew: [...new Set([...knew, ...requests.map((r) => r.id)])], ...p };
+        const was = before.find((x) => x.kind === p.kind);
+        const knew = [...(was?.knew ?? []), ...requests.map((r) => r.id)];
+        const off = [...(was?.off ?? []), ...(was?.ids ?? []), ...shown(p)].filter(
+          (id) => !p.ids.includes(id)
+        );
+        return {
+          knew: [...new Set(knew)],
+          ...(off.length > 0 ? { off: [...new Set(off)] } : {}),
+          ...p,
+        };
       }),
       savedAt: Date.now(),
     });
@@ -299,8 +332,9 @@ export function keepPaperCopies(
   write(OWN, [
     // What the customer's list has of the request's papers is not on this form, and stays.
     ...(readList(of, OWN)?.papers.filter(ofRequest) ?? []),
-    // Not a tick alone. It came back, without a page, for a paper that had gone meanwhile.
-    ...papers.filter((p) => !ofRequest(p) && (p.ids.length > 0 || p.coming)),
+    // Not a tick alone. It came back, without a page, for a paper that had gone meanwhile. Nor a
+    // photo that was lost, once he has closed that paper: he has read it.
+    ...papers.filter((p) => !ofRequest(p) && (p.ids.length > 0 || (p.chosen && p.coming))),
   ]);
 }
 

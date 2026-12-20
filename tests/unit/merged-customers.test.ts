@@ -5,7 +5,12 @@
  * merges, and to nobody when the chain ends in a customer archived without one.
  */
 import { describe, expect, it } from 'vitest';
-import { mergedCodeMatches, survivorOf, MERGE_CHAIN_LIMIT } from '@/lib/merged-customers';
+import {
+  mergedAwayInto,
+  mergedCodeMatches,
+  survivorOf,
+  MERGE_CHAIN_LIMIT,
+} from '@/lib/merged-customers';
 
 type Row = { id: string; nmwcCode: string; legalName: string; temixCode?: string | null; deletedAt: Date | null; mergedIntoId: string | null };
 
@@ -59,6 +64,29 @@ describe('survivorOf', () => {
     expect(await survivorOf(c, 'x')).toBeNull();
     expect(await survivorOf(c, 'into-arch')).toBeNull();
     expect(MERGE_CHAIN_LIMIT).toBeGreaterThan(1);
+  });
+});
+
+describe('mergedAwayInto', () => {
+  const reader = (into: Record<string, string>) =>
+    ({
+      customer: {
+        findMany: async ({ where }: { where: { mergedIntoId: { in: string[] } } }) =>
+          Object.entries(into)
+            .filter(([, winner]) => where.mergedIntoId.in.includes(winner))
+            .map(([id]) => ({ id })),
+      },
+    }) as never;
+
+  it('every customer that ended up in this one, through merges of merges; no other', async () => {
+    const c = reader({ A: 'B', B: 'C', D: 'C', E: 'F' });
+    expect(await mergedAwayInto(c, 'C')).toEqual(['B', 'D', 'A']);
+    expect(await mergedAwayInto(c, 'B')).toEqual(['A']);
+    expect(await mergedAwayInto(c, 'A')).toEqual([]);
+  });
+
+  it('a loop ends', async () => {
+    expect(await mergedAwayInto(reader({ x: 'y', y: 'x' }), 'x')).toEqual(['y']);
   });
 });
 
