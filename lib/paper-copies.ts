@@ -160,21 +160,19 @@ export function openPaperCopies(
     const gone = merged.map((customerId): PaperCopiesOf => ({ ...of, customerId }));
     // Past their keep time: deleted, whichever of the customer's forms this is. And before a
     // list is joined to a younger one: it would be as young as that.
-    const old = new Set<CreditDocumentKind>();
-    let since: number | null = null;
     for (const [whose, all] of [of, ...gone].map((x) => [x, readLists(x)] as const)) {
       for (const [list, { papers, savedAt }] of all) {
         if (!deviceDraftExpired(savedAt)) continue;
         window.localStorage.removeItem(keyOf(whose, list));
-        for (const p of papers) {
-          if (unsent(p).length === 0) continue;
-          old.add(p.kind);
-          since = oldest(since, savedAt);
-        }
+        const kinds = papers.filter((p) => unsent(p).length > 0).map((p) => p.kind);
+        if (kinds.length === 0) continue;
+        // With each list that goes: the phone may refuse the next one.
+        const told = [...(opened.expired?.kinds ?? []), ...kinds];
+        opened.expired = {
+          kinds: CREDIT_DOCUMENT_KINDS.filter((kind) => told.includes(kind)),
+          savedAt: oldest(opened.expired?.savedAt ?? null, savedAt),
+        };
       }
-    }
-    if (old.size > 0) {
-      opened.expired = { kinds: CREDIT_DOCUMENT_KINDS.filter((kind) => old.has(kind)), savedAt: since };
     }
     for (const from of gone) bringMerged(from, of);
     lists = readLists(of);
@@ -197,26 +195,25 @@ export function openPaperCopies(
   const gained = new Set<string>();
   for (const { paper, savedAt } of misplaced) {
     // It went, no answer came, and it stayed here. If it was sent back since, it is that
-    // request's paper, as he has left it since. A page that went and never was on this phone is
-    // put back with it: he had corrected the same paper on his other phone, and without that
-    // page this one would be a page short. One that he took off here stays off.
+    // request's paper, as he has left it since. But if a page went that never stood here, he sent
+    // it from his other phone, after this: then it is as it went, with the new photos he has here.
+    // Without that page it would be a page short. With no page left on it here, nothing is brought.
+    const stood = paper.ids.length > 0 ? [...paper.ids, ...(paper.off ?? [])] : [];
     const back = requests.find(
       (r) =>
-        r.waitsFor.includes(paper.kind) &&
-        renewedPaperIds(r.papers).some((id) => paper.ids.includes(id))
+        r.waitsFor.includes(paper.kind) && renewedPaperIds(r.papers).some((id) => stood.includes(id))
     );
     const its = back && now.get(back.id);
     const went = back?.papers.find((p) => p.kind === paper.kind)?.attachmentIds ?? [];
-    const stays = went.filter((id) => !paper.off?.includes(id));
-    const ids = stays.every((id) => paper.ids.includes(id))
-      ? paper.ids
-      : [...stays, ...unsent(paper)];
+    const whole = went.every((id) => stood.includes(id))
+      ? paper
+      : { ...paper, chosen: true, ids: [...went, ...unsent(paper)] };
     if (
       back &&
-      ids.length <= MAX_PAGES_PER_DOCUMENT &&
+      changedFrom(back, whole) &&
+      whole.ids.length <= MAX_PAGES_PER_DOCUMENT &&
       !its?.papers.some((p) => p.kind === paper.kind)
     ) {
-      const whole = { ...paper, ids };
       now.set(
         back.id,
         its
@@ -279,8 +276,8 @@ export function openPaperCopies(
   return opened;
 }
 
-/** Whether a paper of the request is not as its form opens: chosen, with the pages it holds. */
-function changedFrom(returned: ReturnedPapers, p: KeptPaper): boolean {
+/** Whether a paper of the request is not as its form opens: chosen, with its pages. */
+function changedFrom(returned: Pick<ReturnedPapers, 'papers'>, p: KeptPaper): boolean {
   const held = returned.papers.find((x) => x.kind === p.kind)?.attachmentIds ?? [];
   return !p.chosen || !!p.coming || p.ids.join() !== held.join();
 }
@@ -306,22 +303,16 @@ export function keepPaperCopies(
     // As it will be read back.
     const after = parsePaperPagesCopy(JSON.stringify({ papers: next }))?.papers ?? [];
     if (after.length === before.length && after.every((p, i) => sameWork(p, before[i]))) return;
-    const shown = (p: KeptPaper) =>
-      list === returned?.id
-        ? (returned.papers.find((x) => x.kind === p.kind)?.attachmentIds ?? [])
-        : [];
     writeList(of, list, {
       papers: after.map((p) => {
         // This form opened with it, so it knows what that one knew as well.
         const was = before.find((x) => x.kind === p.kind);
         const knew = [...(was?.knew ?? []), ...requests.map((r) => r.id)];
-        const off = [...(was?.off ?? []), ...(was?.ids ?? []), ...shown(p)].filter(
-          (id) => !p.ids.includes(id)
-        );
+        const off = [...(was?.off ?? []), ...(p.off ?? [])].filter((id) => !p.ids.includes(id));
         return {
           knew: [...new Set(knew)],
-          ...(off.length > 0 ? { off: [...new Set(off)] } : {}),
           ...p,
+          off: off.length > 0 ? [...new Set(off)] : undefined,
         };
       }),
       savedAt: Date.now(),
@@ -375,15 +366,18 @@ export type ClearedPapers = PaperCopiesOf & {
   pages: readonly string[];
 };
 
-/** Of the customer's list, what did not go with that request: a paper that did, and got no answer, is the request's. */
-const notOf = (pages: readonly string[]) => (p: KeptPaper) => !p.ids.some((id) => pages.includes(id));
+/** Of the customer's list, what stays: not a paper he clears that went with that request and got no answer. */
+const staysAfter =
+  ({ papers, pages }: ClearedPapers) =>
+  (p: KeptPaper) =>
+    !papers.includes(p.kind) || !p.ids.some((id) => pages.includes(id));
 
 /** Whether this phone has photos of the customer's papers that stay when he clears the request. */
-export function otherPhotosStay({ pages, ...of }: ClearedPapers): boolean {
+export function otherPhotosStay(cleared: ClearedPapers): boolean {
   try {
-    const own = readList(of, OWN);
+    const own = readList(cleared, OWN);
     if (!own || deviceDraftExpired(own.savedAt)) return false;
-    return own.papers.some((p) => p.ids.length > 0 && notOf(pages)(p));
+    return own.papers.some((p) => p.ids.length > 0 && staysAfter(cleared)(p));
   } catch {
     return false;
   }
@@ -394,15 +388,15 @@ export function otherPhotosStay({ pages, ...of }: ClearedPapers): boolean {
  * has sent again since can be in its list too, with a page he added after it had gone. That
  * one is the newer request's, and the next form that opens puts it there.
  */
-export function clearPaperCopy(editId: string, { papers, pages, ...of }: ClearedPapers): void {
+export function clearPaperCopy(editId: string, cleared: ClearedPapers): void {
   try {
-    const its = readList(of, editId);
-    writeList(of, editId, {
+    const its = readList(cleared, editId);
+    writeList(cleared, editId, {
       savedAt: its?.savedAt,
-      papers: its?.papers.filter((p) => !papers.includes(p.kind)) ?? [],
+      papers: its?.papers.filter((p) => !cleared.papers.includes(p.kind)) ?? [],
     });
-    const own = readList(of, OWN);
-    if (own) writeList(of, OWN, { ...own, papers: own.papers.filter(notOf(pages)) });
+    const own = readList(cleared, OWN);
+    if (own) writeList(cleared, OWN, { ...own, papers: own.papers.filter(staysAfter(cleared)) });
   } catch {
     /* a browser that refuses storage has nothing stored */
   }

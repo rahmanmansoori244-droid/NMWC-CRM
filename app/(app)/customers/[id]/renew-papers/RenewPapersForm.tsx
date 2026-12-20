@@ -85,6 +85,8 @@ type Paper = {
   pages: DocumentPages;
   /** 'now': the camera is open for it. 'before': a photo of it was lost with the page on an earlier visit. */
   awaited?: 'now' | 'before';
+  /** The pages he took off it, or took again, on this phone. They may have gone with a Submit that got no answer. */
+  off?: string[];
 };
 type Papers = Record<CreditDocumentKind, Paper>;
 
@@ -170,7 +172,8 @@ export function RenewPapersForm({
     setPaper(kind, (p) => {
       const pages = update(p.pages);
       const gotOn = pages.ids.some((id) => !p.pages.ids.includes(id));
-      return { ...p, pages, awaited: gotOn && p.awaited === 'before' ? undefined : p.awaited };
+      const off = [...(p.off ?? []), ...p.pages.ids].filter((id) => !pages.ids.includes(id));
+      return { ...p, pages, off, awaited: gotOn && p.awaited === 'before' ? undefined : p.awaited };
     });
 
   const chosen = CREDIT_DOCUMENT_KINDS.filter((kind) => papers[kind].chosen);
@@ -210,9 +213,9 @@ export function RenewPapersForm({
   const of = { userId: sessionUserId, customerId };
   const content = JSON.stringify(
     CREDIT_DOCUMENT_KINDS.map((kind): KeptPaper => {
-      const { chosen: isChosen, pages, awaited } = papers[kind];
+      const { chosen: isChosen, pages, awaited, off } = papers[kind];
       const coming = !!awaited || (goingUp[kind] ?? 0) > 0 || (unsent[kind] ?? 0) > 0;
-      return { kind, chosen: isChosen, ids: pages.ids, ...(coming ? { coming: true } : {}) };
+      return { kind, chosen: isChosen, ids: pages.ids, off, ...(coming ? { coming: true } : {}) };
     })
   );
   // Nothing is tapped or written before what was kept has been read and put back.
@@ -248,21 +251,29 @@ export function RenewPapersForm({
       setPapers((all) => ({
         ...all,
         ...Object.fromEntries(
-          back.map(({ kind, chosen: isChosen, ids, coming }): [CreditDocumentKind, Paper] => [
+          back.map(({ kind, chosen: isChosen, ids, coming, off }): [CreditDocumentKind, Paper] => [
             kind,
             // A fresh empty slot, as after any page that came in.
-            { chosen: isChosen, pages: { ids, emptySlot: 1 }, awaited: coming ? 'before' : undefined },
+            { chosen: isChosen, pages: { ids, emptySlot: 1 }, awaited: coming ? 'before' : undefined, off },
           ])
         ),
       }));
       const added = back.reduce((n, p) => n + p.ids.filter((id) => !kept.has(id)).length, 0);
+      // The page above says that the pages he sent are below.
+      const gone = back.flatMap(
+        ({ kind, ids }) => sentBefore(kind)?.attachmentIds.filter((id) => !ids.includes(id)) ?? []
+      ).length;
       const age = draftAgeText(opened.savedAt);
       notes.push(
         `${
           added > 0
             ? `Restored ${pagesText(added)} you had added on this phone`
             : 'Restored the papers as you left them on this phone'
-        }${age ? ` (saved ${age})` : ''}. Check the papers, then submit.`
+        }${age ? ` (saved ${age})` : ''}. ${
+          gone > 0
+            ? `${pagesText(gone)} you sent ${gone === 1 ? 'is' : 'are'} not in the form: you removed or retook ${gone === 1 ? 'it' : 'them'} on this phone. `
+            : ''
+        }Check the papers, then submit.`
       );
     }
     if (notes.length > 0) setRestoredNote(notes.join(' '));
@@ -515,7 +526,7 @@ export function RenewPapersForm({
                   : 'It will not be sent now.'}
                 {pages.ids.some((x) => !kept.has(x)) &&
                   (storageFailed
-                    ? ' This phone could not keep the new pages you took of it. If you do not send them now, you may have to take them again.'
+                    ? ' This phone may not keep the new pages you took of it. If you do not send them now, you may have to take them again.'
                     : ' The new pages you took of it stay on this phone.')}
               </p>
             )}

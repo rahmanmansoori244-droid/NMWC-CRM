@@ -1219,7 +1219,7 @@ describe('the pages on the phone', () => {
 
     const second = open({ returned, requests });
     expect(note()).toBe(
-      'Restored 1 page you had added on this phone (saved just now). Check the papers, then submit.'
+      'Restored 1 page you had added on this phone (saved just now). 1 page you sent is not in the form: you removed or retook it on this phone. Check the papers, then submit.'
     );
     expect(pagesOf(ID)).toEqual(['i1', 'i3', 'empty']);
     expect(box(TAX).checked).toBe(false);
@@ -1239,9 +1239,62 @@ describe('the pages on the phone', () => {
     put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['i1'] }]);
     open({ returned, requests: [waiting] });
     expect(note()).toBe(
-      'Restored the papers as you left them on this phone (saved 2 hours ago). Check the papers, then submit.'
+      'Restored the papers as you left them on this phone (saved 2 hours ago). 1 page you sent is not in the form: you removed or retook it on this phone. Check the papers, then submit.'
     );
     expect(pagesOf(ID)).toEqual(['i1', 'empty']);
+  });
+
+  it('sent again from his other phone meanwhile: the pages that went, with the one he took here', () => {
+    put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['n1'], off: ['i1', 'i2'] }]);
+    const since = (...pages: string[]) => ({
+      returned: { id: 'e-2', papers: [{ kind: 'ID_CARD' as const, attachmentIds: pages }] },
+      requests: [went('e-2', { ID_CARD: pages }, ['ID_CARD']), went('e-back', { ID_CARD: ['i1', 'i2'] })],
+    });
+    const first = open(since('i1', 'o1'));
+    expect(pagesOf(ID)).toEqual(['i1', 'o1', 'n1', 'empty']);
+    expect(note()).toBe(
+      'Restored 1 page you had added on this phone (saved 2 hours ago). Check the papers, then submit.'
+    );
+    first.unmount();
+    // Only pages that stood here too: as he left it here. He reads that others went.
+    window.localStorage.clear();
+    put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['n1'], off: ['i1', 'i2'] }]);
+    open(since('i1', 'i2'));
+    expect(pagesOf(ID)).toEqual(['n1', 'empty']);
+    expect(note()).toBe(
+      'Restored 1 page you had added on this phone (saved 2 hours ago). 2 pages you sent are not in the form: you removed or retook them on this phone. Check the papers, then submit.'
+    );
+  });
+
+  // With that page off, the paper is as the form opened. The list had nothing to keep of it, and
+  // forgot the page: it came back beside the one he took in its place (fifth review, 2026-12-20).
+  it('a page he added, sent without an answer and removed is not there again beside the next one', async () => {
+    h.post.mockResolvedValue({ kind: 'unconfirmed' });
+    const first = open({ returned, requests: [waiting] });
+    take('ID_CARD', 'bad');
+    fireEvent.click(submitButton());
+    await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
+    act(() => pageSlot('bad').onChange!(null));
+    expect(stored(BACK)).toBeNull();
+    take('ID_CARD', 'good');
+    first.unmount();
+    // And once more on the next form of it, as Back shows it.
+    const second = open({ returned, requests: [waiting] });
+    act(() => pageSlot('good').onChange!(null));
+    expect(stored(BACK)).toBeNull();
+    take('ID_CARD', 'best');
+    second.unmount();
+
+    const since = { ID_CARD: ['i1', 'i2', 'bad'], TAX_CARD: ['t1'] };
+    open({
+      returned: {
+        id: 'e-2',
+        papers: [{ kind: 'ID_CARD', attachmentIds: since.ID_CARD }, returned.papers[1]!],
+      },
+      requests: [went('e-2', since, ['ID_CARD', 'TAX_CARD']), went('e-back', { ID_CARD: ['i1', 'i2'], TAX_CARD: ['t1'] })],
+    });
+    expect(pagesOf(ID)).toEqual(['i1', 'i2', 'best', 'empty']);
+    expect(leftNote()).toBeNull();
   });
 
   it('each customer and each user has lists of its own', () => {
@@ -1312,7 +1365,7 @@ describe('the pages on the phone', () => {
     choose(VAT);
     expect(
       paper(VAT).getByText(
-        'It will not be sent now. This phone could not keep the new pages you took of it. If you do not send them now, you may have to take them again.'
+        'It will not be sent now. This phone may not keep the new pages you took of it. If you do not send them now, you may have to take them again.'
       )
     ).toBeTruthy();
     choose(VAT);
