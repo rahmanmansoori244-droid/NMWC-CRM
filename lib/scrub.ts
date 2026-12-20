@@ -108,7 +108,8 @@ export function scrubEmails(s: string): string {
 }
 
 /**
- * Replace phone numbers and e-mail addresses with placeholders.
+ * Replace phone numbers and e-mail addresses with placeholders, and cut off a record the
+ * database refused.
  *
  * The digit-run pattern deliberately also catches commercial-registration
  * numbers and customer codes: in this dataset a 7–12 digit run is personal or
@@ -150,12 +151,27 @@ export function isSelfMintedId(s: string): boolean {
   return m !== null && m.index === 0 && m[0].length === s.length;
 }
 
+/**
+ * A record the database refused. PostgreSQL ends such an error with the whole record,
+ * "Failing row contains (…)": a name, an address, a note, which no pattern can know, and
+ * until 2026-12-20 the line lib/db.ts writes for every failed statement had them all.
+ * Everything after those words goes, to the end: a value may hold a bracket or a line
+ * break of its own. What comes before them stays: the call, the SQLSTATE, the table and
+ * the rule.
+ */
+const REFUSED_RECORD = 'Failing row contains';
+
+function cutRefusedRecord(s: string): string {
+  const at = s.indexOf(REFUSED_RECORD);
+  return at === -1 ? s : `${s.slice(0, at + REFUSED_RECORD.length)} [record]`;
+}
+
 export function scrubString(s: string): string {
   // Park self-minted ids behind a placeholder, scrub, then put them back. Simpler
   // and more obviously correct than trying to express "not inside a UUID" in the
   // phone pattern itself, which is already the most delicate regex in the tree.
   const parked: string[] = [];
-  const masked = s.replace(SELF_MINTED, (m) => {
+  const masked = cutRefusedRecord(s).replace(SELF_MINTED, (m) => {
     parked.push(m);
     return ` ${parked.length - 1} `;
   });

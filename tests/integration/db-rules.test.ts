@@ -18,7 +18,9 @@
  *     not validated;
  *   - review of gap 31: the Temix-path count (scripts/ops/db-rules-report.ts)
  *     on the same kind of shadows: queued breakers, and the archived breakers of
- *     a batch not yet marked loaded, nothing else.
+ *     a batch not yet marked loaded, nothing else;
+ *   - the app's own log names the rule of a refused save and no value of the record,
+ *     through the real client and the real logger (lib/db.ts, lib/scrub.ts).
  *
  * Synthetic ZZ rows only, all inside ONE transaction that is rolled back at the
  * end; each refusal runs under a SAVEPOINT. Aborts on the production endpoint.
@@ -30,6 +32,7 @@
 import { pointsAtProduction } from '../../scripts/lib/assert-not-production';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { Prisma, PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db';
 import { src, withChangeContext } from '@/lib/change-context';
 import { CHECK_BY_ID } from '@/lib/integrity/checks';
 import { DB_RULES, DB_RULE_NAMES, checkRulesOf, type DbRule } from '@/lib/db-rules';
@@ -298,6 +301,35 @@ describe.skipIf(!ENABLED)('gap 31: the NOT VALID database rules on Postgres', ()
       expect((out.detail as { readyToValidate: string[]; missing: string[] }).readyToValidate).toEqual([]);
       expect((out.detail as { missing: string[] }).missing).toEqual([]);
     });
+  });
+
+  // PostgreSQL quotes the refused record in its error, and lib/db.ts logs every error.
+  it('a refused save is logged with its rule, and with no value of the record', async () => {
+    const name = `ZZ refused ${sfx}`;
+    const data = { nmwcCode: `C${SFX}-L`, legalName: name, contactPerson: 'Example Person', notes: 'ZZ pays late' };
+    const lines: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((c: string | Uint8Array) => (lines.push(String(c)), true));
+    try {
+      const said: string[] = [];
+      const catchIt = (write: Promise<unknown>) => write.then(() => expect.unreachable('it was saved'), (e: Error) => void said.push(e.message));
+      await catchIt(prisma.customer.create({ data: { ...data, crNumberNorm: 'cr-123' } }));
+      await catchIt(
+        prisma.$executeRaw`INSERT INTO "Customer" ("id", "nmwcCode", "legalName", "contactPerson", "notes", "crNumberNorm", "updatedAt")
+                           VALUES (${`zz-${sfx}`}, ${data.nmwcCode}, ${name}, ${data.contactPerson}, ${data.notes}, 'cr-123', now())`
+      );
+      // The proof is only one if the database did name them.
+      for (const m of said) expect(m).toContain(name);
+      expect(said).toHaveLength(2);
+      await vi.waitFor(() => expect(lines.filter((l) => l.includes('prisma.error')).length).toBeGreaterThanOrEqual(2));
+    } finally {
+      spy.mockRestore();
+    }
+    const logged = lines.filter((l) => l.includes('prisma.error'));
+    for (const line of logged) {
+      expect(line).toContain('Customer_crNumberNorm_shape');
+      expect(line).not.toMatch(/ZZ refused|Example Person|pays late/);
+    }
+    expect(await prisma.customer.count({ where: { nmwcCode: data.nmwcCode } })).toBe(0);
   });
 
   // Review of gap 31 (2026-10-25): a multi-row statement fails whole on one row
