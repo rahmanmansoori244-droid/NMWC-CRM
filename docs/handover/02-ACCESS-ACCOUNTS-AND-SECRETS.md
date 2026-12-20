@@ -322,7 +322,7 @@ documentation on project transfer before you do that. Billing is a separate step
 1. The Git connection to the repository ([OPERATIONS §5b A](../OPERATIONS.md)).
 2. The plan is still Pro. The sub-daily schedules for keep-warm and the SLA sweep
    moved to Vercel because of Pro ([OPERATIONS §5d](../OPERATIONS.md)).
-3. Settings → Cron Jobs lists the five jobs, `email-drain` included. The in-app
+3. Observability → Schedules → Cron Jobs lists the jobs of `vercel.json`, `email-drain` included. The in-app
    **Service status** page says "Vercel last ran it" for keep-warm and the SLA sweep.
 4. Every Production name below is present. `npx vercel env ls` lists names; it needs
    your own `VERCEL_TOKEN` or a login ([OPERATIONS §3](../OPERATIONS.md)), and the

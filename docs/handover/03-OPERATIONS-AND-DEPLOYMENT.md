@@ -971,7 +971,7 @@ How the schedules authenticate and where to look:
 
   Do not run the scheduler's `apply` again.
 - Where to look:
-  - Vercel → Settings → Cron Jobs
+  - Vercel → Observability → Schedules → Cron Jobs
   - the Actions tab
   - the in-app **Service status** page (`/status`), which shows when Vercel last ran each job
 
@@ -1113,7 +1113,7 @@ start:
 |---|---|---|
 | Smoke fails | The failing check's `why it matters` line | [§6](#6-rolling-back) if a deploy caused it |
 | `Smoke production once it is serving this commit` red on `main` | The job log: is production serving the commit? | [§4.3](#43-if-deploy-watchsh-does-not-exit-0) |
-| The bearer health probe shows a job `stale`, `never` or `failed` | Vercel → Settings → Cron Jobs; the workflow's runs; `.cron.jobs[].lastError` | OPERATIONS §8, first symptom |
+| The bearer health probe shows a job `stale`, `never` or `failed` | Vercel → Observability → Schedules → Cron Jobs; the workflow's runs; `.cron.jobs[].lastError` | OPERATIONS §8, first symptom |
 | `/api/health` answers 503 | The bearer probe's `checks` | OPERATIONS §8, "returns degraded" |
 | Sign-in errors (500) | Sentry | OPERATIONS §8, "Sign-in 500s" |
 | Photo upload fails | Vercel logs for the presign route | OPERATIONS §8 |
