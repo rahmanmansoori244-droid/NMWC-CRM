@@ -11,7 +11,8 @@
  *   - what he took stays on his phone until it is sent, a photo that did not go up holds
  *     Submit, and clearing a sent-back paper keeps the photos of another one;
  *   - a Submit that arrived without an answer is not offered again: a page he added since
- *     would replace the whole paper, so he is told of it instead;
+ *     would replace the whole paper, so he is told of it instead. If that request comes
+ *     back, its form has the papers as he left them after that Submit;
  *   - a paper sent back stays on his list when he sends another one, until he sends
  *     that paper again;
  *   - a Manager's own goes straight to the Accountant, and he can clear it when it
@@ -51,6 +52,7 @@ import {
   onFile,
   openPaperForm,
   paperOnForm,
+  removePage,
   retakePage,
   sendPapers,
   sentPages,
@@ -144,6 +146,7 @@ test.describe('renewed credit papers', { tag: ['@desktop'] }, () => {
         { key: 'TWO', ...credit, phone: true, contact: 'Nasser Al Rawahi', branches: [{ key: 'S', route: 'A' }] },
         { key: 'KEEP', ...credit, phone: true, contact: 'Salim Al Habsi', branches: [{ key: 'S', route: 'A' }] },
         { key: 'LOST', ...credit, phone: true, contact: 'Hamed Al Balushi', branches: [{ key: 'S', route: 'A' }] },
+        { key: 'AGAIN', ...credit, phone: true, contact: 'Majid Al Saadi', branches: [{ key: 'S', route: 'A' }] },
         // No phone and no contact person: his own details are not complete.
         { key: 'GAP', ...credit, phone: null, contact: null, branches: [{ key: 'S', route: 'A' }] },
         { key: 'CASH', phone: true, contact: 'Yusuf Al Kindi', branches: [{ key: 'S', route: 'A' }] },
@@ -441,6 +444,50 @@ test.describe('renewed credit papers', { tag: ['@desktop'] }, () => {
     const tax = await sendPapers(phone, w, c.id);
     expect(Object.keys(await sentPages(tax))).toEqual(['TAX_CARD']);
     expect(await onFile(c.id, 'VAT_CERT')).toEqual(filed);
+  });
+
+  test('no answer, though it arrived, and it comes back: the papers are as he left them after that Submit', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const c = w.customer('AGAIN');
+    const phone = await pageAs(browser, w, 'SA', 'phone360');
+    await openPaperForm(phone, c.id);
+    await takePaper(phone, 'ID_CARD', 1);
+    await takePaper(phone, 'TAX_CARD', 1);
+    const first = await sendPapers(phone, w, c.id);
+    const manager = await pageAs(browser, w, 'M1', 'desktop');
+    await sendBack(manager, first, 'salesman', 'Both are blurred');
+
+    // He adds a page to one paper and takes the other again. It arrives, and he cannot know.
+    await openPaperForm(phone, c.id, `?returned=${first}`);
+    await takePaper(phone, 'ID_CARD', 1);
+    await retakePage(phone, 'TAX_CARD', 1);
+    const lost = await loseFirstReply(phone, '/api/forms/paper-renewal');
+    await submitPapers(phone).click();
+    await expect(phone.getByText(UNCONFIRMED_MESSAGE)).toBeVisible({ timeout: 60_000 });
+    expect(lost, 'the server did it').toMatchObject({ status: 200, error: null });
+    const { id: second } = await db.customerEdit.findFirstOrThrow({
+      where: { customerId: c.id, state: 'SUBMITTED' },
+      select: { id: true },
+    });
+    w.adopt.edit(second);
+
+    // He goes on where he stands: the page he added was the wrong one, and the other is blurred again.
+    await removePage(phone, 'ID_CARD', 2);
+    await retakePage(phone, 'TAX_CARD', 1);
+    await sendBack(manager, second, 'salesman', 'The second page is not his');
+
+    await openPaperForm(phone, c.id, `?returned=${second}`);
+    await expect(
+      phone.getByText(/^Restored 1 page you had added on this phone .*\. 2 pages you sent are not in the form: you removed or retook them on this phone\. /)
+    ).toBeVisible();
+    await expect(filledSlots(paperOnForm(phone, 'ID_CARD'))).toHaveCount(1);
+    await expect(filledSlots(paperOnForm(phone, 'TAX_CARD'))).toHaveCount(1);
+    await expectNoSideScroll(phone);
+    const third = await sendPapers(phone, w, c.id);
+    const [one, two, three] = await Promise.all([first, second, third].map(sentPages));
+    expect(three!.ID_CARD, 'the page he sent first, alone').toEqual(one!.ID_CARD);
+    expect(three!.TAX_CARD).toHaveLength(1);
+    expect([...one!.TAX_CARD!, ...two!.TAX_CARD!], 'the last photo he took').not.toContain(three!.TAX_CARD![0]);
   });
 
   test('a Manager’s own goes straight to the Accountant, and he can clear it when it comes back', async ({ browser }) => {

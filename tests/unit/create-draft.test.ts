@@ -429,14 +429,14 @@ describe('parsePaperPagesCopy — the pages of renewed credit papers kept on the
     expect([papers([]), papers('e1'), papers(undefined)]).toEqual([[{ ...bare, knew: [] }], [bare], [bare]]);
   });
 
-  it('the pages he took off it: ids only, each once, more than a paper may have', () => {
-    const papers = (off: unknown) =>
-      parsePaperPagesCopy(copy([{ kind: 'ID_CARD', chosen: true, ids: ['i1'], off }]))!.papers;
+  it('the pages that went with a Submit: ids only, each once, more than a paper may have', () => {
+    const papers = (tried: unknown) =>
+      parsePaperPagesCopy(copy([{ kind: 'ID_CARD', chosen: true, ids: ['i1'], tried }]))!.papers;
     const bare = { kind: 'ID_CARD', chosen: true, ids: ['i1'] };
     expect(papers(['a', 'b', 'a', '../x', 7, 'c', 'd', 'e'])).toEqual([
-      { ...bare, off: ['a', 'b', 'c', 'd', 'e'] },
+      { ...bare, tried: ['a', 'b', 'c', 'd', 'e'] },
     ]);
-    expect([papers([]), papers('a'), papers(undefined)]).toEqual([[{ ...bare, off: [] }], [bare], [bare]]);
+    expect([papers([]), papers('a'), papers(undefined)]).toEqual([[{ ...bare, tried: [] }], [bare], [bare]]);
   });
 
   it('only ids, no more than a paper may have, and no page in two papers', () => {

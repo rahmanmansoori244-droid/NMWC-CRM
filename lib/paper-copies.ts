@@ -16,8 +16,15 @@
  * answer, or from his other phone. So each paper on the phone names the requests that the form
  * he worked on knew of: one it does not name was sent since, and no clock is asked. After a
  * merge it can be an older one, sent for the other of the two customers: told as well, because
- * nothing here can say which was first. Random stories were played over these functions to find
- * what still slipped through (2026-12-20).
+ * nothing here can say which was first.
+ *
+ * A paper that went with no answer, and that he has changed since, is still his work: when that
+ * request is sent back, its form has the pages as he left them here, with the one he took off
+ * gone and the one he took again in its place. So each paper also names the pages that went
+ * with a Submit from this phone. A request with any other page in that paper was sent from his
+ * other phone.
+ *
+ * Random stories were played over these functions to find what still slipped through (2026-12-20).
  */
 import { parsePaperPagesCopy, type KeptPaper, type PaperPagesCopy } from './create-draft';
 import {
@@ -53,7 +60,7 @@ export type PagesOfPaper = { kind: CreditDocumentKind; pages: number };
 export type PagesOnOtherForm = PagesOfPaper & { returned: string | null };
 
 export type OpenedPapers = {
-  /** What the phone has for this form. A paper not named is as the page shows it. */
+  /** The papers of this form as he left them, where the form does not open with them like that. */
   papers: KeptPaper[];
   /** When that was last changed, the older of the two lists; null when nothing says so. */
   savedAt: number | null;
@@ -112,16 +119,24 @@ const newest = (a: unknown, b: unknown): unknown =>
 /**
  * A customer that was merged into this one has no form any more, and what he took for it is
  * this one's now. A paper that he took for both waits there until this one's is off the list.
+ * One of this customer's without work (tookOff) holds nothing up: the other takes its place.
  */
 function bringMerged(from: PaperCopiesOf, of: PaperCopiesOf): void {
   for (const [list, copy] of readLists(from)) {
     const here = readList(of, list);
-    const both = (p: KeptPaper) => !!here?.papers.some((x) => x.kind === p.kind);
+    const brought: KeptPaper[] = [];
+    const waiting: KeptPaper[] = [];
+    for (const p of copy.papers) {
+      const mine = here?.papers.find((x) => x.kind === p.kind);
+      if (mine && holdsWork(mine)) waiting.push(p);
+      else brought.push({ ...p, tried: triedOf(mine, p) });
+    }
+    const staying = here?.papers.filter((x) => !brought.some((p) => p.kind === x.kind)) ?? [];
     writeList(of, list, {
-      papers: [...(here?.papers ?? []), ...copy.papers.filter((p) => !both(p))],
+      papers: [...staying, ...brought],
       savedAt: here ? newest(here.savedAt, copy.savedAt) : copy.savedAt,
     });
-    writeList(from, list, { ...copy, papers: copy.papers.filter(both) });
+    writeList(from, list, { ...copy, papers: waiting });
   }
 }
 
@@ -149,6 +164,19 @@ export function openPaperCopies(
   };
   const sent = new Set(requests.flatMap((r) => renewedPaperIds(r.papers)));
   const unsent = (p: KeptPaper) => p.ids.filter((id) => !sent.has(id));
+  const wentWith = (r: SentPaperRequest | undefined, kind: CreditDocumentKind) =>
+    r?.papers.find((p) => p.kind === kind)?.attachmentIds ?? [];
+  // Its pages now, and those that went from here.
+  const stood = (p: KeptPaper) => [...p.ids, ...(p.tried ?? [])];
+  // The request that it went with, which was sent back and waits for it. If he corrected it on the
+  // form of an older one, the pages of that one tell it too: he may have taken them all off here.
+  const backWith = (p: KeptPaper, list: string) => {
+    const older = requests.find((r) => r.id === list);
+    const pages = [...stood(p), ...wentWith(older, p.kind)];
+    return requests.find(
+      (r) => r.waitsFor.includes(p.kind) && wentWith(r, p.kind).some((id) => pages.includes(id))
+    );
+  };
   // That paper has gone with a request that the form he worked on did not know of.
   const goneSince = (p: KeptPaper) =>
     requests.some(
@@ -181,33 +209,35 @@ export function openPaperCopies(
   }
 
   const now = new Map<string, PaperPagesCopy>();
-  const misplaced: Array<{ paper: KeptPaper; savedAt: unknown }> = [];
+  const misplaced: Array<{ paper: KeptPaper; list: string; savedAt: unknown }> = [];
   for (const [list, { papers, savedAt }] of lists) {
     const request = requests.find((r) => r.id === list);
     const inPlace = (p: KeptPaper) =>
       request
         ? request.waitsFor.includes(p.kind)
-        : list !== OWN || (unsent(p).length === p.ids.length && !goneSince(p));
+        : list !== OWN || (unsent(p).length === p.ids.length && !goneSince(p) && !backWith(p, list));
     now.set(list, { papers: papers.filter(inPlace), savedAt });
-    for (const paper of papers) if (!inPlace(paper)) misplaced.push({ paper, savedAt });
+    for (const paper of papers) if (!inPlace(paper)) misplaced.push({ paper, list, savedAt });
   }
   const left = new Map<string, CreditDocumentKind>();
   const gained = new Set<string>();
-  for (const { paper, savedAt } of misplaced) {
+  for (const { paper, list, savedAt } of misplaced) {
     // It went, no answer came, and it stayed here. If it was sent back since, it is that
-    // request's paper, as he has left it since. But if a page went that never stood here, he sent
-    // it from his other phone, after this: then it is as it went, with the new photos he has here.
-    // Without that page it would be a page short. With no page left on it here, nothing is brought.
-    const stood = paper.ids.length > 0 ? [...paper.ids, ...(paper.off ?? [])] : [];
-    const back = requests.find(
-      (r) =>
-        r.waitsFor.includes(paper.kind) && renewedPaperIds(r.papers).some((id) => stood.includes(id))
-    );
+    // request's paper, with the pages as he has left them since. But if a page went that neither
+    // stands on it nor went from here, he sent it from his other phone: then it is as it went, with
+    // the new photos he has here. Without that page it would be a page short.
+    const back = backWith(paper, list);
     const its = back && now.get(back.id);
-    const went = back?.papers.find((p) => p.kind === paper.kind)?.attachmentIds ?? [];
-    const whole = went.every((id) => stood.includes(id))
-      ? paper
-      : { ...paper, chosen: true, ids: [...went, ...unsent(paper)] };
+    const went = wentWith(back, paper.kind);
+    const asLeft = went.every((id) => stood(paper).includes(id));
+    const whole: KeptPaper = {
+      ...paper,
+      // As that form opens: it waits for him.
+      chosen: true,
+      ids: asLeft ? paper.ids : [...went, ...unsent(paper)],
+      // That Submit has its answer now.
+      tried: undefined,
+    };
     if (
       back &&
       changedFrom(back, whole) &&
@@ -252,17 +282,17 @@ export function openPaperCopies(
   const held = new Set(renewedPaperIds(returned?.papers ?? []));
   const own = now.get(OWN);
   const its = returned && now.get(returned.id);
-  for (const [copy, mine] of [
-    [its, (p: KeptPaper) => ofRequest.has(p.kind)],
-    [own, (p: KeptPaper) => !ofRequest.has(p.kind)],
+  for (const [copy, isWork] of [
+    [its, (p: KeptPaper) => ofRequest.has(p.kind) && changedFrom(returned!, p)],
+    [own, (p: KeptPaper) => !ofRequest.has(p.kind) && holdsWork(p)],
   ] as const) {
-    const papers = copy?.papers.filter(mine) ?? [];
+    const papers = (copy?.papers ?? [])
+      // A page he sent that the request does not hold any more was deleted. The page says so.
+      .map((p) => ({ ...p, ids: p.ids.filter((id) => held.has(id) || !sent.has(id)) }))
+      .filter(isWork);
     if (papers.length === 0) continue;
     opened.savedAt = oldest(opened.savedAt, copy?.savedAt);
-    for (const p of papers) {
-      // A page he sent that the request does not hold any more was deleted. The page says so.
-      opened.papers.push({ ...p, ids: p.ids.filter((id) => held.has(id) || !sent.has(id)) });
-    }
+    opened.papers.push(...papers);
   }
   for (const [list, { papers }] of now) {
     const request = requests.find((r) => r.id === list);
@@ -282,15 +312,37 @@ function changedFrom(returned: Pick<ReturnedPapers, 'papers'>, p: KeptPaper): bo
   return !p.chosen || !!p.coming || p.ids.join() !== held.join();
 }
 
+/**
+ * Whether a paper of the customer's own list is more than the empty form opens with. Not a tick
+ * alone. It came back, without a page, for a paper that had gone meanwhile. Nor a photo that was
+ * lost, once he has closed that paper: he has read it.
+ */
+const holdsWork = (p: KeptPaper): boolean => p.ids.length > 0 || (p.chosen && !!p.coming);
+
+/**
+ * Whether a page of it that went with a Submit from here is off it since. That Submit may have
+ * arrived, and the page must not be there again when the request comes back. So such a paper is
+ * kept for that alone, also when it is as the form opens.
+ */
+const tookOff = (p: KeptPaper): boolean => !!p.tried?.some((id) => !p.ids.includes(id));
+
+/** The pages of a paper that went with a Submit from here: those its older entry names, and its own. */
+function triedOf(older: KeptPaper | undefined, p: KeptPaper): string[] | undefined {
+  const tried = [...(older?.tried ?? []), ...(p.tried ?? [])];
+  return tried.length > 0 ? tried : undefined;
+}
+
 const sameWork = (a: KeptPaper, b: KeptPaper | undefined): boolean =>
   a.kind === b?.kind &&
   a.chosen === b.chosen &&
   !!a.coming === !!b.coming &&
-  a.ids.join() === b.ids.join();
+  a.ids.join() === b.ids.join() &&
+  a.tried?.join() === b.tried?.join();
 
 /**
- * Keeps all four papers as the form has them now. Written only when something changed, so
- * opening it again does not make it younger. Throws when the phone cannot keep it.
+ * Keeps all four papers as the form has them now, where that is work or tookOff says so. Written
+ * only when something changed, so opening it again does not make it younger. Throws when the
+ * phone cannot keep it.
  */
 export function keepPaperCopies(
   of: PaperCopiesOf,
@@ -298,35 +350,42 @@ export function keepPaperCopies(
   requests: readonly SentPaperRequest[],
   papers: readonly KeptPaper[]
 ): void {
-  const write = (list: string, next: readonly KeptPaper[]) => {
+  const write = (
+    list: string,
+    next: readonly KeptPaper[],
+    isWork: (p: KeptPaper) => boolean
+  ) => {
     const before = readList(of, list)?.papers ?? [];
-    // As it will be read back.
-    const after = parsePaperPagesCopy(JSON.stringify({ papers: next }))?.papers ?? [];
+    // This form opened with the list, so what that one said of the paper still holds.
+    const was = (p: KeptPaper) => before.find((x) => x.kind === p.kind);
+    const kept = next
+      .map((p) => ({ ...p, tried: triedOf(was(p), p) }))
+      .filter((p) => isWork(p) || tookOff(p));
+    // As it will be read back, with no page twice.
+    const after = parsePaperPagesCopy(JSON.stringify({ papers: kept }))?.papers ?? [];
     if (after.length === before.length && after.every((p, i) => sameWork(p, before[i]))) return;
     writeList(of, list, {
-      papers: after.map((p) => {
-        // This form opened with it, so it knows what that one knew as well.
-        const was = before.find((x) => x.kind === p.kind);
-        const knew = [...(was?.knew ?? []), ...requests.map((r) => r.id)];
-        const off = [...(was?.off ?? []), ...(p.off ?? [])].filter((id) => !p.ids.includes(id));
-        return {
-          knew: [...new Set(knew)],
-          ...p,
-          off: off.length > 0 ? [...new Set(off)] : undefined,
-        };
-      }),
+      papers: after.map((p) => ({
+        knew: [...new Set([...(was(p)?.knew ?? []), ...requests.map((r) => r.id)])],
+        ...p,
+      })),
       savedAt: Date.now(),
     });
   };
   const ofRequest = (p: KeptPaper) => !!returned?.papers.some((x) => x.kind === p.kind);
-  if (returned) write(returned.id, papers.filter((p) => ofRequest(p) && changedFrom(returned, p)));
-  write(OWN, [
-    // What the customer's list has of the request's papers is not on this form, and stays.
-    ...(readList(of, OWN)?.papers.filter(ofRequest) ?? []),
-    // Not a tick alone. It came back, without a page, for a paper that had gone meanwhile. Nor a
-    // photo that was lost, once he has closed that paper: he has read it.
-    ...papers.filter((p) => !ofRequest(p) && (p.ids.length > 0 || (p.chosen && p.coming))),
-  ]);
+  if (returned) write(returned.id, papers.filter(ofRequest), (p) => changedFrom(returned, p));
+  write(
+    OWN,
+    [
+      // What the customer's list has of the request's papers is not on this form, and stays.
+      ...(readList(of, OWN)?.papers.filter(ofRequest) ?? []),
+      // One without work is closed, as the empty form opens.
+      ...papers
+        .filter((p) => !ofRequest(p))
+        .map((p) => (holdsWork(p) ? p : { ...p, chosen: false, coming: undefined })),
+    ],
+    holdsWork
+  );
 }
 
 /**
@@ -350,7 +409,9 @@ export function dropSentPapers(
       writeList(of, list, {
         papers:
           returned && list === returned.id
-            ? rest.map((p) => ({ ...p, chosen: true })).filter((p) => changedFrom(returned, p))
+            ? rest
+                .map((p) => ({ ...p, chosen: true }))
+                .filter((p) => changedFrom(returned, p) || tookOff(p))
             : rest,
         savedAt,
       });
@@ -370,14 +431,15 @@ export type ClearedPapers = PaperCopiesOf & {
 const staysAfter =
   ({ papers, pages }: ClearedPapers) =>
   (p: KeptPaper) =>
-    !papers.includes(p.kind) || !p.ids.some((id) => pages.includes(id));
+    !papers.includes(p.kind) || ![...p.ids, ...(p.tried ?? [])].some((id) => pages.includes(id));
 
 /** Whether this phone has photos of the customer's papers that stay when he clears the request. */
 export function otherPhotosStay(cleared: ClearedPapers): boolean {
   try {
     const own = readList(cleared, OWN);
     if (!own || deviceDraftExpired(own.savedAt)) return false;
-    return own.papers.some((p) => p.ids.length > 0 && staysAfter(cleared)(p));
+    const notSent = (id: string) => !cleared.pages.includes(id);
+    return own.papers.some((p) => staysAfter(cleared)(p) && p.ids.some(notSent));
   } catch {
     return false;
   }

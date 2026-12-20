@@ -41,11 +41,11 @@ const stored = (key: string) => {
   const raw = window.localStorage.getItem(key);
   return raw === null ? null : (JSON.parse(raw) as { savedAt: number; papers: KeptPaper[] });
 };
-/** Its papers, without what the form knew of and what he took off. */
+/** Its papers, without what the form knew of and what went from here. */
 const papersIn = (key: string) =>
   stored(key)?.papers.map((p) => {
     delete p.knew;
-    delete p.off;
+    delete p.tried;
     return p;
   }) ?? null;
 
@@ -143,6 +143,9 @@ describe('what a form opens with', () => {
     expect(openPaperCopies(me, formOf(back, ['i1']), [back]).papers).toEqual([
       paper('ID_CARD', ['i1', 'i3']),
     ]);
+    // Nothing but that page is missing: the form opens like that by itself.
+    put(keyOf('e-back'), [paper('ID_CARD', ['i1', 'i2'], { tried: ['i1', 'i2', 'i3'] })]);
+    expect(openPaperCopies(me, formOf(back, ['i1']), [back])).toMatchObject({ papers: [], savedAt: null });
   });
 
   it('that a photo was still on its way', () => {
@@ -210,6 +213,26 @@ describe('what a form opens with', () => {
     });
     expect(papersIn(there)).toBeNull();
   });
+
+  it('but not behind a paper of this one that has no photo: kept only for a page that went with a Submit', () => {
+    const there = paperPagesDraftKey('u1', 'c-gone', null);
+    put(there, [paper('VAT_CERT', ['x1', 'x2'], { tried: ['x0'] })]);
+    put(OWN, [paper('VAT_CERT', [], { chosen: false, tried: ['v1'] }), paper('TAX_CARD', ['t1'])]);
+    expect(openPaperCopies(me, undefined, [], ['c-gone'])).toMatchObject({
+      papers: [paper('VAT_CERT', ['x1', 'x2']), paper('TAX_CARD', ['t1'])],
+      left: [],
+    });
+    expect(papersIn(OWN)).toEqual([paper('TAX_CARD', ['t1']), paper('VAT_CERT', ['x1', 'x2'])]);
+    expect(papersIn(there)).toBeNull();
+    expect(stored(OWN)!.papers[1]).toMatchObject({ kind: 'VAT_CERT', tried: ['v1', 'x0'] });
+    // That page is still known: if that request comes back, its form has his new photos in the place of it.
+    const e1 = sent('e1', { VAT_CERT: ['v1'] }, ['VAT_CERT']);
+    expect(openPaperCopies(me, formOf(e1), [e1])).toMatchObject({
+      papers: [paper('VAT_CERT', ['x1', 'x2']), paper('TAX_CARD', ['t1'])],
+      left: [],
+      elsewhere: [],
+    });
+  });
 });
 
 // "No answer" leaves the paper on the phone, and the request arrived all the same.
@@ -274,24 +297,35 @@ describe('a paper that has gone with a request since', () => {
     });
     // He had taken a page off here, or closed the paper, and then sent it from there with that page:
     // it is as it went. With no photo of his own here, there is nothing to keep.
-    window.localStorage.clear();
-    const third = sent('e3', { VAT_CERT: ['v1', 'v2', 'other'] }, ['VAT_CERT']);
     const back = { ...first, waitsFor: ['VAT_CERT' as const], stands: false };
-    keepPaperCopies(me, formOf(back), [back], [paper('VAT_CERT', ['v1'], { off: ['v2'], chosen: false })]);
-    expect(openPaperCopies(me, formOf(third), [first, third])).toMatchObject({ papers: [], left: [] });
-    expect(window.localStorage.length).toBe(0);
-    keepPaperCopies(me, formOf(back), [back], [paper('VAT_CERT', ['v1', 'v3'], { off: ['v2'], chosen: false })]);
-    expect(openPaperCopies(me, formOf(third), [first, third])).toMatchObject({
-      papers: [paper('VAT_CERT', ['v1', 'v2', 'other', 'v3'])],
+    for (const pages of [['v1', 'v2', 'other'], ['v1', 'v2']]) {
+      window.localStorage.clear();
+      const third = sent('e3', { VAT_CERT: pages }, ['VAT_CERT']);
+      keepPaperCopies(me, formOf(back), [back], [paper('VAT_CERT', ['v1'], { chosen: false })]);
+      expect(openPaperCopies(me, formOf(third), [first, third])).toMatchObject({ papers: [], left: [] });
+      expect(window.localStorage.length).toBe(0);
+      keepPaperCopies(me, formOf(back), [back], [paper('VAT_CERT', ['v1', 'v3'], { chosen: false })]);
+      expect(openPaperCopies(me, formOf(third), [first, third])).toMatchObject({
+        papers: [paper('VAT_CERT', [...pages, 'v3'])],
+        left: [],
+      });
+    }
+    // Every page that went from there he had taken again here: his is of that paper all the same.
+    window.localStorage.clear();
+    keepPaperCopies(me, formOf(back), [back], [paper('VAT_CERT', ['v3'])]);
+    expect(openPaperCopies(me, formOf(second), [first, second])).toMatchObject({
+      papers: [paper('VAT_CERT', ['v1', 'other', 'v3'])],
       left: [],
     });
-    // Sent from there with no new page, it cannot be told from one that went from here.
+    // Taken anew there too: nothing says that the two belong together, and his is told. Not
+    // another paper that went with both, either.
+    const both = sent('e1', { ...VAT, TAX_CARD: ['t1'] }, ['VAT_CERT', 'TAX_CARD']);
+    const anew = sent('e5', { VAT_CERT: ['o1'], TAX_CARD: ['t1'] }, ['VAT_CERT', 'TAX_CARD']);
     window.localStorage.clear();
-    const same = sent('e4', VAT, ['VAT_CERT']);
-    keepPaperCopies(me, formOf(back), [back], [paper('VAT_CERT', ['v1'], { off: ['v2'] })]);
-    expect(openPaperCopies(me, formOf(same), [first, same])).toMatchObject({
-      papers: [paper('VAT_CERT', ['v1'])],
-      left: [],
+    keepPaperCopies(me, formOf(both), [both], [paper('VAT_CERT', ['v3']), paper('TAX_CARD', ['t1'])]);
+    expect(openPaperCopies(me, formOf(anew), [ended(both), anew])).toMatchObject({
+      papers: [],
+      left: [{ kind: 'VAT_CERT', pages: 1 }],
     });
     // No room on the paper for one more: the pages that went stand, and the one he took is told.
     window.localStorage.clear();
@@ -306,42 +340,64 @@ describe('a paper that has gone with a request since', () => {
 
   // With no answer he does not know that it went, and corrects it where it stands.
   it('corrected here after it had gone, and sent back: it is as he left it, and no page he took off is there again', () => {
-    const back = sent('e1', VAT, ['VAT_CERT']);
-    const left = (...steps: string[][]) => {
-      window.localStorage.clear();
-      let [on, off]: string[][] = [[], []];
-      for (const ids of [['v1', 'v2'], ...steps]) {
-        // As the form says it.
-        off = [...off!, ...on!].filter((id) => !ids.includes(id));
-        on = ids;
-        keepPaperCopies(me, undefined, [], [paper('VAT_CERT', ids, { off })]);
+    const none = paper('VAT_CERT', []);
+    const closed = paper('VAT_CERT', [], { chosen: false });
+    const lost = paper('VAT_CERT', [], { coming: true });
+    // He sent it from the empty form, or from the form of one that had come back with v1 alone.
+    const before = sent('e0', { VAT_CERT: ['v1'] }, ['VAT_CERT']);
+    for (const [returned, known] of [[undefined, []], [formOf(before), [before]]] as const) {
+      const went = sent('e1', VAT, ['VAT_CERT']);
+      const requests = [...known.map(ended), went];
+      const left = (...steps: KeptPaper[]) => {
+        window.localStorage.clear();
+        for (const p of [paper('VAT_CERT', ['v1', 'v2']), ...steps]) {
+          keepPaperCopies(me, returned, known, [{ ...p, tried: ['v1', 'v2'] }]);
+        }
+        const opened = openPaperCopies(me, formOf(went), requests);
+        expect(opened).toMatchObject({ left: [], elsewhere: [] });
+        // Told once: it is this request's now, and nothing of it is in doubt any more.
+        expect(Object.keys(window.localStorage)).toEqual([keyOf('e1')]);
+        expect(stored(keyOf('e1'))!.papers.map((p) => p.tried)).toEqual([undefined]);
+        return papersIn(keyOf('e1'));
+      };
+      // The second page taken again, and the first, and both; one taken off; one more; a retake taken again.
+      for (const ids of [['v1', 'v3'], ['v3', 'v2'], ['v3'], ['v1'], ['v1', 'v2', 'v3']]) {
+        expect(left(paper('VAT_CERT', ids))).toEqual([paper('VAT_CERT', ids)]);
       }
-      const opened = openPaperCopies(me, formOf(back), [back]);
-      expect(opened).toMatchObject({ left: [], elsewhere: [] });
-      return opened.papers.map((p) => p.ids);
-    };
-    // The second page taken again, and the first; one taken off; one more; a retake taken again.
-    expect(left(['v1', 'v3'])).toEqual([['v1', 'v3']]);
-    expect(left(['v3', 'v2'])).toEqual([['v3', 'v2']]);
-    expect(left(['v1'])).toEqual([['v1']]);
-    expect(left(['v1', 'v2', 'v3'])).toEqual([['v1', 'v2', 'v3']]);
-    expect(left(['v1', 'v3'], ['v1', 'v4'])).toEqual([['v1', 'v4']]);
+      expect(left(paper('VAT_CERT', ['v1', 'v3']), paper('VAT_CERT', ['v1', 'v4']))).toEqual([paper('VAT_CERT', ['v1', 'v4'])]);
+      // All of them off, and the photo of it was lost with the page. Closed here, it waits for him there.
+      expect([left(none), left(closed), left(lost)]).toEqual([[none], [none], [lost]]);
+      expect(left({ ...closed, ids: ['v1', 'v3'] })).toEqual([paper('VAT_CERT', ['v1', 'v3'])]);
+    }
   });
 
-  it('each page that went taken again on the request’s form: the form of the newer one has what he took', () => {
+  it('as it went, or sent from here and then again from his other phone with one more page: as it went', () => {
     const first = sent('e1', VAT);
-    const bad = sent('e2', { VAT_CERT: ['bad'] }, ['VAT_CERT']);
-    put(keyOf('e1'), [paper('VAT_CERT', ['good'], { off: ['v1', 'v2', 'bad'] })]);
-    expect(openPaperCopies(me, formOf(bad), [first, bad])).toMatchObject({
-      papers: [paper('VAT_CERT', ['good'])],
-      left: [],
+    put(keyOf('e1'), [paper('VAT_CERT', ['v1', 'v2'], { tried: ['v1', 'v2'] })]);
+    const same = sent('e2', VAT, ['VAT_CERT']);
+    expect(openPaperCopies(me, formOf(same), [first, same])).toMatchObject({ papers: [], left: [], elsewhere: [] });
+    expect(window.localStorage.length).toBe(0);
+    put(OWN, [paper('VAT_CERT', [], { chosen: false, tried: ['v1', 'v2'] })]);
+    const more = sent('e2', { VAT_CERT: ['v1', 'v2', 'o3'] }, ['VAT_CERT']);
+    expect(openPaperCopies(me, formOf(more), [first, more])).toMatchObject({ papers: [], left: [] });
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('cleared on his other phone since: the page he added is half a paper, and told', () => {
+    put(OWN, [paper('VAT_CERT', ['v1', 'v2', 'n1'], { tried: ['v1', 'v2'] })]);
+    expect(openPaperCopies(me, undefined, [ended(sent('e1', VAT, ['VAT_CERT']))])).toMatchObject({
+      papers: [],
+      left: [{ kind: 'VAT_CERT', pages: 1 }],
     });
-    // Closed here, with no page left on it: there is nothing of his to bring, and it is as it went.
-    for (const pages of [['v1', 'v2'], ['v1', 'o2']]) {
-      const other = sent('e2', { VAT_CERT: pages }, ['VAT_CERT']);
-      window.localStorage.clear();
-      put(keyOf('e1'), [paper('VAT_CERT', [], { chosen: false, off: ['v1', 'v2'] })]);
-      expect(openPaperCopies(me, formOf(other), [first, other])).toMatchObject({ papers: [], left: [] });
+  });
+
+  it('approved since: what he changed on it after that is told, also a photo that was lost with the page', () => {
+    for (const p of [paper('VAT_CERT', ['v3']), paper('VAT_CERT', [], { coming: true })]) {
+      put(OWN, [{ ...p, tried: ['v1', 'v2'] }]);
+      expect(openPaperCopies(me, undefined, [sent('e1', VAT)])).toMatchObject({
+        papers: [],
+        left: [{ kind: 'VAT_CERT', pages: 1 }],
+      });
       expect(window.localStorage.length).toBe(0);
     }
   });
@@ -392,10 +448,8 @@ describe('a paper that has gone with a request since', () => {
     });
   });
 
-  it('nor is what he took anew on the page that had sent it and got no answer, while the paper stands', () => {
-    // Both photos off, and the first one taken again: newer than the request, and half a paper.
-    keepPaperCopies(me, undefined, [], [paper('VAT_CERT', ['v1', 'v2'])]);
-    keepPaperCopies(me, undefined, [], [paper('VAT_CERT', [])]);
+  it('nor is what he took anew after his other phone had sent it, while the paper stands', () => {
+    // Newer than the request, and perhaps half a paper.
     keepPaperCopies(me, undefined, [], [paper('VAT_CERT', ['n1'])]);
     const before = { ...window.localStorage };
     expect(openPaperCopies(me, undefined, [sent('e1', VAT)])).toMatchObject({
@@ -672,12 +726,43 @@ describe('keeping what is on the form', () => {
     expect(papersIn(OWN)).toEqual([paper('ID_CARD', ['n1', 'n2'])]);
   });
 
-  it('the pages he took off it: those the list named before as well, and not one that is on it again', () => {
-    put(OWN, [paper('VAT_CERT', ['v1'], { off: ['v0'] })]);
-    keepPaperCopies(me, undefined, [], [paper('VAT_CERT', ['v2'], { off: ['v1'] })]);
-    expect(stored(OWN)!.papers).toEqual([paper('VAT_CERT', ['v2'], { knew: [], off: ['v0', 'v1'] })]);
-    keepPaperCopies(me, undefined, [], [paper('VAT_CERT', ['v2', 'v0'], { off: ['v1'] })]);
-    expect(stored(OWN)!.papers).toEqual([paper('VAT_CERT', ['v2', 'v0'], { knew: [], off: ['v1'] })]);
+  it('the pages that went with a Submit: those the list named before as well, each once', () => {
+    put(OWN, [paper('VAT_CERT', ['v1'], { tried: ['v0'] })], NOW - DAY);
+    const onForm = [paper('VAT_CERT', ['v2'], { tried: ['v1', 'v1'] })];
+    keepPaperCopies(me, undefined, [], onForm);
+    const once = [paper('VAT_CERT', ['v2'], { knew: [], tried: ['v0', 'v1'] })];
+    expect(stored(OWN)).toMatchObject({ savedAt: NOW, papers: once });
+    // The next form opens with the paper, and does not know of them: they stay, and it is not younger.
+    put(OWN, once, NOW - DAY);
+    keepPaperCopies(me, undefined, [], [paper('VAT_CERT', ['v2'])]);
+    expect(stored(OWN)).toEqual({ v: 1, savedAt: NOW - DAY, papers: once });
+    // Nothing on it changed, but the Submit.
+    keepPaperCopies(me, undefined, [], [paper('VAT_CERT', ['v2'], { tried: ['v2'] })]);
+    expect(stored(OWN)).toMatchObject({ savedAt: NOW, papers: [paper('VAT_CERT', ['v2'], { tried: ['v0', 'v1', 'v2'] })] });
+  });
+
+  it('one that is as the form opened is kept only where a page that went is off it since: that may have arrived', () => {
+    const ofForm = (tried: string[]) => [paper('ID_CARD', ['i1', 'i2'], { tried }), paper('TAX_CARD', ['t1'])];
+    // Sent again as it was, and refused or not answered: Sign out would call it an unsent form.
+    keepPaperCopies(me, formOf(back), [back], ofForm(['i1', 'i2']));
+    expect(window.localStorage.length).toBe(0);
+    const tried = ['i1', 'i2', 'i3'];
+    keepPaperCopies(me, formOf(back), [back], ofForm(tried));
+    expect(stored(keyOf('e-back'))!.papers).toEqual([paper('ID_CARD', ['i1', 'i2'], { knew: ['e-back'], tried })]);
+    // Of the customer's list too. With no page left it is closed there, ticked or not, and a photo lost with the
+    // page is no more to tell: he read it, and closed the paper.
+    keepPaperCopies(me, undefined, [], [
+      none('ID_CARD'),
+      paper('VAT_CERT', [], { tried: ['v1'] }),
+      paper('TAX_CARD', [], { chosen: false, coming: true, tried: ['t9'] }),
+    ]);
+    expect(stored(OWN)!.papers).toEqual([
+      paper('VAT_CERT', [], { chosen: false, knew: [], tried: ['v1'] }),
+      paper('TAX_CARD', [], { chosen: false, knew: [], tried: ['t9'] }),
+    ]);
+    // Neither is work, and he reads nothing of it: that Submit may never have arrived.
+    expect(openPaperCopies(me, formOf(back), [back])).toMatchObject({ papers: [], savedAt: null, left: [] });
+    expect(openPaperCopies(me, undefined, [])).toMatchObject({ papers: [], savedAt: null, left: [] });
   });
 
   it('nothing changed: not a minute younger', () => {
@@ -720,9 +805,23 @@ describe('when papers have been sent', () => {
   });
 
   it('a paper he only left out leaves nothing behind: Sign out would call it an unsent form', () => {
-    put(keyOf('e-back'), [paper('ID_CARD', ['i1', 'i2'], { chosen: false })]);
+    for (const tried of [undefined, ['i1', 'i2']]) {
+      put(keyOf('e-back'), [paper('ID_CARD', ['i1', 'i2'], { chosen: false, tried })]);
+      dropSentPapers(me, formOf(back), [back], ['TAX_CARD']);
+      expect(window.localStorage.length).toBe(0);
+    }
+  });
+
+  it('but one that had gone before with a page that is off it since: that page is not there again', () => {
+    // It went with a page too many, no answer came, and he took that page off. Now he sends the other paper.
+    put(keyOf('e-back'), [paper('ID_CARD', ['i1', 'i2'], { chosen: false, tried: ['i1', 'i2', 'bad'] }), paper('TAX_CARD', ['t2'])]);
     dropSentPapers(me, formOf(back), [back], ['TAX_CARD']);
-    expect(window.localStorage.length).toBe(0);
+    const since = sent('e-2', { ID_CARD: ['i1', 'i2', 'bad'] }, ['ID_CARD']);
+    const tax = sent('e-3', { TAX_CARD: ['t2'] });
+    expect(openPaperCopies(me, formOf(since), [ended(back), since, tax])).toMatchObject({
+      papers: [paper('ID_CARD', ['i1', 'i2'])],
+      left: [],
+    });
   });
 
   it('a browser that refuses storage has nothing to drop', () => {
@@ -765,11 +864,21 @@ describe('when he clears a sent-back request', () => {
     expect(papersIn(keyOf('e-back'))).toBeNull();
   });
 
-  it('so do new pages of the same paper, taken on the empty form', () => {
+  it('so do new pages of the same paper, taken on the empty form; not when he took them for one that had gone', () => {
     put(OWN, [paper('ID_CARD', ['n1'])]);
     expect(otherPhotosStay(cleared)).toBe(true);
     clearPaperCopy('e-back', cleared);
     expect(papersIn(OWN)).toEqual([paper('ID_CARD', ['n1'])]);
+    // Each page of it taken again, after a Submit that got no answer.
+    put(OWN, [paper('ID_CARD', ['n1'], { tried: ['i1', 'i2'] })]);
+    expect(otherPhotosStay(cleared)).toBe(false);
+    clearPaperCopy('e-back', cleared);
+    expect(papersIn(OWN)).toBeNull();
+  });
+
+  it('a paper of which every page had gone is no photo that stays', () => {
+    put(OWN, [paper('VAT_CERT', ['v1'])]);
+    expect(otherPhotosStay({ ...me, papers: ['TAX_CARD'], pages: ['v1', 't1'] })).toBe(false);
   });
 
   it('a paper that went with it and got no answer is the request’s, not one that stays', () => {

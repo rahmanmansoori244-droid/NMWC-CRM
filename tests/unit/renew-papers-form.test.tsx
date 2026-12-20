@@ -1245,7 +1245,7 @@ describe('the pages on the phone', () => {
   });
 
   it('sent again from his other phone meanwhile: the pages that went, with the one he took here', () => {
-    put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['n1'], off: ['i1', 'i2'] }]);
+    put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['i1', 'n1'] }]);
     const since = (...pages: string[]) => ({
       returned: { id: 'e-2', papers: [{ kind: 'ID_CARD' as const, attachmentIds: pages }] },
       requests: [went('e-2', { ID_CARD: pages }, ['ID_CARD']), went('e-back', { ID_CARD: ['i1', 'i2'] })],
@@ -1256,9 +1256,9 @@ describe('the pages on the phone', () => {
       'Restored 1 page you had added on this phone (saved 2 hours ago). Check the papers, then submit.'
     );
     first.unmount();
-    // Only pages that stood here too: as he left it here. He reads that others went.
+    // It had gone from here: as he left it since. He reads that others went.
     window.localStorage.clear();
-    put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['n1'], off: ['i1', 'i2'] }]);
+    put(BACK, [{ kind: 'ID_CARD', chosen: true, ids: ['n1'], tried: ['i1', 'i2'] }]);
     open(since('i1', 'i2'));
     expect(pagesOf(ID)).toEqual(['n1', 'empty']);
     expect(note()).toBe(
@@ -1266,35 +1266,114 @@ describe('the pages on the phone', () => {
     );
   });
 
-  // With that page off, the paper is as the form opened. The list had nothing to keep of it, and
-  // forgot the page: it came back beside the one he took in its place (fifth review, 2026-12-20).
-  it('a page he added, sent without an answer and removed is not there again beside the next one', async () => {
-    h.post.mockResolvedValue({ kind: 'unconfirmed' });
-    const first = open({ returned, requests: [waiting] });
-    take('ID_CARD', 'bad');
-    fireEvent.click(submitButton());
-    await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
-    act(() => pageSlot('bad').onChange!(null));
-    expect(stored(BACK)).toBeNull();
-    take('ID_CARD', 'good');
-    first.unmount();
-    // And once more on the next form of it, as Back shows it.
-    const second = open({ returned, requests: [waiting] });
-    act(() => pageSlot('good').onChange!(null));
-    expect(stored(BACK)).toBeNull();
-    take('ID_CARD', 'best');
-    second.unmount();
-
-    const since = { ID_CARD: ['i1', 'i2', 'bad'], TAX_CARD: ['t1'] };
-    open({
+  // Sent, no answer, and corrected where it stood. Whatever he does next, the form of the request
+  // that comes back has the papers as he left them (fifth and sixth review, 2026-12-20).
+  describe('a page that he removes after a Submit without an answer does not come back', () => {
+    const since = { ID_CARD: ['i1', 'i2', 'bad'], TAX_CARD: ['t2'] };
+    const later = {
       returned: {
         id: 'e-2',
-        papers: [{ kind: 'ID_CARD', attachmentIds: since.ID_CARD }, returned.papers[1]!],
+        papers: [
+          { kind: 'ID_CARD' as const, attachmentIds: since.ID_CARD },
+          { kind: 'TAX_CARD' as const, attachmentIds: since.TAX_CARD },
+        ],
       },
       requests: [went('e-2', since, ['ID_CARD', 'TAX_CARD']), went('e-back', { ID_CARD: ['i1', 'i2'], TAX_CARD: ['t1'] })],
+    };
+    /** Both papers corrected and sent: no answer, and it arrived. */
+    const sentOnce = async () => {
+      h.post.mockResolvedValue({ kind: 'unconfirmed' });
+      const view = open({ returned, requests: [waiting] });
+      take('ID_CARD', 'bad');
+      act(() => pageSlot('t1').onChange!({ attachmentId: 't2' }));
+      fireEvent.click(submitButton());
+      await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
+      act(() => pageSlot('bad').onChange!(null));
+      return view;
+    };
+
+    it('with it off the paper is as the form had opened, and the other paper is taken again', async () => {
+      const first = await sentOnce();
+      act(() => pageSlot('t2').onChange!({ attachmentId: 't3' }));
+      first.unmount();
+      open(later);
+      expect([pagesOf(ID), pagesOf(TAX)]).toEqual([['i1', 'i2', 'empty'], ['t3', 'empty']]);
+      expect(note()).toBe(
+        'Restored 1 page you had added on this phone (saved just now). 2 pages you sent are not in the form: you removed or retook them on this phone. Check the papers, then submit.'
+      );
+      expect(leftNote()).toBeNull();
     });
-    expect(pagesOf(ID)).toEqual(['i1', 'i2', 'best', 'empty']);
-    expect(leftNote()).toBeNull();
+
+    it('the phone drops the page behind the next camera', async () => {
+      const first = await sentOnce();
+      camera(TAX);
+      first.unmount();
+      open(later);
+      expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
+      expect(note()).toMatch(/^Restored the papers as you left them on this phone \(saved just now\)\. 1 page you sent is not in the form/);
+      expect(screen.getByText(/^The last photo you took of Tax card was not uploaded/)).toBeTruthy();
+    });
+
+    it('he takes the next one at once, or after Back, which shows the form as it was first loaded', async () => {
+      const first = await sentOnce();
+      take('ID_CARD', 'good');
+      first.unmount();
+      const second = open({ returned, requests: [waiting] });
+      act(() => pageSlot('good').onChange!(null));
+      second.unmount();
+      const third = open({ returned, requests: [waiting] });
+      expect(pagesOf(ID)).toEqual(['i1', 'i2', 'empty']);
+      take('ID_CARD', 'best');
+      third.unmount();
+      open(later);
+      expect(pagesOf(ID)).toEqual(['i1', 'i2', 'best', 'empty']);
+      expect(leftNote()).toBeNull();
+    });
+  });
+
+  it('the only page of a new paper removed after such a Submit, and the next photo lost with the page: the request that came back says so', async () => {
+    h.post.mockResolvedValue({ kind: 'unconfirmed' });
+    const first = open();
+    // One that does not go with it: photographed, and not for now.
+    choose(VAT);
+    take('VAT_CERT', 'v1');
+    choose(VAT);
+    choose(TAX);
+    take('TAX_CARD', 'blurred');
+    fireEvent.click(submitButton());
+    // On the phone before any answer.
+    const whole = { chosen: false, ids: ['v1'], knew: [] };
+    await waitFor(
+      () => expect(stored(NEW)!.papers).toEqual([{ kind: 'VAT_CERT', ...whole }, { kind: 'TAX_CARD', chosen: true, ids: ['blurred'], knew: [], tried: ['blurred'] }]),
+      SLOW
+    );
+    await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
+    act(() => pageSlot('blurred').onChange!(null));
+    camera(TAX);
+    first.unmount();
+
+    const back = went('e-1', { TAX_CARD: ['blurred'] }, ['TAX_CARD']);
+    open({ returned: { id: 'e-1', papers: back.papers }, requests: [back] });
+    expect(pagesOf(TAX)).toEqual(['empty']);
+    expect(box(TAX).checked).toBe(true);
+    expect(submitButton().disabled).toBe(true);
+    expect(screen.getByText(/^The last photo you took of Tax card was not uploaded/)).toBeTruthy();
+    expect(note()).toMatch(/1 page you sent is not in the form: you removed or retook it on this phone\./);
+  });
+
+  // The phone keeps that the pages of it may have gone. That is no work of his to restore.
+  it('the only page of a new paper removed after a Submit that never arrived: nothing is restored, not even the tick', async () => {
+    h.post.mockResolvedValue({ kind: 'unconfirmed' });
+    const first = open();
+    choose(TAX);
+    take('TAX_CARD', 'blurred');
+    fireEvent.click(submitButton());
+    await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
+    act(() => pageSlot('blurred').onChange!(null));
+    first.unmount();
+    open();
+    expect([box(TAX).checked, note(), leftNote()]).toEqual([false, null, null]);
+    expect(stored(NEW)!.papers).toMatchObject([{ kind: 'TAX_CARD', ids: [], tried: ['blurred'] }]);
   });
 
   it('each customer and each user has lists of its own', () => {

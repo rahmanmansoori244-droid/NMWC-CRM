@@ -444,8 +444,9 @@ export function parseSignedPagesCopy(raw: string | null | undefined, max: number
 /**
  * One paper as the form had it. `coming`: the camera was open for it, or a photo of it was
  * on its way or had failed, so one may be missing when the copy is opened again. `knew`: the
- * requests he had sent for that customer, as far as the form he worked on knew. `off`: the
- * pages he took off it on this phone, or took again.
+ * requests he had sent for that customer, as far as the form he worked on knew. `tried`: its
+ * pages at every Submit from this phone that was not answered with "it arrived", which ends
+ * the copy. So they may have arrived all the same.
  */
 export type KeptPaper = {
   kind: CreditDocumentKind;
@@ -453,7 +454,7 @@ export type KeptPaper = {
   ids: string[];
   coming?: true;
   knew?: string[];
-  off?: string[];
+  tried?: string[];
 };
 
 export type PaperPagesCopy = {
@@ -492,7 +493,7 @@ export function parsePaperPagesCopy(raw: string | null | undefined): PaperPagesC
             ids,
             ...(p.coming === true ? { coming: true as const } : {}),
             ...(Array.isArray(p.knew) ? { knew: idList(p.knew, Infinity) } : {}),
-            ...(Array.isArray(p.off) ? { off: idList(p.off, Infinity) } : {}),
+            ...(Array.isArray(p.tried) ? { tried: idList(p.tried, Infinity) } : {}),
           },
         ]
       : [];

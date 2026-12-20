@@ -64,6 +64,15 @@ export async function retakePage(page: Page, kind: CreditDocumentKind, n: number
   await expect.poll(shown, { timeout: 90_000, message: 'the page was taken again' }).not.toEqual(before);
 }
 
+/** Takes page `n` (from 1) of a paper off the form. He is asked first, as with every photo. */
+export async function removePage(page: Page, kind: CreditDocumentKind, n: number): Promise<void> {
+  const paper = paperOnForm(page, kind);
+  const before = await filledSlots(paper).count();
+  await paper.getByRole('button', { name: 'Remove photo', exact: true }).nth(n - 1).click();
+  await paper.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(filledSlots(paper), 'the page is off the form').toHaveCount(before - 1);
+}
+
 export const submitPapers = (page: Page): Locator => page.getByRole('button', { name: /^Submit for approval/ });
 
 /**
