@@ -394,23 +394,6 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
       expect(await managerQueueIds(prisma, [w.regionB])).not.toContain(editId);
     });
 
-    // By these ids the form sees which of his unsent photos are older than a paper that went
-    // (lib/paper-copies.ts). With ids of another form it would offer them again, as a paper.
-    it('its id and the id of a page tell which was there first', async () => {
-      const { takenBefore } = await import('@/lib/paper-copies');
-      const pause = () => new Promise((r) => setTimeout(r, 5));
-      const c = await customer();
-      asSalesman();
-      const before = await one();
-      await pause();
-      const editId = await sent({ customerId: c.id, papers: [before] });
-      await pause();
-      const after = await one();
-      expect(
-        [before, after].map((p) => takenBefore(p.attachmentIds[0]!, editId))
-      ).toEqual([true, false]);
-    });
-
     it('a Manager’s: straight to the Accountant of his own region, though the customer has a shop in another', async () => {
       const { accountantQueueWhere } = await import('@/lib/accountant-queue');
       const { managerQueueIds } = await import('@/lib/manager-queue');

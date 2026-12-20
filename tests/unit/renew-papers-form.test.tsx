@@ -116,10 +116,14 @@ const props = (over: Partial<Props> = {}): Props => ({
   onFile: [],
   byManager: false,
   requests: [],
+  merged: [],
   ...over,
 });
 const open = (over: Partial<Props> = {}) => render(<RenewPapersForm {...props(over)} />);
-/** A request he has sent for this customer: its pages, and the papers of it that wait for him. */
+/**
+ * A request he has sent for this customer: its pages, and the papers of it that wait for him.
+ * One that waits for none is with the approvers, or approved.
+ */
 const went = (
   id: string,
   pages: Partial<Record<CreditDocumentKind, string[]>>,
@@ -131,6 +135,7 @@ const went = (
     attachmentIds,
   })),
   waitsFor,
+  stands: waitsFor.length === 0,
 });
 
 /** One paper's own part of the form. */
@@ -260,7 +265,7 @@ describe('a replacement', () => {
 
 /** Under a paper he closed again, with pages of it taken here. */
 const KEPT =
-  'It will not be sent now. The new pages you took of it stay on this phone for 7 days.';
+  'It will not be sent now. The new pages you took of it stay on this phone.';
 
 describe('several papers at once', () => {
   it('go in one request, in the papers’ own order', async () => {
@@ -411,7 +416,7 @@ describe('a request that was sent back', () => {
     choose(ID);
     expect(
       paper(ID).getByText(
-        `${STAYS} The new pages you took of it stay on this phone for 7 days.`
+        `${STAYS} The new pages you took of it stay on this phone.`
       )
     ).toBeTruthy();
     cleanup();
@@ -880,8 +885,8 @@ describe('the pages on the phone', () => {
       v: 1,
       savedAt: expect.any(Number),
       papers: [
-        { kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2'] },
-        { kind: 'TAX_CARD', chosen: true, ids: ['t1'] },
+        { kind: 'ID_CARD', chosen: true, ids: ['i1', 'i2'], knew: [] },
+        { kind: 'TAX_CARD', chosen: true, ids: ['t1'], knew: [] },
       ],
     });
     expect(window.sessionStorage.length).toBe(0);
@@ -976,6 +981,41 @@ describe('the pages on the phone', () => {
     expect(leftNote()).toBe(
       'Not sent, and not in the form: 2 pages of VAT registration certificate, 1 page of Tax card. These papers were sent or cleared without them. A paper is always sent whole: to send one again, take all its pages.'
     );
+  });
+
+  it('nor is a photo he took again after a Submit without an answer, once that paper is on file', async () => {
+    h.post.mockResolvedValue({ kind: 'unconfirmed' });
+    const old = went('e-old', { VAT_CERT: ['v1'] });
+    const first = open({ requests: [old] });
+    choose(TAX);
+    take('TAX_CARD', 't1');
+    take('TAX_CARD', 't2');
+    fireEvent.click(submitButton());
+    await screen.findByText(UNCONFIRMED_MESSAGE, {}, SLOW);
+    // It had arrived. He takes both off and the first one again, and the phone drops the page.
+    act(() => pageSlot('t1').onChange!(null));
+    act(() => pageSlot('t2').onChange!(null));
+    take('TAX_CARD', 't3');
+    first.unmount();
+    const again = open({ requests: [old] });
+    expect(pagesOf(TAX)).toEqual(['t3', 'empty']);
+    // This form knows that a VAT certificate was sent before: a newer one is his to send.
+    choose(VAT);
+    take('VAT_CERT', 'v2');
+    again.unmount();
+    open({ requests: [old, went('e-tax', { TAX_CARD: ['t1', 't2'] })] });
+    expect(box(TAX).checked).toBe(false);
+    expect(leftNote()).toMatch(/^Not sent, and not in the form: 1 page of Tax card\./);
+    expect(pagesOf(VAT)).toEqual(['v2', 'empty']);
+    expect(note()).toMatch(/^Restored 1 page/);
+  });
+
+  it('what he took for a customer that was merged into this one is on this one’s form', () => {
+    put('nmwc:create:u1:papers:c-gone:new', [{ kind: 'VAT_CERT', chosen: true, ids: ['v1', 'v2'] }]);
+    open({ merged: ['c-gone'] });
+    expect(note()).toMatch(/^Restored 2 pages you had added on this phone/);
+    expect(pagesOf(VAT)).toEqual(['v1', 'v2', 'empty']);
+    expect(Object.keys(window.localStorage)).toEqual([NEW]);
   });
 
   it('photos of another paper, taken while he corrects one, are there however that one ends', () => {
@@ -1128,18 +1168,17 @@ describe('the pages on the phone', () => {
     choose(TAX);
     take('TAX_CARD', 't1');
     const box = camera(TAX);
-    expect(stored(NEW)!.papers).toEqual([
-      { kind: 'TAX_CARD', chosen: true, ids: ['t1'], coming: true },
-    ]);
+    const whole = { kind: 'TAX_CARD', chosen: true, ids: ['t1'], knew: [] };
+    expect(stored(NEW)!.papers).toEqual([{ ...whole, coming: true }]);
     fireEvent(box, new Event('cancel', { bubbles: true }));
-    expect(stored(NEW)!.papers).toEqual([{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    expect(stored(NEW)!.papers).toEqual([whole]);
     camera(TAX);
     act(() => emptySlot('TAX_CARD').onUnsentChange!(true));
     act(() => emptySlot('TAX_CARD').onUnsentChange!(false));
-    expect(stored(NEW)!.papers).toEqual([{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    expect(stored(NEW)!.papers).toEqual([whole]);
     camera(TAX);
     take('TAX_CARD', 't2');
-    expect(stored(NEW)!.papers).toEqual([{ kind: 'TAX_CARD', chosen: true, ids: ['t1', 't2'] }]);
+    expect(stored(NEW)!.papers).toEqual([{ ...whole, ids: ['t1', 't2'] }]);
     first.unmount();
   });
 

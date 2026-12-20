@@ -419,6 +419,16 @@ describe('parsePaperPagesCopy — the pages of renewed credit papers kept on the
     ]);
   });
 
+  it('the requests its form knew of: ids only, each once', () => {
+    const papers = (knew: unknown) =>
+      parsePaperPagesCopy(copy([{ kind: 'ID_CARD', chosen: true, ids: ['i1'], knew }]))!.papers;
+    const bare = { kind: 'ID_CARD', chosen: true, ids: ['i1'] };
+    expect(papers(['e1', 'e2', 'e1', '../x', 7, 'e3', 'e4', 'e5'])).toEqual([
+      { ...bare, knew: ['e1', 'e2', 'e3', 'e4', 'e5'] },
+    ]);
+    expect([papers([]), papers('e1'), papers(undefined)]).toEqual([[{ ...bare, knew: [] }], [bare], [bare]]);
+  });
+
   it('only ids, no more than a paper may have, and no page in two papers', () => {
     const many = ['a', 'a', '../x', 7, null, 'b', 'c', 'd', 'e'];
     expect(

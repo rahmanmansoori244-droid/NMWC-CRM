@@ -123,7 +123,10 @@ const find = (rows: Row[], { where, select }: Query) =>
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    customer: { findFirst: async (q: Query) => find(h.customers, q)[0] ?? null },
+    customer: {
+      findFirst: async (q: Query) => find(h.customers, q)[0] ?? null,
+      findMany: async (q: Query) => find(h.customers, q),
+    },
     customerEdit: {
       findFirst: async (q: Query) => find(h.edits, q)[0] ?? null,
       // In no order of its own: the page puts them in the list's order.
@@ -159,6 +162,7 @@ const TAX = 'Tax card';
 const customer = (over: Row = {}): Row => ({
   id: 'c1',
   deletedAt: null,
+  mergedIntoId: null,
   nmwcCode: 'NMWC-000001',
   legalName: 'Al Noor Trading',
   paymentTerms: 'CREDIT',
@@ -807,6 +811,49 @@ describe('the pages his phone kept', () => {
     expect(slots()).toEqual(['t1', 'empty']);
     expect(screen.getByText(/^Restored 1 page you had added on this phone/)).toBeTruthy();
     expect(screen.getByText(/^Not sent, and not in the form: 1 page of Owner's ID card\./)).toBeTruthy();
+  });
+
+  it('a paper that he sent from his other phone meanwhile is not offered from this one; one that came back is', async () => {
+    const other = (id: string, kind: 'VAT_CERT' | 'TAX_CARD', over: Row) =>
+      request({
+        id,
+        submittedById: 'u-sales',
+        attachmentChanges: renewedPaperEntries([{ kind, attachmentIds: [`${id}-page`] }]),
+        ...over,
+      });
+    h.edits = [
+      other('e-vat', 'VAT_CERT', { state: 'APPROVED' }),
+      // Nothing of it was approved, and he cleared it.
+      other('e-tax', 'TAX_CARD', { state: 'NEEDS_CORRECTION' }),
+    ];
+    const papers = [
+      { kind: 'VAT_CERT', chosen: true, ids: ['v1'], knew: [] },
+      { kind: 'TAX_CARD', chosen: true, ids: ['t1'], knew: [] },
+    ];
+    keep(NEW, papers);
+    await open();
+    expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+    expect(pagesOf(VAT)).toEqual([]);
+    expect(screen.getByText(/^Not sent, and not in the form: 1 page of VAT registration certificate\./)).toBeTruthy();
+    cleanup();
+    // He took them on a form that knew of it: a newer paper.
+    keep(NEW, papers.map((p) => ({ ...p, knew: ['e-vat', 'e-tax'] })));
+    await open();
+    expect(pagesOf(VAT)).toEqual(['v1', 'empty']);
+  });
+
+  it('what he took for a customer that was merged into this one is on this one’s form', async () => {
+    h.customers = [
+      customer(),
+      customer({ id: 'c-gone', deletedAt: new Date('2026-12-18T06:00:00Z'), mergedIntoId: 'c1' }),
+      customer({ id: 'c-other', deletedAt: new Date('2026-12-18T06:00:00Z'), mergedIntoId: 'c7' }),
+    ];
+    const under = (id: string) => `nmwc:create:u-sales:papers:${id}:new`;
+    keep(under('c-gone'), [{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }]);
+    keep(under('c-other'), [{ kind: 'VAT_CERT', chosen: true, ids: ['v1'] }]);
+    await open();
+    expect(slots()).toEqual(['t1', 'empty']);
+    expect(Object.keys(window.localStorage).sort()).toEqual([NEW, under('c-other')].sort());
   });
 
   it('for the request he corrects: its own pages while it holds them, and what he added', async () => {

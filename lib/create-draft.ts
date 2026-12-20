@@ -443,9 +443,16 @@ export function parseSignedPagesCopy(raw: string | null | undefined, max: number
 
 /**
  * One paper as the form had it. `coming`: the camera was open for it, or a photo of it was
- * on its way or had failed, so one may be missing when the copy is opened again.
+ * on its way or had failed, so one may be missing when the copy is opened again. `knew`: the
+ * requests he had sent for that customer, as far as the form he worked on knew.
  */
-export type KeptPaper = { kind: CreditDocumentKind; chosen: boolean; ids: string[]; coming?: true };
+export type KeptPaper = {
+  kind: CreditDocumentKind;
+  chosen: boolean;
+  ids: string[];
+  coming?: true;
+  knew?: string[];
+};
 
 export type PaperPagesCopy = {
   savedAt: unknown;
@@ -476,7 +483,15 @@ export function parsePaperPagesCopy(raw: string | null | undefined): PaperPagesC
     for (const id of ids) seen.add(id);
     // Closed and without a page is kept too: of a sent-back request, that is what he did.
     return typeof p.chosen === 'boolean' || ids.length > 0
-      ? [{ kind, chosen: p.chosen === true, ids, ...(p.coming === true ? { coming: true as const } : {}) }]
+      ? [
+          {
+            kind,
+            chosen: p.chosen === true,
+            ids,
+            ...(p.coming === true ? { coming: true as const } : {}),
+            ...(Array.isArray(p.knew) ? { knew: idList(p.knew, Infinity) } : {}),
+          },
+        ]
       : [];
   });
   return papers.length > 0 ? { savedAt: d.savedAt, papers } : null;

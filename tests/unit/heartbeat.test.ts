@@ -56,7 +56,8 @@ describe('heartbeatReport', () => {
     expect(report).toMatchObject({ state: 'ok', alarm: false, lookAt: [] });
     expect(report.counts).toEqual({ deleted: 4, behind: true });
     for (const nothing of [undefined, null, 'text', 7, [1, 2]]) expect(ran('photo-gc', nothing).counts).toEqual({});
-    expect(heartbeatReport([], now)[0]).toMatchObject({ counts: {}, lookAt: [] });
+    const { counts, lookAt } = heartbeatReport([], now)[0]!;
+    expect({ counts, lookAt }).toEqual({ counts: {}, lookAt: [] });
   });
 
   it('photos the clean-up keeps every night are named for a person to look at, on a healthy run', () => {

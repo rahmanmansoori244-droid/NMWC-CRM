@@ -1243,7 +1243,7 @@ Do these steps, in this order, as soon as the new host serves production:
                      WHERE x."attachmentId" = a."id" AND x."editId" IS NOT NULL AND x."editId" <> e."id");
      ```
 
-     For each line copy the file out of the bucket before the run, or tell the sender to take that photo again.
+     For each line copy the file out of the bucket before the run, or tell the sender to take that photo again. Be done before the next 03:00 UTC (07:00 Oman): once step 1 is live the clean-up also runs by itself at that hour, in maintenance mode too.
    - **Then run it:** Vercel → Settings → Cron Jobs → `/api/cron/photo-gc` → **Run**, once the deployment of step 1 is live. `photo-gc` on the bearer health probe must then show a run of today with no `lastError`.
    - If people were in before it ran: a paper sent in those minutes whose pictures do not open must be sent back.
 

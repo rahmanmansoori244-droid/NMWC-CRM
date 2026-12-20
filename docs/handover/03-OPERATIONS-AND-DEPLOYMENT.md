@@ -216,7 +216,6 @@ This page links into it, so know these before you trust it:
 | OPERATIONS says | The truth |
 |---|---|
 | §5c: the running app uses `nmwc_app` | Not confirmable from the repository; the current state is in `PRIVATE-HANDOVER.md`. |
-| §5d's opening lists three heartbeat jobs | There are five ([`lib/heartbeat.ts`](../../lib/heartbeat.ts); [§9](#9-scheduled-jobs)). |
 | §6.12: the restore drill "has never run", and `gh run list` returns nothing | Its scheduled run on 2026-10-01 **failed at preflight**, because the `NEON_API_KEY` and `NEON_PROJECT_ID` repository secrets are missing. It has never succeeded ([§8](#8-backups-and-restores)). |
 | §5: `npm run db:migrate` to "apply to Neon" | It runs `prisma migrate dev`. It is banned against any shared database ([§3](#3-rules-that-are-never-bent) rule 3). |
 

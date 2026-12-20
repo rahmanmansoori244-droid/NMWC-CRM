@@ -122,6 +122,7 @@ export function RenewPapersForm({
   onFile,
   byManager,
   requests,
+  merged,
   returned,
 }: {
   /** Whose phone copy of the pages this is (lib/device-drafts.ts): never another's. */
@@ -133,6 +134,8 @@ export function RenewPapersForm({
   byManager: boolean;
   /** Every renewed-papers request he has sent for this customer: none of its pages is unsent work. */
   requests: readonly SentPaperRequest[];
+  /** The customers that were merged into this one: what he took for them is this one's now. */
+  merged: readonly string[];
   returned?: ReturnedPapers;
 }) {
   const uid = useId();
@@ -228,7 +231,7 @@ export function RenewPapersForm({
   useEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
-    const opened = openPaperCopies(of, returned, requests);
+    const opened = openPaperCopies(of, returned, requests, merged);
     refusedRef.current = opened.refused;
     setStorageFailed(opened.refused);
     const notes: string[] = [];
@@ -287,13 +290,14 @@ export function RenewPapersForm({
       keepPaperCopies(
         { userId: sessionUserId, customerId },
         returned,
+        requests,
         JSON.parse(content) as KeptPaper[]
       );
       setStorageFailed(false);
     } catch {
       setStorageFailed(true);
     }
-  }, [hydrated, arrived, content, returned, sessionUserId, customerId]);
+  }, [hydrated, arrived, content, returned, requests, sessionUserId, customerId]);
 
   // Sign out and Clear delete the lists themselves.
   const returnedId = returned?.id ?? null;
@@ -509,7 +513,7 @@ export function RenewPapersForm({
                   ? `It will not be sent now. It stays on your list${before.attachmentIds.length > 0 ? ', with the pages you sent,' : ''} until you send it or clear ${returned!.papers.length > 1 ? 'the whole request' : 'it'}.`
                   : 'It will not be sent now.'}
                 {pages.ids.some((x) => !kept.has(x)) &&
-                  ` The new pages you took of it stay on this phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days.`}
+                  ' The new pages you took of it stay on this phone.'}
               </p>
             )}
             {other && (
