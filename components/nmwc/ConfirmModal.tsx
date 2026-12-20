@@ -14,6 +14,9 @@ import { useEffect, useRef } from 'react';
  *    trap keeps Tab cycling between Cancel and Confirm.
  *  - Body scroll is locked while the modal is open so a long approval
  *    queue doesn't scroll behind the dialog on mobile.
+ *  - The card is never higher than the screen, and scrolls by itself: with the
+ *    phone's large text a long question pushed both buttons off a small one
+ *    (2026-12-20).
  */
 export function ConfirmModal({
   open,
@@ -111,7 +114,7 @@ export function ConfirmModal({
         tabIndex={-1}
       />
       <div
-        className="relative z-10 w-full max-w-md rounded-lg bg-white p-6 shadow-xl ring-1 ring-slate-200"
+        className="relative z-10 max-h-full w-full max-w-md overflow-y-auto rounded-lg bg-white p-6 shadow-xl ring-1 ring-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         <h2

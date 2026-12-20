@@ -863,9 +863,10 @@ owner's twelve rules of that day
 4. A paper that is sent back stays on its sender's list until he sends that paper again or
    clears it, so several sent-back requests of one customer can wait on him at once. A request
    that a merge closed does not count as sending it again. If he does nothing, or clears it,
-   its photos are deleted 30 days after the day it was sent back. New photos of another paper
-   that he took on the same form are not cleared with it: they stay on his phone, on the
-   customer's "Renew credit papers" form.
+   its photos are deleted 30 days after the day it was sent back. Clearing is for every paper
+   of the request that still waits, and the question names them. Other photos he took for the
+   customer are not cleared with it: they stay on his phone, on the customer's "Renew credit
+   papers" form.
 
 It is one `CustomerEdit` row and needed no database change. A build from before 2026-12-19
 does not know it. Its approval steps are stored in a form such a build cannot read, so it

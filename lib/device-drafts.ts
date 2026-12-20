@@ -87,6 +87,9 @@ export function paperPagesDraftKey(
   return `nmwc:create:${userId}:papers:${customerId}:${returnedEditId ?? 'new'}`;
 }
 
+/** The key of a list of renewed papers, up to the customer: his form of them can keep two. */
+const PAPER_LIST = /^(nmwc:create:[^:]+:papers:[^:]+):/;
+
 function ownKeys(userId: string): string[] {
   if (!userId) return [];
   const mine = DEVICE_DRAFT_PREFIXES.map((p) => `${p}${userId}:`);
@@ -128,9 +131,10 @@ function holdsUnsentWork(key: string): boolean {
   }
 }
 
-/** How many form copies holding unsent work this user has in this browser. */
+/** How many forms with unsent work this user has in this browser. */
 export function countDeviceDrafts(userId: string): number {
-  return ownKeys(userId).filter(holdsUnsentWork).length;
+  const copies = ownKeys(userId).filter(holdsUnsentWork);
+  return new Set(copies.map((k) => PAPER_LIST.exec(k)?.[1] ?? k)).size;
 }
 
 /** Deletes this user's form copies from this browser; returns how many went. */
@@ -152,10 +156,15 @@ export function clearDeviceDrafts(userId: string): number {
  * went. Run when a form opens, after it has dealt with its own copy (which it
  * tells him about): names, phones and addresses of work abandoned on other
  * customers do not stay on the phone for good. Another user's are left alone.
+ *
+ * And so are his lists of renewed papers. They hold photo ids and no name, and the form
+ * of their customer deletes them and tells him (lib/paper-copies.ts). Deleted here, they
+ * went without a word whenever he opened any other form first (third review, 2026-12-20).
  */
 export function sweepExpiredDeviceDrafts(userId: string, now: number = Date.now()): number {
   let removed = 0;
   for (const k of ownKeys(userId)) {
+    if (PAPER_LIST.test(k)) continue;
     try {
       const d: unknown = JSON.parse(window.localStorage.getItem(k) ?? '');
       if (!d || typeof d !== 'object') continue;

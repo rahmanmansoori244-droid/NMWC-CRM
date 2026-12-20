@@ -513,14 +513,20 @@ describe('a paper that was sent back', () => {
     expect(pagesOf(VAT)).toEqual([]);
     // No other one waits, so none is spoken of.
     expect(screen.queryByText(/^Also sent back to you/)).toBeNull();
-    // The photos go with it when he clears it, so it says so (ClearReturned `paper`).
-    // And new photos of another paper, taken on this form, are not lost with it: for that it
-    // is told whose lists on the phone these are, and which pages went with the request.
+    // The photos go with it when he clears it, so it says so (ClearReturned `paper`), and
+    // names the papers it still waits for. And new photos of another paper, taken on this
+    // form, are not lost with it: for that it is told whose lists on the phone these are,
+    // and which pages went with the request.
     expect(h.cleared).toEqual([
       {
         editId: 'e-back',
         then: '/customers/c1',
-        paper: { userId: 'u-sales', customerId: 'c1', pages: ['i1', 'i2', 't1'] },
+        paper: {
+          userId: 'u-sales',
+          customerId: 'c1',
+          papers: ['ID_CARD', 'TAX_CARD'],
+          pages: ['i1', 'i2', 't1'],
+        },
         form: '/customers/c1/renew-papers',
       },
     ]);

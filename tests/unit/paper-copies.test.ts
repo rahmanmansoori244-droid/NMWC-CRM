@@ -8,13 +8,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KeptPaper } from '@/lib/create-draft';
 import type { CreditDocumentKind } from '@/lib/credit-documents';
-import { DEVICE_DRAFT_MAX_AGE_DAYS, paperPagesDraftKey } from '@/lib/device-drafts';
+import {
+  DEVICE_DRAFT_MAX_AGE_DAYS,
+  paperPagesDraftKey,
+  sweepExpiredDeviceDrafts,
+} from '@/lib/device-drafts';
 import {
   clearPaperCopy,
   dropSentPapers,
   keepPaperCopies,
   openPaperCopies,
-  papersThatStay,
+  otherPhotosStay,
   type SentPaperRequest,
 } from '@/lib/paper-copies';
 
@@ -273,9 +277,15 @@ describe('the list of a request that does not wait for a paper any more', () => 
 describe('past the keep time', () => {
   const old = NOW - (DEVICE_DRAFT_MAX_AGE_DAYS + 1) * DAY;
 
-  it('is not put back, and he is told since when', () => {
-    put(OWN, [paper('TAX_CARD', ['t1'])], old);
-    expect(openPaperCopies(me, undefined, [])).toMatchObject({ papers: [], expired: old });
+  it('is not put back: it leaves the phone, and he is told what and since when', () => {
+    put(OWN, [paper('TAX_CARD', ['t1']), paper('ID_CARD', ['i1'], { chosen: false })], old);
+    expect(openPaperCopies(me, undefined, [])).toMatchObject({
+      papers: [],
+      expired: { kinds: ['ID_CARD', 'TAX_CARD'], savedAt: old },
+    });
+    expect(window.localStorage.length).toBe(0);
+    // Said once.
+    expect(openPaperCopies(me, undefined, []).expired).toBeNull();
   });
 
   it('one list past it, the other not', () => {
@@ -284,18 +294,46 @@ describe('past the keep time', () => {
     put(keyOf('e-back'), [paper('ID_CARD', ['i1', 'i3'])]);
     expect(openPaperCopies(me, formOf(back), [back])).toMatchObject({
       papers: [paper('ID_CARD', ['i1', 'i3'])],
-      expired: old,
+      expired: { kinds: ['TAX_CARD'], savedAt: old },
     });
+    expect(papersIn(keyOf('e-back'))).not.toBeNull();
   });
 
-  it('nothing to say of a paper he only ticked, of pages that were sent, or of another request’s', () => {
+  // Each form told of its own list only, and swept the others away with the rest of the
+  // phone's old copies: whichever form he opened first decided whether he heard of it.
+  it('whichever of the customer’s forms he opens first: he is told of every list', () => {
+    const back = sent('e-back', { ID_CARD: ['i1'], VAT_CERT: ['v1'] }, ['ID_CARD', 'VAT_CERT']);
+    const opens = [
+      { form: undefined, own: old, its: old - DAY },
+      { form: formOf(back), own: old - DAY, its: old },
+    ];
+    for (const { form, own, its } of opens) {
+      put(OWN, [paper('TAX_CARD', ['t1'])], own);
+      put(keyOf('e-back'), [paper('ID_CARD', ['i1', 'i3'])], its);
+      // Of two ages the older one is told.
+      expect(openPaperCopies(me, form, [back]), form?.id).toMatchObject({
+        papers: [],
+        elsewhere: [],
+        expired: { kinds: ['ID_CARD', 'TAX_CARD'], savedAt: old - DAY },
+      });
+      expect(window.localStorage.length).toBe(0);
+    }
+  });
+
+  it('another form of the app, opened before, leaves them for this one to tell', () => {
+    put(OWN, [paper('TAX_CARD', ['t1'])], old);
+    expect(sweepExpiredDeviceDrafts('u1')).toBe(0);
+    expect(openPaperCopies(me, undefined, []).expired).toEqual({ kinds: ['TAX_CARD'], savedAt: old });
+  });
+
+  it('nothing to say of a paper he only ticked, or of pages that were sent', () => {
     put(OWN, [paper('TAX_CARD', []), paper('VAT_CERT', ['v1'])], old);
-    put(keyOf('e-back'), [paper('ID_CARD', ['i3'])], old);
     expect(openPaperCopies(me, undefined, [sent('e1', { VAT_CERT: ['v1'] })])).toMatchObject({
       papers: [],
       expired: null,
       left: [],
     });
+    expect(window.localStorage.length).toBe(0);
   });
 });
 
@@ -398,13 +436,13 @@ describe('when papers have been sent', () => {
 });
 
 describe('when he clears a sent-back request', () => {
-  const cleared = { ...me, pages: ['i1', 'i2'] };
+  const cleared = { ...me, papers: ['ID_CARD'] as const, pages: ['i1', 'i2'] };
 
   it('what he took for it goes, and new pages of another paper stay', () => {
     put(keyOf('e-back'), [paper('ID_CARD', ['i1', 'i3'])]);
     put(keyOf('e-other'), [paper('VAT_CERT', ['x'])]);
     put(OWN, [paper('TAX_CARD', ['t1'], { chosen: false }), paper('MEMBERSHIP_CERT', [])], NOW - DAY);
-    expect(papersThatStay(cleared)).toEqual(['TAX_CARD']);
+    expect(otherPhotosStay(cleared)).toBe(true);
     clearPaperCopy('e-back', cleared);
     expect(papersIn(keyOf('e-back'))).toBeNull();
     expect(stored(OWN)).toMatchObject({
@@ -414,21 +452,28 @@ describe('when he clears a sent-back request', () => {
     expect(papersIn(keyOf('e-other'))).not.toBeNull();
   });
 
-  it('a paper that went with it and got no answer is the request’s, not one that stays', () => {
-    put(OWN, [paper('ID_CARD', ['i1', 'i2', 'i3'])]);
-    expect(papersThatStay(cleared)).toEqual([]);
+  it('so do new pages of the same paper, taken on the empty form', () => {
+    put(OWN, [paper('ID_CARD', ['n1'])]);
+    expect(otherPhotosStay(cleared)).toBe(true);
     clearPaperCopy('e-back', cleared);
-    expect(window.localStorage.length).toBe(0);
+    expect(papersIn(OWN)).toEqual([paper('ID_CARD', ['n1'])]);
+  });
+
+  it('a paper that went with it and got no answer is the request’s, not one that stays', () => {
+    put(OWN, [paper('ID_CARD', ['i1', 'i2', 'i3']), paper('MEMBERSHIP_CERT', [])]);
+    expect(otherPhotosStay(cleared)).toBe(false);
+    clearPaperCopy('e-back', cleared);
+    expect(papersIn(OWN)).toEqual([paper('MEMBERSHIP_CERT', [])]);
   });
 
   it('past their keep time, they do not stay; nor on a browser that refuses storage', () => {
     put(OWN, [paper('TAX_CARD', ['t1'])], NOW - 8 * DAY);
-    expect(papersThatStay(cleared)).toEqual([]);
+    expect(otherPhotosStay(cleared)).toBe(false);
     put(OWN, [paper('TAX_CARD', ['t1'])]);
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError');
     });
-    expect(papersThatStay(cleared)).toEqual([]);
+    expect(otherPhotosStay(cleared)).toBe(false);
     expect(() => clearPaperCopy('e-back', cleared)).not.toThrow();
   });
 });

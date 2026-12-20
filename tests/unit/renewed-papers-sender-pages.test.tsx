@@ -413,8 +413,8 @@ describe('Work, for a Manager who sent a paper himself', () => {
     fireEvent.click(button);
     const asked = screen.getByRole('dialog');
     expect(asked.textContent).toContain('Clear this renewed paper?');
-    expect(asked.textContent).toContain('the photos still on this request are removed');
-    expect(asked.textContent).toContain('Your photos of VAT registration certificate are not part of it');
+    expect(asked.textContent).toContain('Tax card will not be sent again, and the photos of this request are removed');
+    expect(asked.textContent).toContain('Other photos you took for this customer stay on this phone.');
     fireEvent.click(within(asked).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/work'), { timeout: 10_000 });
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
@@ -523,8 +523,11 @@ describe('Needs correction', () => {
     fireEvent.click(within(ofChange).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(clearPaper!);
     const ofPaper = screen.getByRole('dialog');
-    expect(ofPaper.textContent).toContain('the photos still on this request are removed');
-    expect(ofPaper.textContent).toContain('Your photos of VAT registration certificate are not part of it');
+    expect(ofPaper.textContent).toContain('Clear these 2 renewed papers?');
+    expect(ofPaper.textContent).toContain(
+      "Owner's ID card and Tax card will not be sent again, and the photos of this request are removed"
+    );
+    expect(ofPaper.textContent).toContain('Other photos you took for this customer stay on this phone.');
     fireEvent.click(within(ofPaper).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/rejected'), {
       timeout: 10_000,

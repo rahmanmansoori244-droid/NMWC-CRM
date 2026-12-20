@@ -26,6 +26,8 @@ export async function openPaperForm(page: Page, customerId: string, query = ''):
   await relayR2Puts(page);
   await page.goto(`/customers/${customerId}/renew-papers${query}`);
   await expect(page.getByText(/ · Renew credit papers$/)).toBeVisible();
+  // Nothing on it can be tapped until what the phone kept is back; a file box takes a file all the same.
+  await expect(page.getByRole('checkbox', { name: /^Renew / }).first()).toBeEnabled();
 }
 
 /** Ticks Renew on a paper and takes `pages` new pages of it with the camera input. */
@@ -45,7 +47,7 @@ export async function takePageWithoutSignal(page: Page, kind: CreditDocumentKind
   const drop = (route: Route) => route.abort('failed');
   await page.route(R2_HOST, drop);
   await paperOnForm(page, kind).locator('input[type="file"]').last().setInputFiles(camera());
-  await expect(page.getByText(/^A photo did not go up: /)).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/^Not uploaded: a photo of /)).toBeVisible({ timeout: 90_000 });
   await page.unroute(R2_HOST, drop);
 }
 

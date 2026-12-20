@@ -7,26 +7,26 @@
  * number on file is right") stayed there for good. Clearing it changes nothing
  * on the request; services/edits.ts clearReturnedEditAction says more.
  *
- * `paper`: a renewed credit paper (owner decisions 2026-12-19), a Manager's own
- * too. Its pages were kept so that he could send them again: clearing it removes
- * the ones it still has, and the question says so. The pages of a paper he has sent
- * again since are on the newer request, and stay there. New photos of another paper
- * are not its own either: they stay on his phone (lib/paper-copies.ts), which the
- * question says too. `form`: the empty form, where this page has it; he goes on there
- * with them.
+ * `paper`: a request with renewed credit papers (owner decisions 2026-12-19), a
+ * Manager's own too. It can hold several, and one tap clears them all: the question
+ * names each one it still waits for. Their pages were kept so that he could send them
+ * again: clearing removes the ones it still has, and the question says so. The pages of a
+ * paper he has sent again since are on the newer request, and stay there. Other photos
+ * he took for this customer are not its own either: they stay on his phone
+ * (lib/paper-copies.ts), which the question says too. `form`: the empty form, where this
+ * page has it; he goes on there with them.
  *
  * Its own component, as the edit form never imports a server action
  * (tests/unit/submit-wiring-guard.test.ts). A lost answer is retried by tapping
  * again: one already cleared answers ok.
  */
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { clearReturnedEditAction } from '@/services/edits';
 import { ConfirmModal } from '@/components/nmwc/ConfirmModal';
-import type { CreditDocumentKind } from '@/lib/credit-documents';
-import { DEVICE_DRAFT_MAX_AGE_DAYS, announceRequestClosed } from '@/lib/device-drafts';
-import { leaveHeldBy } from '@/lib/leave-guard';
+import { announceRequestClosed } from '@/lib/device-drafts';
+import { leaveHeldBy, onLeaveHoldChange } from '@/lib/leave-guard';
 import { hardReplace } from '@/lib/navigate';
-import { clearPaperCopy, papersThatStay, type ClearedPapers } from '@/lib/paper-copies';
+import { clearPaperCopy, otherPhotosStay, type ClearedPapers } from '@/lib/paper-copies';
 import { renewedPapersLabel } from '@/lib/renewed-papers';
 
 export function ClearReturned({
@@ -43,14 +43,25 @@ export function ClearReturned({
   const [pending, start] = useTransition();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stay, setStay] = useState<CreditDocumentKind[]>([]);
+  const [othersStay, setOthersStay] = useState(false);
+  // Why the form beside it holds the page, from his tap until it does not any more.
+  const [held, setHeld] = useState<string | null>(null);
+  useEffect(
+    () =>
+      onLeaveHoldChange(() => {
+        const now = leaveHeldBy();
+        setHeld((was) => was && now);
+      }),
+    []
+  );
 
   function ask() {
+    setError(null);
     // A form beside it with a photo on its way: the page load after this would cut it off.
-    const held = leaveHeldBy();
-    setError(held);
-    if (held) return;
-    setStay(paper ? papersThatStay(paper) : []);
+    const why = leaveHeldBy();
+    setHeld(why);
+    if (why) return;
+    setOthersStay(!!paper && otherPhotosStay(paper));
     setConfirming(true);
   }
 
@@ -68,18 +79,19 @@ export function ClearReturned({
         // The form beside it, where there is one (renew-papers), writes nothing of it back.
         announceRequestClosed(editId);
         // A document load: Today, Work and this list must not come from the router cache.
-        hardReplace(stay.length > 0 && form ? form : then);
+        hardReplace(othersStay && form ? form : then);
       } catch {
         setError('No answer — we cannot tell if it was cleared. Tap again when you have signal.');
       }
     });
   }
 
+  const several = !!paper && paper.papers.length > 1;
   return (
     <div>
-      {error && (
+      {(error ?? held) && (
         <p role="alert" className="mb-1 text-sm font-medium text-red-600">
-          {error}
+          {error ?? held}
         </p>
       )}
       <button
@@ -92,14 +104,20 @@ export function ClearReturned({
       </button>
       <ConfirmModal
         open={confirming}
-        title={paper ? 'Clear this renewed paper?' : 'Clear this from Needs correction?'}
+        title={
+          !paper
+            ? 'Clear this from Needs correction?'
+            : several
+              ? `Clear these ${paper.papers.length} renewed papers?`
+              : 'Clear this renewed paper?'
+        }
         message={
           paper
-            ? `Do this when nothing needs sending again, for example when the paper on file is still good. Nothing is sent, the customer is not changed, and the photos still on this request are removed, with the new ones you took for it on this phone. The request stays on record as sent back.${
-                stay.length > 0
-                  ? ` Your photos of ${renewedPapersLabel(stay.map((kind) => ({ kind })))} are not part of it: they stay on this phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days, under Renew credit papers of this customer.`
-                  : ''
-              }`
+            ? `${renewedPapersLabel(paper.papers.map((kind) => ({ kind })))} will not be sent again, and the photos of this request are removed, with any new ones you took for it.${
+                othersStay ? ' Other photos you took for this customer stay on this phone.' : ''
+              } Do this when nothing needs sending again, for example when ${
+                several ? 'the papers on file are' : 'the paper on file is'
+              } still good. The customer is not changed, and the request stays on record as sent back.`
             : 'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. The request stays on record as sent back.'
         }
         confirmLabel="Clear it"

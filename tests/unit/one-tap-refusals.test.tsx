@@ -22,6 +22,7 @@ import { ClearReturned } from '@/app/(app)/rejected/ClearReturned';
 import { ArchiveCustomerButton } from '@/app/(app)/customers/[id]/ArchiveCustomerButton';
 import { onRequestClosed, paperPagesDraftKey } from '@/lib/device-drafts';
 import { hardReplace } from '@/lib/navigate';
+import type { ClearedPapers } from '@/lib/paper-copies';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -61,7 +62,7 @@ describe('a refused one-tap decision is read out', () => {
 
   // A renewed credit paper is cleared beside the form that corrects it, which keeps a
   // list of its pages on the phone until this says the request is closed.
-  const paper = { userId: 'u1', customerId: 'c1', pages: ['t1'] };
+  const paper = { userId: 'u1', customerId: 'c1', papers: ['TAX_CARD'] as const, pages: ['t1'] };
   it('a cleared one is announced before the page leaves; a refused one is not', async () => {
     const closed: string[] = [];
     const off = onRequestClosed('e1', () => closed.push(`e1, ${vi.mocked(hardReplace).mock.calls.length} loads`));
@@ -80,6 +81,26 @@ describe('a refused one-tap decision is read out', () => {
     expect(closed).toEqual(['e1, 0 loads']);
     view.unmount();
     off();
+  });
+
+  // One tap clears every paper the request waits for, so the question names them (2026-12-20).
+  it('a renewed paper: the question names what will not be sent, and which photos go', () => {
+    const asked = (papers: ClearedPapers['papers']) => {
+      const view = render(<ClearReturned editId="e1" then="/customers/c1" paper={{ ...paper, papers }} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+      const dialog = screen.getByRole('dialog');
+      const said = [within(dialog).getByRole('heading').textContent, dialog.querySelector('p')!.textContent];
+      view.unmount();
+      return said;
+    };
+    expect(asked(['TAX_CARD'])).toEqual([
+      'Clear this renewed paper?',
+      'Tax card will not be sent again, and the photos of this request are removed, with any new ones you took for it. Do this when nothing needs sending again, for example when the paper on file is still good. The customer is not changed, and the request stays on record as sent back.',
+    ]);
+    expect(asked(['ID_CARD', 'VAT_CERT', 'TAX_CARD'])).toEqual([
+      'Clear these 3 renewed papers?',
+      "Owner's ID card, VAT registration certificate and Tax card will not be sent again, and the photos of this request are removed, with any new ones you took for it. Do this when nothing needs sending again, for example when the papers on file are still good. The customer is not changed, and the request stays on record as sent back.",
+    ]);
   });
 
   it('new photos of another paper stay: he is told before, and goes on with them where the page has the form', async () => {
@@ -111,8 +132,7 @@ describe('a refused one-tap decision is read out', () => {
     // Another paper's page: on the form, else where he was. On a list nobody else tells him.
     onPhone(own, 'TAX_CARD', ['t2']);
     onPhone(empty, 'VAT_CERT', ['v1']);
-    const STAY =
-      'Your photos of VAT registration certificate are not part of it: they stay on this phone for 7 days, under Renew credit papers of this customer.';
+    const STAY = ' Other photos you took for this customer stay on this phone. ';
     const beside = await clearIt('/customers/c1/renew-papers');
     expect(beside.goesTo).toBe('/customers/c1/renew-papers');
     expect(beside.said).toContain(STAY);

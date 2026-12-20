@@ -22,7 +22,7 @@
  *
  * Synthetic rows only (the accountability world), removed again, history included.
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { AttachmentKind, Prisma, PrismaClient, Role } from '@prisma/client';
 import { assertNotProductionEnv, buildWorld, tearDownWorld, type World } from '../support/accountability-fixture';
@@ -224,6 +224,20 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
     expect(await requestRow(editId)).toMatchObject({ state: 'NEEDS_CORRECTION', pendingRole: null });
     asSalesman();
   }
+  /** Both steps approve it, through the real decision. */
+  async function approvedByAll(editId: string) {
+    const { approveEditAction } = await import('@/services/edits');
+    for (const by of [asManager, () => as(who.accountant, 'ACCOUNTANT')]) {
+      const fd = new FormData();
+      fd.set('editId', editId);
+      fd.set('decisionToken', await freshDecisionToken(prisma, editId));
+      by();
+      const res = await approveEditAction(fd);
+      expect(res, JSON.stringify(res)).toMatchObject({ ok: true });
+    }
+    expect((await requestRow(editId)).state).toBe('APPROVED');
+    asSalesman();
+  }
   const waitingOn = (userId: string, customerId: string) => returned.openReturnedIds(prisma, userId, { customerId });
   /** His sent-back papers of the customer, latest first, each with the papers he still has to send. */
   const toSend = async (customerId: string, userId = w.salesman) => {
@@ -272,6 +286,11 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
     who.neighbour = await user('s2', 'SALESMAN', { ownedRouteId: routes.second, supervisorId: w.manager });
     // There are no Supervisor accounts: his supervisor is the region's Manager.
     await db.user.update({ where: { id: w.salesman }, data: { supervisorId: w.manager } });
+  });
+
+  // One salesman sends more in this file than the 60 a minute he may.
+  beforeEach(async () => {
+    await prisma.rateLimit.deleteMany({ where: { key: { in: w.users.map((id) => `edit:${id}`) } } });
   });
 
   afterAll(async () => {
@@ -488,6 +507,31 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
       await sentBackByManager(editId);
       expect(await send(body)).toMatchObject({ ok: true, data: { editId, state: 'NEEDS_CORRECTION', replayed: true } });
       expect(await prisma.customerEdit.count({ where: { customerId: c.id } })).toBe(1);
+    });
+
+    it('changed, so with another id, once the first was decided: it arrived, and what became of it', async () => {
+      const c = await customer();
+      const papers = [await one()];
+      asSalesman();
+      const editId = await sent({ customerId: c.id, papers });
+      await sentBackByManager(editId);
+      const changed = [...papers, await one('VAT_CERT')];
+      const said = (became: string) => ({
+        code: 'EDIT_LOCKED',
+        message: expect.stringMatching(
+          new RegExp(
+            `^Your renewed-paper request \\(Tax card\\), sent at [^.]+, already arrived and ${became}\\. Anything you added or changed since was NOT sent\\. Open the customer again and start from there\\.$`
+          )
+        ),
+      });
+      await refused({ customerId: c.id, papers: changed }, said('was sent back to you'));
+
+      // Corrected, no answer, approved: the form he stands on still names the one before.
+      const again = await sent({ customerId: c.id, papers, returnedEditId: editId });
+      await approvedByAll(again);
+      await refused({ customerId: c.id, papers: changed, returnedEditId: editId }, said('was approved'));
+      // The new paper is still his to send, from the customer's page as he is told.
+      await sent({ customerId: c.id, papers: [changed[1]!] });
     });
 
     it('is not answered with another request of his that carries the same id', async () => {
@@ -1000,7 +1044,7 @@ describe.skipIf(!ENABLED)('sending a renewed credit paper', () => {
       const keep = [{ kind: 'ID_CARD', attachmentIds: [good] }];
       await refused(
         { customerId: c.id, papers: keep },
-        { fields: { 'creditDoc.ID_CARD': "Owner's ID card: a page is already on another record. Take it again." } }
+        { code: 'EDIT_LOCKED', message: expect.stringContaining('already arrived and was sent back to you') }
       );
       const elsewhere = await customer();
       await refused({ customerId: elsewhere.id, papers: keep, returnedEditId: old }, { code: 'EDIT_LOCKED' });

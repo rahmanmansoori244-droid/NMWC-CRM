@@ -12,7 +12,7 @@
  * It submits as every field form does (item 22, lib/submit-client.ts): one id per
  * payload, Try again after no answer, and a document load once it arrived.
  *
- * A photo that did not get on holds Submit. Its pages take the place of every page on
+ * A photo that was not uploaded holds Submit. Its pages take the place of every page on
  * file, so a paper sent one page short would pass for a whole one, and the photo would
  * be gone with the page. He sends it again, takes another, or leaves it out.
  *
@@ -21,7 +21,11 @@
  * up to sixteen photos of somebody else's papers. lib/paper-copies.ts says which list each
  * paper is in, and what is not put back. Android drops the photo with the tab, so the list
  * says too that the camera was open or a photo on its way, and the form that opens next
- * tells him that one did not get on.
+ * tells him that one was not uploaded.
+ *
+ * Until those lists are read the form is locked. The server draws a sent-back request with
+ * the pages that were refused, and a tap on Submit in that moment sent them again, in
+ * place of the photo he had taken since (third review, 2026-12-20).
  *
  * `returned`: the request that was sent back and that he corrects: the papers he
  * still has to send, with the pages it still holds of them. Each page stays unless he
@@ -79,7 +83,7 @@ import {
 type Paper = {
   chosen: boolean;
   pages: DocumentPages;
-  /** The camera was opened for it and no photo has got on since: on this visit, or on an earlier one. */
+  /** The camera was opened for it and no photo has come in since: on this visit, or on an earlier one. */
   awaited?: 'now' | 'before';
 };
 type Papers = Record<CreditDocumentKind, Paper>;
@@ -93,9 +97,9 @@ const counted = (photos: Photos, kind: CreditDocumentKind, now: boolean): Photos
 
 const paperKeys: ReadonlySet<string> = new Set(CREDIT_DOCUMENT_KINDS.map(paperErrorKey));
 
-/** Leaving with a photo on the form that did not get on: that one is nowhere but here. */
+/** Leaving with a photo on the form that was not uploaded: that one is nowhere but here. */
 const LEAVE_UNSENT_QUESTION =
-  'Leave this form? The photos that went up are kept and come back when you open it again. The photo that was not sent will be lost.';
+  'Leave this form? The photos that were uploaded are kept and come back when you open it again. The photo that was not uploaded will be lost.';
 
 function startingPapers(sent: readonly RenewedPaper[]): Papers {
   return Object.fromEntries(
@@ -135,7 +139,7 @@ export function RenewPapersForm({
   const [papers, setPapers] = useState(() => startingPapers(returned?.papers ?? []));
   const [sending, setSending] = useState(false);
   const [goingUp, setGoingUp] = useState<Photos>({});
-  // The ones that did not get on, and stand red in their slots.
+  // The ones that were not uploaded, and stand red in their slots.
   const [unsent, setUnsent] = useState<Photos>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   // The customer's own details are asked for on the edit form, not here.
@@ -171,7 +175,7 @@ export function RenewPapersForm({
   const photoWaits = uploading
     ? PHOTO_UPLOADING_MESSAGE
     : withUnsent.length > 0
-      ? `A photo did not go up: ${named(withUnsent)}. In the red box, send it again, take another, or go on without it.`
+      ? `Not uploaded: a photo of ${named(withUnsent)}. Choose what to do in the red box.`
       : null;
   /** What Submit waits for, said beside it; null when it can go. */
   const waitsFor =
@@ -189,9 +193,10 @@ export function RenewPapersForm({
 
   // Only what he took here can be lost: the pages of a sent-back request are still on it.
   const kept = new Set(returned?.papers.flatMap((p) => p.attachmentIds));
-  const taken = CREDIT_DOCUMENT_KINDS.some((kind) =>
+  const withNew = CREDIT_DOCUMENT_KINDS.filter((kind) =>
     papers[kind].pages.ids.some((id) => !kept.has(id))
   );
+  const taken = withNew.length > 0;
 
   // ── The pages on the phone ──
   const of = { userId: sessionUserId, customerId };
@@ -202,7 +207,7 @@ export function RenewPapersForm({
       return { kind, chosen: isChosen, ids: pages.ids, ...(coming ? { coming: true } : {}) };
     })
   );
-  // Nothing is written before what was kept has been read and put back.
+  // Nothing is tapped or written before what was kept has been read and put back.
   const [hydrated, setHydrated] = useState(false);
   const [restoredNote, setRestoredNote] = useState<string | null>(null);
   const [leftNote, setLeftNote] = useState<string | null>(null);
@@ -219,7 +224,7 @@ export function RenewPapersForm({
     const notes: string[] = [];
     if (opened.expired !== null) {
       notes.push(
-        `Photos taken on this phone ${draftAgeText(opened.expired) ?? 'earlier'} were removed: unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days. Take them again.`
+        `Photos of ${named(opened.expired.kinds)} taken on this phone ${draftAgeText(opened.expired.savedAt) ?? 'earlier'} were removed: unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days. If you still need them, take them again.`
       );
     }
     const back = opened.papers.filter((p) => {
@@ -249,10 +254,13 @@ export function RenewPapersForm({
     }
     if (notes.length > 0) setRestoredNote(notes.join(' '));
     if (opened.left.length > 0) {
+      const [one, ...more] = opened.left;
       setLeftNote(
-        `Not sent, and not in the form: ${pagesOfText(opened.left)}. The paper was sent or cleared without ${
-          opened.left.length === 1 && opened.left[0]!.pages === 1 ? 'it' : 'them'
-        }. A paper is always sent whole: to send it again, take all its pages.`
+        `Not sent, and not in the form: ${pagesOfText(opened.left)}. ${
+          more.length > 0
+            ? 'These papers were sent or cleared without them'
+            : `The paper was sent or cleared without ${one!.pages === 1 ? 'it' : 'them'}`
+        }. A paper is always sent whole: to send ${more.length > 0 ? 'one' : 'it'} again, take all its pages.`
       );
     }
     setElsewhere(opened.elsewhere);
@@ -316,7 +324,13 @@ export function RenewPapersForm({
     };
   }, []);
 
-  useHoldLeave(arrived ? null : photoWaits);
+  // Clear beside this form loads a page, and a phone that keeps nothing would lose them with it.
+  const othersTaken = withNew.filter((kind) => !sentBefore(kind));
+  const onlyHere =
+    storageFailed && othersTaken.length > 0
+      ? `This phone cannot keep your photos of ${named(othersTaken)}. Send them first, or remove them.`
+      : null;
+  useHoldLeave(arrived ? null : (photoWaits ?? onlyHere));
   useLeaveGuard(
     !arrived && (taken || photoWaits !== null),
     storageFailed
@@ -386,7 +400,7 @@ export function RenewPapersForm({
   return (
     <fieldset
       ref={formRef}
-      disabled={locked}
+      disabled={locked || !hydrated}
       className="m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6"
     >
       <div className="space-y-1 text-sm text-slate-700">
@@ -404,17 +418,26 @@ export function RenewPapersForm({
       </div>
 
       {restoredNote && !arrived && (
-        <p className="rounded-md bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 ring-1 ring-emerald-200">
+        <p
+          role="status"
+          className="rounded-md bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 ring-1 ring-emerald-200"
+        >
           {restoredNote}
         </p>
       )}
       {leftNote && !arrived && (
-        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 ring-1 ring-amber-200">
+        <p
+          role="status"
+          className="rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 ring-1 ring-amber-200"
+        >
           {leftNote}
         </p>
       )}
       {storageFailed && !arrived && (
-        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 ring-1 ring-amber-200">
+        <p
+          role="status"
+          className="rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 ring-1 ring-amber-200"
+        >
           This phone could not keep a list of these pages. Keep this page open until you have sent
           them.
         </p>
@@ -473,7 +496,7 @@ export function RenewPapersForm({
             {!isChosen && (before || pages.ids.length > 0) && (
               <p className="text-sm text-slate-600">
                 {before
-                  ? `It will not be sent now. It stays on your list${before.attachmentIds.length > 0 ? ', with the pages you sent,' : ''} until you send it or clear it.`
+                  ? `It will not be sent now. It stays on your list${before.attachmentIds.length > 0 ? ', with the pages you sent,' : ''} until you send it or clear ${returned!.papers.length > 1 ? 'the whole request' : 'it'}.`
                   : 'It will not be sent now.'}
                 {pages.ids.some((x) => !kept.has(x)) &&
                   ` The new pages you took of it stay on this phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days.`}
@@ -537,19 +560,22 @@ export function RenewPapersForm({
             Complete the customer&apos;s details first
           </Link>
         )}
-        {!arrived && waitsFor && (
-          <p className="mb-2 text-sm font-medium text-slate-600">{waitsFor}</p>
-        )}
-        {!arrived && lostBefore.length > 0 && (
-          <p className="mb-2 text-sm font-medium text-amber-800">
-            The last photo you took of {named(lostBefore)} did not get on. If a page is missing,
-            take it again.
-          </p>
-        )}
+        <div id={`${uid}-before`}>
+          {!arrived && waitsFor && (
+            <p className="mb-2 text-sm font-medium text-slate-600">{waitsFor}</p>
+          )}
+          {!arrived && lostBefore.length > 0 && (
+            <p role="status" className="mb-2 text-sm font-medium text-amber-800">
+              The last photo you took of {named(lostBefore)} was not uploaded. Check the pages: if
+              one is missing, or is still the old one, take it again.
+            </p>
+          )}
+        </div>
         <div className="flex items-center justify-start gap-3">
           <button
             type="button"
             disabled={locked || waitsFor !== null}
+            aria-describedby={`${uid}-before`}
             onClick={submit}
             className="rounded-md bg-brand-600 px-5 py-2.5 text-base font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-300"
           >

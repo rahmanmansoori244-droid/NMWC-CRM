@@ -119,7 +119,12 @@ export default async function RejectedPage() {
                       then="/rejected"
                       paper={
                         isPaper && e.customerId
-                          ? { userId: session.user.id, customerId: e.customerId, pages: pagesSentWith(e) }
+                          ? {
+                              userId: session.user.id,
+                              customerId: e.customerId,
+                              papers: toSend.get(e.id) ?? [],
+                              pages: pagesSentWith(e),
+                            }
                           : undefined
                       }
                     />

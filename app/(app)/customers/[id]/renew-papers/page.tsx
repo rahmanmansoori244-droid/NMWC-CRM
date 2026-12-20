@@ -326,7 +326,12 @@ export default async function RenewPapersPage({
             <ClearReturned
               editId={returned.id}
               then={`/customers/${customer.id}`}
-              paper={{ userId, customerId: customer.id, pages: pagesSentWith(returned) }}
+              paper={{
+                userId,
+                customerId: customer.id,
+                papers: toSend.get(returned.id) ?? [],
+                pages: pagesSentWith(returned),
+              }}
               form={canSend ? `/customers/${customer.id}/renew-papers` : undefined}
             />
           </div>

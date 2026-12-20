@@ -17,6 +17,7 @@ import {
   NO_PULL_REFRESH_CLASS,
   allowLeave,
   leaveHeldBy,
+  onLeaveHoldChange,
   useHoldLeave,
   useLeaveGuard,
   useNoPullToRefresh,
@@ -244,6 +245,21 @@ describe('what holds the page for an action beside the form', () => {
     view.rerender(<Holds reason="Again." />);
     view.unmount();
     expect(leaveHeldBy()).toBeNull();
+  });
+
+  it('whoever was held is told each time that changes, also when the form goes', () => {
+    const said: Array<string | null> = [];
+    const off = onLeaveHoldChange(() => said.push(leaveHeldBy()));
+    const view = render(<Holds reason="A photo is going up." />);
+    view.rerender(<Holds reason="A photo did not go up." />);
+    view.rerender(<Holds reason={null} />);
+    view.rerender(<Holds reason="Again." />);
+    view.unmount();
+    // Never null between two reasons: what he reads would go and come back.
+    expect(said).toEqual(['A photo is going up.', 'A photo did not go up.', null, 'Again.', null]);
+    off();
+    render(<Holds reason="Another." />);
+    expect(said).toHaveLength(5);
   });
 });
 

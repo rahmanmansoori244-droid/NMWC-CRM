@@ -10,6 +10,7 @@ import {
   answerIfLanded,
   findReceipt,
   othersOpenRequestMessage,
+  ownArrivedPaperMessage,
   ownOpenRequestMessage,
   ownPendingBanner,
   pendingReplacesDraft,
@@ -266,6 +267,17 @@ describe('the words for his own open request', () => {
     expect(ownOpenRequestMessage(close('b1'), { kind: 'paper' }, now)).toMatch(/still waiting for review, so this renewed paper was NOT sent/);
     // No paper can be named on one that cannot be read; the rest is still true.
     expect(ownPendingBanner({ ...update, attachmentChanges: { action: 'RENEWED_PAPER' } }, now)).toMatch(/^Your renewed-paper request, sent at 10:42/);
+  });
+
+  it('his renewed paper that was decided before he tried again: that it arrived, and what became of it', () => {
+    const said = (state: SubmitReceipt['state']) => ownArrivedPaperMessage({ ...paper, state }, now);
+    expect(said('APPROVED')).toBe(
+      "Your renewed-paper request (Owner's ID card), sent at 10:42, already arrived and was approved. Anything you added or changed since was NOT sent. Open the customer again and start from there."
+    );
+    expect(said('NEEDS_CORRECTION')).toMatch(/already arrived and was sent back to you\. Anything/);
+    expect(said('REJECTED')).toMatch(/already arrived and was closed\. Anything/);
+    // One that landed while this was checked.
+    expect(said('SUBMITTED')).toMatch(/already arrived and is waiting for review\. Anything/);
   });
 
   describe("somebody else's open request", () => {

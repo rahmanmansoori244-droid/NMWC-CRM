@@ -185,6 +185,8 @@ describe('sweepExpiredDeviceDrafts', () => {
       // Another user's old copy on a shared phone, and keys that are not form copies.
       'nmwc:draft:u2:old': editCopy({ notes: 'x' }, old),
       'nmwc:sidebar': JSON.stringify({ savedAt: old }),
+      // Photo ids, no name: the customer's own form deletes them and says so (lib/paper-copies.ts).
+      [paperPagesDraftKey('u1', 'c1', null)]: JSON.stringify({ papers: [], savedAt: old }),
     };
     for (const [k, v] of Object.entries(keep)) window.localStorage.setItem(k, v);
     window.localStorage.setItem('nmwc:draft:u1:old', editCopy({ notes: 'x' }, old));
@@ -278,8 +280,11 @@ describe('Sign out counts the new-customer copies that hold unsent work', () => 
     expect(countDeviceDrafts('u1')).toBe(0);
     window.localStorage.setItem(key, papers([{ kind: 'TAX_CARD', chosen: false, ids: ['t1'] }]));
     expect(countDeviceDrafts('u1')).toBe(1);
+    // One form can keep two lists, and is one form to him; of another customer it is another.
+    window.localStorage.setItem(paperPagesDraftKey('u1', 'c1', 'e1'), papers([{ kind: 'ID_CARD', chosen: true, ids: ['i1'] }]));
+    expect(countDeviceDrafts('u1')).toBe(1);
     // One that cannot be read: asking once too often is the safe side.
-    window.localStorage.setItem(paperPagesDraftKey('u1', 'c1', 'e1'), papers('?'));
+    window.localStorage.setItem(paperPagesDraftKey('u1', 'c2', null), papers('?'));
     expect(countDeviceDrafts('u1')).toBe(2);
   });
 });

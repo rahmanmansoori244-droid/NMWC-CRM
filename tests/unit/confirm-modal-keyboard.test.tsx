@@ -56,6 +56,12 @@ function openIt() {
   return { onConfirm, onCancel, opener };
 }
 
+it('is never higher than the screen: with large text its buttons are scrolled to, not lost', () => {
+  openIt();
+  const card = screen.getByRole('heading', { name: 'Approve this edit?' }).parentElement!;
+  expect(card.className.split(' ')).toEqual(expect.arrayContaining(['max-h-full', 'overflow-y-auto']));
+});
+
 describe('ConfirmModal keyboard', () => {
   it('focus starts on Confirm, and Enter there confirms', () => {
     const { onConfirm, onCancel } = openIt();

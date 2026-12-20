@@ -110,6 +110,7 @@ export function useLeaveGuard(active: boolean, question: string = LEAVE_FORM_QUE
 }
 
 const ASK_LEAVE = 'nmwc:may-leave';
+const HOLD_CHANGED = 'nmwc:hold-changed';
 
 /**
  * Why this page must not be loaded again now, or null. For a button beside a form that ends
@@ -125,13 +126,24 @@ export function leaveHeldBy(): string | null {
 /** While `reason` is given, leaveHeldBy() answers it. */
 export function useHoldLeave(reason: string | null): void {
   useEffect(() => {
-    if (reason === null) return;
     const answer = (e: Event) => {
       (e as CustomEvent<{ reason: string | null }>).detail.reason = reason;
     };
-    window.addEventListener(ASK_LEAVE, answer);
+    if (reason !== null) window.addEventListener(ASK_LEAVE, answer);
+    window.dispatchEvent(new Event(HOLD_CHANGED));
     return () => window.removeEventListener(ASK_LEAVE, answer);
   }, [reason]);
+  // The form itself went. Below the effect that answers, so after its clean-up.
+  useEffect(() => () => void window.dispatchEvent(new Event(HOLD_CHANGED)), []);
+}
+
+/**
+ * `tell` runs when what leaveHeldBy() answers may have changed; returns the unsubscribe. For
+ * the one who was held: the reason he shows must go when it does.
+ */
+export function onLeaveHoldChange(tell: () => void): () => void {
+  window.addEventListener(HOLD_CHANGED, tell);
+  return () => window.removeEventListener(HOLD_CHANGED, tell);
 }
 
 /** How many open forms want pull-to-refresh off: the class goes when the last one does. */

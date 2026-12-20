@@ -357,7 +357,12 @@ export default async function WorkPage() {
     items = [
       ...returnedPapers.map((e) => ({
         ...returnedPaperItem(e, toSend),
-        clears: { userId, customerId: e.customerId ?? '', pages: pagesSentWith(e) },
+        clears: {
+          userId,
+          customerId: e.customerId ?? '',
+          papers: toSend.get(e.id) ?? [],
+          pages: pagesSentWith(e),
+        },
       })),
       ...stale.map((e) => ({
         id: e.id,

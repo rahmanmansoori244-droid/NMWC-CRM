@@ -62,6 +62,7 @@ import {
   findReceipt,
   isUniqueViolation,
   othersOpenRequestMessage,
+  ownArrivedPaperMessage,
   ownOpenRequestMessage,
 } from '@/lib/submission-replay';
 import { submissionIdSchema, type SubmitReceipt } from '@/lib/submission';
@@ -251,13 +252,14 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
   // The request he corrects: his own, a renewed paper of this customer, sent back
   // and not answered or cleared since. Only its pages may be sent again.
   const returnedPapers = { customerId: customer.id, papersOnly: true };
-  const returnedGone = () =>
-    new ConflictError('EDIT_LOCKED', RETURNED_GONE_MESSAGE, {
+  const tooLate = (message: string) =>
+    new ConflictError('EDIT_LOCKED', message, {
       actorId: me.id,
       entityType: 'Customer',
       entityId: customer.id,
       path: 'paper.submit',
     });
+  const returnedGone = () => tooLate(RETURNED_GONE_MESSAGE);
 
   // Every page: live, his own capture, taken as this paper, and on nothing else,
   // or on the request he corrects.
@@ -274,6 +276,17 @@ async function submitPaperRenewalOnce(input: SubmitPaperRenewalInput, meId: stri
       editId: true,
     },
   });
+  // Pages that went with another request of his for this customer: that one arrived, though
+  // this form had no answer.
+  const wentWith = pages.flatMap((p) => (p.editId && p.editId !== returnedEditId ? [p.editId] : []));
+  if (wentWith.length > 0) {
+    const arrived = await prisma.customerEdit.findFirst({
+      where: { id: { in: wentWith }, submittedById: me.id, customerId: customer.id, ...renewedPaperWhere },
+      orderBy: { submittedAt: 'desc' },
+      select: { state: true, target: true, isReactivation: true, attachmentChanges: true, submittedAt: true },
+    });
+    if (arrived) throw tooLate(ownArrivedPaperMessage(arrived));
+  }
   // After the pages, not before: a Clear on his other phone between the two reads takes
   // them too, and he was told to take a page again for a request that is gone.
   if (returnedEditId && !(await openReturnedIds(prisma, me.id, returnedPapers)).includes(returnedEditId)) {

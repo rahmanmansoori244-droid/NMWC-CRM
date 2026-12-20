@@ -215,6 +215,26 @@ export function ownOpenRequestMessage(
   return `Your ${kindPhrase(open)}, sent${at}, ${waiting}, so ${NOT_SENT[sending.kind]} once that is decided.`;
 }
 
+/**
+ * He sends pages again that had arrived: no answer came, and the request was decided before
+ * he tried again from the same screen. "A page is already on another record. Take it again"
+ * had him photograph a paper that was on file (third review, 2026-12-20).
+ */
+export function ownArrivedPaperMessage(
+  sent: KindColumns & { state: EditState; submittedAt: Date | null },
+  now: Date = new Date()
+): string {
+  const at = sent.submittedAt ? ` at ${omanWhen(sent.submittedAt, now)}` : '';
+  const since: Record<EditState, string> = {
+    APPROVED: 'was approved',
+    NEEDS_CORRECTION: 'was sent back to you',
+    SUBMITTED: 'is waiting for review',
+    REJECTED: 'was closed',
+    DRAFT: 'was closed',
+  };
+  return `Your ${kindPhrase(sent)}, sent${at}, already arrived and ${since[sent.state]}. Anything you added or changed since was NOT sent. Open the customer again and start from there.`;
+}
+
 /** SOMEBODY ELSE's waiting request, by kind, when a renewed paper is on either side of the refusal. */
 const OTHERS_PHRASE: Record<RequestKind, string> = {
   update: 'A change to this customer',

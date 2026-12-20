@@ -392,7 +392,8 @@ test.describe('renewed credit papers', { tag: ['@desktop'] }, () => {
     await takePaper(phone, 'VAT_CERT', 1);
     await phone.getByRole('button', { name: 'Nothing to send again — clear this' }).click();
     const ask = phone.getByRole('dialog', { name: 'Clear this renewed paper?' });
-    await expect(ask).toContainText('Your photos of VAT registration certificate are not part of it');
+    await expect(ask).toContainText("Owner's ID card will not be sent again");
+    await expect(ask).toContainText('Other photos you took for this customer stay on this phone.');
     await ask.getByRole('button', { name: 'Clear it', exact: true }).click();
     await phone.waitForURL((u) => u.pathname === `/customers/${c.id}/renew-papers` && u.search === '', { timeout: 60_000 });
     await expect(restored, 'the VAT certificate he took').toBeVisible();

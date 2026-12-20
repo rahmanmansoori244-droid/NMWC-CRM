@@ -37,6 +37,23 @@ type Page = {
   editId: string | null;
 };
 type Person = { id: string; role: string; isActive: boolean; regions: string[] };
+/** A request of somebody's that pages went with. */
+type SentBefore = {
+  id: string;
+  submittedById: string;
+  customerId: string;
+  state: string;
+  target: string;
+  isReactivation: boolean;
+  attachmentChanges: Array<{ v: number; action: string; kind: string; attachmentId: string }>;
+  submittedAt: Date;
+};
+type FindFirstWhere = {
+  id?: { in: string[] };
+  submittedById?: string;
+  customerId?: string;
+  attachmentChanges?: { array_contains: Array<{ action: string }> };
+};
 
 const h = vi.hoisted(() => ({
   session: null as { id: string; role: string; username: string; mustChangePassword?: boolean } | null,
@@ -49,6 +66,7 @@ const h = vi.hoisted(() => ({
   managedRegions: [] as string[],
   people: [] as Person[],
   open: null as Record<string, unknown> | null,
+  sentBefore: [] as SentBefore[],
   receipt: null as Record<string, unknown> | null,
   pages: [] as Page[],
   /** His sent-back requests of this customer still waiting on him, before and under the lock. */
@@ -185,6 +203,7 @@ beforeEach(() => {
     { id: 'u-stw', role: 'STEWARD', isActive: true, regions: ['g1', 'g2'] },
   ];
   h.open = null;
+  h.sentBefore = [];
   h.receipt = null;
   h.pages = [page(ID1, 'ID_CARD'), page(ID2, 'ID_CARD'), page(TAX1, 'TAX_CARD')];
   h.returned = [];
@@ -198,7 +217,18 @@ beforeEach(() => {
 
   db.customer.findFirst.mockImplementation(async () => h.customer);
   db.customerEdit.findUnique.mockImplementation(async () => h.receipt);
-  db.customerEdit.findFirst.mockImplementation(async () => h.open);
+  // The customer's open request; or, asked by ids, the request his pages went with.
+  db.customerEdit.findFirst.mockImplementation(async ({ where }: { where: FindFirstWhere }) =>
+    where.id
+      ? (h.sentBefore.find(
+          (e) =>
+            where.id!.in.includes(e.id) &&
+            e.submittedById === where.submittedById &&
+            e.customerId === where.customerId &&
+            e.attachmentChanges.some((c) => c.action === where.attachmentChanges!.array_contains[0]!.action)
+        ) ?? null)
+      : h.open
+  );
   // loadScope (lib/access.ts) asks for the same person's regions.
   db.user.findUniqueOrThrow.mockImplementation(async () => ({
     ...h.me,
@@ -859,12 +889,51 @@ describe('one that was sent back, sent again', () => {
     ]);
   });
 
-  it('only his own pages of the request he names: without naming it, its pages are on another record', async () => {
-    expect(await again({ returnedEditId: undefined })).toMatchObject({
+  // No answer came, he changed something, and it was decided before he tried again from the
+  // same screen. "Take it again" had him photograph a paper that was on file (2026-12-20).
+  it('pages that went with another request of his: it arrived, and what became of it', async () => {
+    const lost: unknown[] = [];
+    registerConflictRecorder(async (err) => void lost.push(err.conflict));
+    const arrived = (over: Partial<SentBefore> = {}) => {
+      h.sentBefore = [
+        {
+          id: BACK,
+          submittedById: 'u-sales',
+          customerId: CUST,
+          state: 'APPROVED',
+          target: 'CUSTOMER',
+          isReactivation: false,
+          attachmentChanges: [{ v: 1, action: 'RENEWED_PAPER', kind: 'TAX_CARD', attachmentId: KEPT }],
+          submittedAt: TAKEN_AT,
+          ...over,
+        },
+      ];
+    };
+    const onFile = {
       ok: false,
-      fields: { 'creditDoc.TAX_CARD': 'Tax card: a page is already on another record. Take it again.' },
-    });
+      code: 'EDIT_LOCKED',
+      message: expect.stringMatching(
+        /^Your renewed-paper request \(Tax card\), sent at [^.]+, already arrived and was approved\. Anything you added or changed since was NOT sent\./
+      ),
+    };
+    arrived();
+    h.pages = h.pages.map((p) => (p.id === KEPT ? { ...p, customerId: CUST } : p));
+    expect(await again({ returnedEditId: undefined })).toEqual(onFile);
+    // Corrected from a request that this one answered: more than "no longer waiting".
+    h.returned = [];
+    expect(await again({ returnedEditId: 'ckedit000000000000000first' })).toEqual(onFile);
+    const race = { actorId: 'u-sales', entityType: 'Customer', entityId: CUST, path: 'paper.submit' };
+    expect(lost).toEqual([race, race]);
     nothingWritten();
+
+    // Somebody else's, another customer's, or a request that is no renewed paper: not his to hear of.
+    for (const over of [{ submittedById: 'u-mgr' }, { customerId: 'c-other' }, { attachmentChanges: [] }]) {
+      arrived(over);
+      expect(await again({ returnedEditId: undefined }), JSON.stringify(over)).toMatchObject({
+        ok: false,
+        fields: { 'creditDoc.TAX_CARD': 'Tax card: a page is already on another record. Take it again.' },
+      });
+    }
   });
 
   it('the pages looked for are those of the papers he sends, on his sent-back papers of this customer', async () => {
