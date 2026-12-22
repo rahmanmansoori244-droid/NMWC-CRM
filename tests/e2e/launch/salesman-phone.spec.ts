@@ -17,8 +17,9 @@
  *   + critic: the visit-day job from the no-day list (wave 2, decision 4), a route switched off mid-week (P2)
  *   + code review 2026-11-10, findings 4 and 5: a reload mid-form loses nothing (new customer, signed
  *     application), leaving asks first, an old unsent change on the edit form is named and can be discarded
- *   + the older forms, 2026-12-22: no tap is taken before the form has read the phone, old unsent work of another
- *     customer is named by the next form he opens, "New customer" beside a request in review opens blank (800 px)
+ *   + the older forms, 2026-12-22: no tap is taken before the form has read the phone, nor by the question that comes
+ *     up under a thumb still tapping; old unsent work of another customer is named by the next form he opens;
+ *     "New customer" beside a request in review opens blank (800 px)
  *
  * Fixed in wave 1 and asserted as fixed (no test.fail): the Today header in Oman
  * time, the Needs-correction tile and Work link to /rejected, 'Sent to a Manager'
@@ -806,7 +807,7 @@ test.describe('salesman phone: no route, a switched-off route, 201 visits (SM-TO
       page
         .locator('main')
         .getByText(
-          'Your route is inactive — ask your supervisor. Until it is active again, you cannot submit an enrichment, add or remove photos, send a renewed credit paper, mark a shop closed, request a reactivation or register a new customer. An enrichment you start stays saved on this phone.',
+          'Your route is inactive — ask your supervisor. Until it is active again, you cannot submit an enrichment, add or remove photos, send a renewed credit paper, mark a shop closed, request a reactivation or register a new customer. An enrichment you start stays saved on this phone for 7 days.',
           { exact: true }
         )
     ).toBeVisible();
@@ -2456,6 +2457,8 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     await expect(contactBox, 'as the server has it').toHaveValue(refused, { timeout: 60_000 });
     await expect(submit, 'shut until the form has read the phone').toBeDisabled();
     await expect.poll(() => hitTest(page, submit), { message: 'the tap lands on Submit' }).toBe(true);
+    // With no script on the page yet, this tap could send nothing in any case: the check above is the
+    // proof here. The moment after the scripts start is held by tests/unit/first-tap.test.tsx.
     await submit.tap({ force: true });
     await page.waitForTimeout(1_000);
     expect(posts.count, 'the tap sent nothing').toBe(0);
@@ -2475,6 +2478,48 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     expect(sent.map((e) => e.state), 'one new request, not two').toEqual(['SUBMITTED']);
     expect(sent[0]!.fieldChanges, 'with the corrected contact').toMatchObject([{ field: 'customer.contactPerson', after: corrected }]);
     expect(posts.count).toBe(1);
+  });
+
+  // The older forms, 2026-12-23. The form stands there blank and takes no tap until it has read
+  // the phone, so he taps "Legal name" again and again. The question about the customer he never
+  // saved came up with its buttons in that place, and two of those taps threw the customer away.
+  test('new customer, never saved: a thumb that taps on over "Legal name" as the page opens does not throw it away (360 px)', async ({ browser }) => {
+    const { user } = await addFieldSalesman(world, 'N10');
+    const page = await (await contextAs(browser, user, { device: 'phone360' })).newPage();
+    const newKey = `nmwc:create:${user.id}:new`;
+    const nameBox = page.getByLabel('Legal name *', { exact: true });
+    const name = world.name('Al Reef Never Saved');
+    await page.goto('/customers/new');
+    await settled(page);
+    await nameBox.fill(name);
+    await expect.poll(async () => (await deviceCopy(page, newKey))?.legalName).toBe(name);
+    page.once('dialog', (d) => void d.accept().catch(() => undefined));
+    await tabBar(page).getByRole('link', { name: 'Today', exact: true }).click();
+    await expect(page).toHaveURL(/\/today(\?|$)/);
+
+    // New customer again on a weak link: the page is on the screen, its scripts are still on their way.
+    const letScriptsGo = await holdScripts(page);
+    await page.goto('/customers/new', { waitUntil: 'commit' });
+    await expect(nameBox, 'blank, and shut').toBeDisabled({ timeout: 60_000 });
+    const box = (await nameBox.boundingBox())!;
+    let tapping = true;
+    const thumb = (async () => {
+      while (tapping) {
+        await page.touchscreen.tap(box.x + 30, box.y + box.height / 2);
+        await page.waitForTimeout(200);
+      }
+    })();
+    try {
+      await page.waitForTimeout(1_500);
+      letScriptsGo();
+      await page.getByRole('heading', { name: HELD_NEW, exact: true }).waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(700); // He sees it, and his thumb stops.
+    } finally {
+      tapping = false;
+      await thumb;
+    }
+    expect((await deviceCopy(page, newKey))?.legalName, 'the customer is still on the phone').toBe(name);
+    await expect(page.getByText(`“${name}” — 1 shop, 0 GPS points, 0 photos. Saved on this phone`)).toBeVisible();
   });
 
   // The older forms, 2026-12-22. Each form deleted, as it opened, his copies of OTHER

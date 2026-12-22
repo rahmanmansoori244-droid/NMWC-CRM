@@ -5,7 +5,8 @@
  * Until now only a form's own old copy was told; every other one went without a word.
  *
  *   - Each copy is told once: by the form whose own it is, else on top of the page.
- *   - The message stays while he works, and is on every face of the new-customer page.
+ *   - The message stands first under the header, above every banner and card. It stays while he
+ *     works, and is on every face of the new-customer page.
  *   - The page does not leave over it by itself.
  *   - A damaged copy keeps no form from opening.
  *   - And a form per request on the new-customer page: from a request in review, "New customer"
@@ -293,6 +294,11 @@ const said = (words: RegExp) => screen.queryByText(words)?.textContent ?? null;
 const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const type = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
 const tap = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+/** The same on a button that takes no tap in its first second (LateButton), once that is over. */
+const tapLate = async (name: string) => {
+  await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
+  tap(name);
+};
 
 let replies: unknown[];
 const answered = (data: Row) => ({
@@ -350,7 +356,7 @@ describe('each of the three pages tells him of other customers’ old work', () 
       'Removed from this phone' +
         'Work is kept on this phone for 7 days. This was older, so it was removed:' +
         OTHER_LINE +
-        'New customer “Green Valley”: what you added after it was saved (last changed 12 days ago)' +
+        'New customer “Green Valley”: what you changed after it was last saved or sent (last changed 12 days ago)' +
         'Enter again what you still need. If you had sent it and saw no answer, look in Work and in Customers first.'
     );
     // Right under the header, and the page below it stands as it did: no box around it.
@@ -388,6 +394,37 @@ describe('each of the three pages tells him of other customers’ old work', () 
   });
 });
 
+describe('the message is the first thing under the header, where he sees it', () => {
+  const header = () => screen.getByRole('heading', { level: 1 }).closest('main > *');
+
+  it('above the card of the signed application: the form begins a screen below it', async () => {
+    h.requests.e1 = atSignedForm();
+    h.signedPages = ['on-file'];
+    put(OTHER, changeOf('Corner Shop B'));
+    await open(newPage('e1'));
+    expect(screen.getByText('Signed credit application needed')).toBeTruthy();
+    expect(note()!.previousElementSibling).toBe(header());
+  });
+
+  it('above "Sent back to you" on a customer’s details', async () => {
+    sentBackChange();
+    put(OTHER, changeOf('Corner Shop B'));
+    await open(editPage());
+    expect(screen.getByText(/^Sent back to you/)).toBeTruthy();
+    expect(note()!.previousElementSibling).toBe(header());
+  });
+
+  it('on renewed papers without a form, his route being off: above what the page says of that', async () => {
+    h.route.isActive = false;
+    put(OTHER, changeOf('Corner Shop B'));
+    await open(renewPage());
+    expect(screen.queryByRole('button', { name: 'Submit for approval ▶' })).toBeNull();
+    expect(told()).toEqual([OTHER_LINE]);
+    expect(note()!.previousElementSibling).toBe(header());
+    expect(keys()).toEqual([]);
+  });
+});
+
 describe('the message stays while he works', () => {
   it('and when React runs every effect a second time, as it does in development', async () => {
     put(OWN, changeOf('Al Noor Trading'));
@@ -420,8 +457,8 @@ describe('the message stays while he works', () => {
       screen.getByText('You have a new customer on this phone that was never saved')
     ).toBeTruthy();
     expect(told()).toEqual([OTHER_LINE]);
-    tap('Start a new customer');
-    tap('Yes, discard it');
+    await tapLate('Start a new customer');
+    await tapLate('Yes, discard it');
     expect(told()).toEqual([OTHER_LINE]);
     type('Legal name *', 'Next Shop');
     replies.push(refused, answered({ editId: 'd8', state: 'DRAFT' }));
@@ -536,7 +573,7 @@ describe('each old copy is told once', () => {
 });
 
 describe('it comes with the opening of the form, not after it', () => {
-  it('the drawing that opens the form has the message in it: nothing moves under his thumb', async () => {
+  it('the drawing that opens the form has the message in it: once he can tap, nothing moves any more', async () => {
     put(OTHER, changeOf('Corner Shop B'));
     put(OWN, changeOf('Al Noor Trading', { savedAt: daysAgo(1) }));
     await inTheFirstMoment(
@@ -657,7 +694,7 @@ describe('the page does not leave over a message he has not read', () => {
   it('old work was removed: he opens the draft himself, and nothing here takes typing', async () => {
     put(OTHER, changeOf('Corner Shop B'));
     await open(newPage());
-    await screen.findByText(LANDED);
+    expect((await screen.findByText(LANDED)).getAttribute('role'), 'read out, too').toBe('status');
     expect(nav.hardReplace).not.toHaveBeenCalled();
     expect(told()).toEqual([OTHER_LINE]);
     expect(screen.queryAllByRole('textbox')).toEqual([]);
@@ -700,6 +737,20 @@ describe('the page does not leave over a message he has not read', () => {
 });
 
 describe('"Nothing to send again" on a customer change', () => {
+  // The same button stands over the customer as he is. What he types there is not marked as the
+  // request's: it stays, and the question said that it goes.
+  it('over the customer as he is: what he typed there stays, and the question does not say that it goes', async () => {
+    sentBackChange();
+    await open(editPage());
+    type('Contact person *', 'Corrected');
+    await waitFor(() => expect(keys()).toEqual([OWN]));
+    tap('Nothing to send again — clear this');
+    expect(screen.getByRole('dialog').textContent).not.toContain('on this phone');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear it' }));
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1/edit'));
+    expect(keys()).toEqual([OWN]);
+  });
+
   it('beside its form: the correction leaves the phone, and nothing writes it back while the page goes', async () => {
     sentBackChange();
     await open(editPage('e-back'));
@@ -707,6 +758,7 @@ describe('"Nothing to send again" on a customer change', () => {
     await waitFor(() => expect(keys()).toEqual([OWN]));
     type('Notes', 'Typed just before'); // its save is due in half a second
     tap('Nothing to send again — clear this');
+    expect(screen.getByRole('dialog').textContent).toContain('The correction you started on this phone is removed.');
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear it' }));
     await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1/edit'));
     expect(keys()).toEqual([]);

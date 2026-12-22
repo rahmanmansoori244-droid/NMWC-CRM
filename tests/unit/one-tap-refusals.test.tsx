@@ -60,7 +60,7 @@ describe('a refused one-tap decision is read out', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('This request is no longer waiting on you.');
   });
 
-  // On Needs correction, where neither the customer nor the user of the phone's copy is known.
+  // This button is given neither the customer nor the user: it knows his correction by the request.
   it('a customer change: the question names the correction on the phone, which goes once the server has cleared it', async () => {
     window.localStorage.clear();
     const correction = 'nmwc:draft:u1:c1';
@@ -73,7 +73,7 @@ describe('a refused one-tap decision is read out', () => {
         await screen.findByRole('button', { name: 'Nothing to send again — clear this' }, { timeout: 10_000 })
       );
       expect(screen.getByRole('dialog').querySelector('p')!.textContent).toBe(
-        'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. A correction you started on this phone is removed. The request stays on record as sent back.'
+        'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. The correction you started on this phone is removed. The request stays on record as sent back.'
       );
       confirm();
     };
@@ -93,23 +93,39 @@ describe('a refused one-tap decision is read out', () => {
     window.localStorage.clear();
   });
 
+  it('a customer change of which this phone has no correction: the question speaks of none', () => {
+    window.localStorage.clear();
+    // The same customer as he is, and another request's correction: neither goes.
+    window.localStorage.setItem('nmwc:draft:u1:c1', JSON.stringify({ notes: 'x', savedAt: Date.now() }));
+    window.localStorage.setItem('nmwc:draft:u1:c2', JSON.stringify({ returnedId: 'e2', notes: 'x', savedAt: Date.now() }));
+    render(<ClearReturned editId="e1" then="/rejected" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+    expect(screen.getByRole('dialog').querySelector('p')!.textContent).toBe(
+      'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. The request stays on record as sent back.'
+    );
+    window.localStorage.clear();
+  });
+
   // A renewed credit paper is cleared beside the form that corrects it, which keeps a
   // list of its pages on the phone until this says the request is closed.
   const paper = { userId: 'u1', customerId: 'c1', papers: ['TAX_CARD'] as const, pages: ['t1'] };
   it('a cleared one is announced before the page leaves; a refused one is not', async () => {
     const closed: string[] = [];
     const off = onRequestClosed('e1', () => closed.push(`e1, ${vi.mocked(hardReplace).mock.calls.length} loads`));
-    const clearIt = () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
+    const clearIt = async () => {
+      // An answer shows a moment before the button leaves "Clearing…": wait for it.
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Nothing to send again — clear this' }, { timeout: 10_000 })
+      );
       confirm();
     };
     h.clear.mockResolvedValue({ ok: false, code: 'STATE_CHANGED', message: 'This request is no longer waiting on you.' });
     const view = render(<ClearReturned editId="e1" then="/customers/c1" paper={paper} />);
-    clearIt();
+    await clearIt();
     await screen.findByRole('alert');
     expect(closed).toEqual([]);
     h.clear.mockResolvedValue({ ok: true, data: { editId: 'e1' } });
-    clearIt();
+    await clearIt();
     await waitFor(() => expect(hardReplace).toHaveBeenCalledWith('/customers/c1'));
     expect(closed).toEqual(['e1, 0 loads']);
     view.unmount();

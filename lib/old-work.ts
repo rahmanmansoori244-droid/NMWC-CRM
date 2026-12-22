@@ -19,10 +19,9 @@ import {
   createFormSummary,
   parseCreateCopy,
   parsePaperPagesCopy,
-  parseSignedPagesCopy,
   type CreateCopy,
 } from './create-draft';
-import { CREDIT_DOCUMENT_LABELS, MAX_SIGNED_FORM_PAGES } from './credit-documents';
+import { CREDIT_DOCUMENT_LABELS } from './credit-documents';
 import { deviceDraftExpired, draftAgeText, isPaperList, ownKeys } from './device-drafts';
 import { draftChangedPaths, valuesOfBase } from './enrichment-draft';
 import { labelsForPaths } from './enrichment-patch';
@@ -101,25 +100,43 @@ function kindOf(key: string): Kind {
 const IN_GENERAL: Record<Kind, string> = {
   change: 'A customer: changes you had made',
   neverSaved: 'New customer',
-  addedToSaved: 'New customer: what you added after it was saved',
+  addedToSaved: 'New customer: what you changed after it was last saved or sent',
   signedPages: 'Signed credit application: pages you had added or removed',
   renewedPapers: 'Renewed papers: photos you had taken',
 };
+
+/** No more boxes than this in a line: ten shops, each changed all over, made one of 2,500 characters. */
+const BOXES = 6;
+const NO_ANSWER = 'A send of it got no answer.';
 
 const HELD: Record<Kind, (old: OldCopy) => Held | null> = {
   change({ copy }) {
     const paths = draftChangedPaths(copy);
     if (paths?.length === 0) return null;
+    const base = valuesOfBase(copy.base);
     // The name on file: a Manager may have begun to change it.
-    const name = [valuesOfBase(copy.base)?.legalName, copy.legalName].find(
-      (n) => typeof n === 'string' && n.trim() !== ''
+    const name = [base?.legalName, copy.legalName].find(
+      (n): n is string => typeof n === 'string' && n.trim() !== ''
     );
-    const who = name ? `“${name}”` : 'A customer';
+    const who = name ? quoted(name) : 'A customer';
     // The boxes hold what he had sent as well, and nothing says which part he added.
     if (typeof copy.returnedId === 'string') return { what: `${who}: your correction of a change that was sent back` };
+    if (!paths) return { what: `${who}: changes you had made` };
     // The shops as the form numbered them. The list inside `base` is sorted by id.
     const shops = Object.keys(copy.branchStates ?? {}).map((id) => ({ id }));
-    return { what: `${who}: ${paths ? labelsForPaths(paths, shops).join(', ') : 'changes you had made'}` };
+    // A shop is named once, before its first box, and with its address: by now the form may
+    // give it another number.
+    let named = '';
+    const boxes = labelsForPaths(paths, shops).map((label) => {
+      const [branch = '', n] = /^Branch (\d+): /.exec(label) ?? [];
+      const box = label.slice(branch.length);
+      if (branch === named) return box;
+      named = branch;
+      const address = base?.branches.find((b) => b.id === shops[Number(n) - 1]?.id)?.address.trim();
+      return address ? `Branch ${n} (${cut(address, 30)}): ${box}` : label;
+    });
+    const more = boxes.length - BOXES;
+    return { what: `${who}: ${boxes.slice(0, BOXES).join(', ')}${more > 0 ? ` and ${more} more` : ''}` };
   },
 
   neverSaved({ raw }) {
@@ -127,8 +144,8 @@ const HELD: Record<Kind, (old: OldCopy) => Held | null> = {
     const copy = parseCreateCopy(raw)!;
     const { name } = createFormSummary(copy.form);
     return {
-      what: `New customer ${name ? `“${name}”` : 'with no name yet'}${withPointsAndPhotos(copy)}`,
-      after: copy.unanswered.length > 0 ? 'Its last send got no answer.' : undefined,
+      what: `New customer ${name ? quoted(name) : 'with no name yet'}${withPointsAndPhotos(copy)}`,
+      after: copy.unanswered.length > 0 ? NO_ANSWER : undefined,
     };
   },
 
@@ -137,22 +154,31 @@ const HELD: Record<Kind, (old: OldCopy) => Held | null> = {
     const copy = parseCreateCopy(raw)!;
     const { name } = createFormSummary(copy.form);
     return {
-      what: `New customer${name ? ` “${name}”` : ''}: what you added after it was saved`,
-      after: copy.sent.length > 0 ? 'Its last save got no answer.' : undefined,
+      what: `New customer${name ? ` ${quoted(name)}` : ''}: what you changed after it was last saved or sent`,
+      after: copy.sent.length > 0 ? NO_ANSWER : undefined,
     };
   },
 
-  // It holds no name, and pages that were on file beside the new ones.
-  signedPages: ({ raw }) =>
-    parseSignedPagesCopy(raw, MAX_SIGNED_FORM_PAGES)?.ids.length === 0 ? null : { what: IN_GENERAL.signedPages },
+  // It holds no name, and pages that were on file beside the new ones. With no page in it he had
+  // taken those off: it is kept only while his list differs from what is on file.
+  signedPages: () => ({ what: IN_GENERAL.signedPages }),
 
-  renewedPapers({ raw }) {
+  renewedPapers({ key, raw }) {
     const copy = parsePaperPagesCopy(raw);
     if (!copy) return { what: IN_GENERAL.renewedPapers };
     const names = copy.papers.filter((p) => p.ids.length > 0).map((p) => CREDIT_DOCUMENT_LABELS[p.kind]);
-    return names.length > 0 ? { what: `Renewed papers: photos of ${names.join(', ')}` } : null;
+    // Kept for a request that was sent back, its pages can be the ones he had sent: no photo is lost then.
+    const his = key.endsWith(':new') ? 'photos' : 'your correction';
+    return names.length > 0 ? { what: `Renewed papers: ${his} of ${names.join(', ')}` } : null;
   },
 };
+
+/** On one row, and no longer than `max`: the rest is "…". */
+export function cut(text: string, max: number): string {
+  const row = text.trim().replace(/\s+/g, ' ');
+  return row.length > max ? `${row.slice(0, max - 1).trimEnd()}…` : row;
+}
+const quoted = (name: string) => `“${cut(name, 40)}”`;
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
@@ -165,18 +191,18 @@ function withPointsAndPhotos({ form }: CreateCopy): string {
 
 /**
  * What the new-customer form adds when the old copy it removed was its own, of a customer that
- * was never saved: which one it was, and that its last send may have arrived. Nothing when the
+ * was never saved: which one it was, and that a send of it may have arrived. Nothing when the
  * copy knows neither.
  */
 export function whatItWas(copy: CreateCopy): string {
   const { name } = createFormSummary(copy.form);
   const held = withPointsAndPhotos(copy);
   let said = '';
-  if (name) said += ` It was “${name}”${held}.`;
+  if (name) said += ` It was ${quoted(name)}${held}.`;
   else if (held) said += ` It had no name yet${held}.`;
   if (copy.unanswered.length > 0) {
     said +=
-      ' Its last send got no answer and may have arrived: look in Work and in Customers before you enter it again.';
+      ' A send of it got no answer and may have arrived: look in Work and in Customers before you enter it again.';
   }
   return said;
 }

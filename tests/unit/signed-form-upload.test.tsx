@@ -8,6 +8,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 
+// Send takes no tap in its first second, and a full run is slow.
+vi.setConfig({ testTimeout: 30_000 });
+
 const h = vi.hoisted(() => ({
   post: vi.fn(),
   slots: [] as Array<{ kind: string; initial?: { attachmentId: string } | null; onChange?: (p: unknown) => void; onBusyChange?: (b: boolean) => void; disabled?: boolean }>,
@@ -41,6 +44,11 @@ const base = {
 };
 const lastEmpty = () => [...h.slots].reverse().find((s) => !s.initial)!;
 const sendButton = () => screen.getByRole('button', { name: /Send signed application|Sending|Uploading|Sent/ });
+/** A tap on Send once it takes one: in its first second it takes none (LateButton). */
+const send = async () => {
+  await waitFor(() => expect(sendButton()).toBeEnabled(), { timeout: 10_000 });
+  fireEvent.click(sendButton());
+};
 
 beforeEach(() => {
   h.post.mockReset();
@@ -85,8 +93,7 @@ describe('SignedFormUpload', () => {
     await waitFor(() => expect((sendButton() as HTMLButtonElement).disabled).toBe(true));
     empty.onChange!({ attachmentId: 'new-1' });
     empty.onBusyChange!(false);
-    await waitFor(() => expect((sendButton() as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(sendButton());
+    await send();
     await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/work'), { timeout: 10_000 });
     expect(h.post).toHaveBeenCalledWith('credit-form', {
       editId: 'e1',
@@ -101,16 +108,14 @@ describe('SignedFormUpload', () => {
       result: { ok: false, code: 'VALIDATION_FAILED', message: 'Validation failed', fields: { signedForm: 'A page of the signed application was removed. Take it again.' } },
     });
     render(<SignedFormUpload {...base} keptPageIds={['kept-1']} />);
-    fireEvent.click(sendButton());
+    await send();
     expect(await screen.findByText('A page of the signed application was removed. Take it again.', {}, { timeout: 10_000 })).toBeTruthy();
     expect(nav.hardReplace).not.toHaveBeenCalled();
     // The refusal can be on screen a render before the transition ends: Send is
     // still "Sending…" (disabled) then, and a click on it is lost. Send again only
     // once it is enabled again, as a salesman would.
-    await waitFor(() => expect((sendButton() as HTMLButtonElement).disabled).toBe(false), { timeout: 10_000 });
-
     h.post.mockResolvedValueOnce({ kind: 'unconfirmed' });
-    fireEvent.click(sendButton());
+    await send();
     const retry = await screen.findByRole('button', { name: 'Try again' }, { timeout: 10_000 });
     h.post.mockResolvedValueOnce({ kind: 'answered', result: { ok: true, data: { editId: 'e1', pages: 1, replayed: true } } });
     fireEvent.click(retry);
@@ -124,7 +129,7 @@ describe('SignedFormUpload', () => {
     render(<SignedFormUpload {...base} keptPageIds={['kept-1', 'kept-2']} />);
     h.slots.find((s) => s.initial?.attachmentId === 'kept-1')!.onChange!(null);
     await waitFor(() => expect(screen.queryByText('kept-1')).toBeNull());
-    fireEvent.click(sendButton());
+    await send();
     await waitFor(() => expect(h.post).toHaveBeenCalled());
     expect(h.post.mock.calls[0]![1]).toMatchObject({ attachmentIds: ['kept-2'] });
   });
@@ -182,14 +187,43 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
     render(<SignedFormUpload {...base} />);
     expect(shown()).toEqual(['p1', 'p2', 'p3', 'empty']);
     expect(screen.getByText('Restored 3 pages you had added on this phone (saved just now). Check them, then send.')).toBeTruthy();
-    await waitFor(() => expect((sendButton() as HTMLButtonElement).disabled).toBe(false));
 
     h.post.mockResolvedValue({ kind: 'answered', result: { ok: true, data: { editId: 'e1', pages: 3, replayed: false } } });
-    fireEvent.click(sendButton());
+    await send();
     await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/work'), { timeout: 10_000 });
     expect(h.post).toHaveBeenCalledWith('credit-form', { editId: 'e1', attachmentIds: ['p1', 'p2', 'p3'], decisionToken: '{"v":2}' });
     // They are on the request now: the phone's list is gone.
     expect(stored()).toBeNull();
+  });
+
+  // The note and the pages push Send down as the card opens, to where his thumb was tapping on.
+  // (Its second runs from the drawing of the note: first-tap.test.tsx.)
+  it('Send takes no tap in its first second, whether pages were put back or not', async () => {
+    vi.useFakeTimers();
+    try {
+      h.post.mockResolvedValue({ kind: 'unconfirmed' });
+      const tapsInOneSecond = async () => {
+        const tap = () => act(async () => sendButton().click());
+        await tap();
+        await act(() => vi.advanceTimersByTimeAsync(999));
+        await tap();
+        expect(h.post).not.toHaveBeenCalled();
+        await act(() => vi.advanceTimersByTimeAsync(1));
+        await tap();
+        expect(h.post).toHaveBeenCalledTimes(1);
+        h.post.mockClear();
+      };
+      const first = render(<SignedFormUpload {...base} keptPageIds={['kept-1']} />);
+      await tapsInOneSecond();
+      addPage('p1');
+      first.unmount();
+      h.slots = [];
+      render(<SignedFormUpload {...base} keptPageIds={['kept-1']} />);
+      expect(screen.getByText(/^Restored 1 page you had added/)).toBeTruthy();
+      await tapsInOneSecond();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('pages kept from a sent-back upload, one taken off and one added: the list comes back as he left it', () => {
@@ -233,6 +267,20 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
     expect(
       screen.getByText('The pages you had added on this phone were not restored, because this request changed since. Take them again.')
     ).toBeTruthy();
+    expect(stored()).toBeNull();
+  });
+
+  it('the same when he had only taken a page off: there is none to take again, he is told to check them', () => {
+    const first = render(<SignedFormUpload {...base} keptPageIds={['kept-1', 'kept-2']} />);
+    act(() => h.slots.find((x) => x.initial?.attachmentId === 'kept-1')!.onChange!(null));
+    first.unmount();
+    h.slots = [];
+    render(<SignedFormUpload {...base} decisionToken='{"v":2,"cycle":3}' keptPageIds={['kept-1', 'kept-2']} />);
+    expect(shown()).toEqual(['kept-1', 'kept-2', 'empty']);
+    expect(
+      screen.getByText('What you changed in these pages on this phone was not restored, because this request changed since. Check the pages before you send.')
+    ).toBeTruthy();
+    expect(screen.queryByText(/Take them again/)).toBeNull();
     expect(stored()).toBeNull();
   });
 
@@ -323,8 +371,7 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
     render(<SignedFormUpload {...base} />);
     addPage('p1');
     h.post.mockResolvedValueOnce({ kind: 'unconfirmed' });
-    await waitFor(() => expect((sendButton() as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(sendButton());
+    await send();
     await screen.findByRole('button', { name: 'Try again' }, { timeout: 10_000 });
     expect(stored()!.ids).toEqual(['p1']);
     h.post.mockResolvedValueOnce({

@@ -157,18 +157,32 @@ export function clearDeviceDrafts(userId: string): number {
 }
 
 /**
- * He cleared a customer change that was sent back ("Nothing to send again", rejected/
- * ClearReturned.tsx): the correction he had begun on this phone goes with it. Left here, it
- * would be told to him a week later as old work, although he gave it up. By the request
- * alone: on Needs correction neither the customer nor the user of the copy is known.
+ * The keys of his correction of this sent-back change: what he changed in the form that has
+ * filled in what he had sent. By the request alone: the button that asks (rejected/
+ * ClearReturned.tsx) is given neither the customer nor the user.
  */
-export function clearCorrectionOf(returnedId: string): void {
-  for (const k of keysUnder(['nmwc:draft:'])) {
+export function correctionsOf(returnedId: string): string[] {
+  return keysUnder(['nmwc:draft:']).filter((k) => {
     try {
       const d = JSON.parse(window.localStorage.getItem(k) ?? '') as { returnedId?: unknown } | null;
-      if (d?.returnedId === returnedId) window.localStorage.removeItem(k);
+      return d?.returnedId === returnedId;
     } catch {
-      /* One that cannot be read is not known to be this one's. */
+      return false; // One that cannot be read is not known to be this one's.
+    }
+  });
+}
+
+/**
+ * He cleared that change ("Nothing to send again"): his correction goes with it. Left here, it
+ * would be told to him a week later as old work, although he gave it up. What he typed into
+ * the customer as it is has no mark of the request, and stays.
+ */
+export function clearCorrectionOf(returnedId: string): void {
+  for (const k of correctionsOf(returnedId)) {
+    try {
+      window.localStorage.removeItem(k);
+    } catch {
+      /* The phone keeps it; the change is cleared all the same. */
     }
   }
 }

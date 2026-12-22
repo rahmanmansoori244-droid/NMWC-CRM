@@ -197,7 +197,7 @@ function orNull(v: unknown): string | null {
 }
 
 /** A phone as compared: the same number typed another way ('9123 4567') is no change. */
-function phoneKey(v: string | null): string | null {
+export function phoneKey(v: string | null): string | null {
   return v === null ? null : (normalizePhone(v) ?? v);
 }
 

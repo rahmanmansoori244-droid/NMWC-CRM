@@ -422,7 +422,8 @@ export function RenewPapersForm({
     <fieldset
       ref={formRef}
       disabled={locked || !hydrated}
-      className="m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6"
+      aria-busy={!hydrated || undefined}
+      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${hydrated ? '' : ' form-opening'}`}
     >
       <div className="space-y-1 text-sm text-slate-700">
         <p>

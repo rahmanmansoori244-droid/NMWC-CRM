@@ -10,6 +10,7 @@ import { EmptyState } from '@/components/nmwc/EmptyState';
 import { Role, type Prisma } from '@prisma/client';
 import { omanDayOfWeek, omanLongDate } from '@/lib/tz';
 import { countOpenReturned } from '@/lib/returned-work';
+import { DEVICE_DRAFT_MAX_AGE_DAYS } from '@/lib/device-drafts';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
 
 export const metadata = { title: 'Today · NMWC' };
@@ -174,7 +175,8 @@ export default async function TodayPage({
         <div className="mx-4 mt-4 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200 sm:mx-6">
           {ROUTE_INACTIVE_MESSAGE} Until it is active again, you cannot submit an enrichment, add or
           remove photos, send a renewed credit paper, mark a shop closed, request a reactivation or
-          register a new customer. An enrichment you start stays saved on this phone.
+          register a new customer. An enrichment you start stays saved on this phone for{' '}
+          {DEVICE_DRAFT_MAX_AGE_DAYS} days.
         </div>
       )}
 

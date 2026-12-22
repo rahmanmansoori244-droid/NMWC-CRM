@@ -35,6 +35,7 @@
  */
 import type { DayOfWeek, PaymentTerms } from '@prisma/client';
 import { CREDIT_DOCUMENT_KINDS, MAX_PAGES_PER_DOCUMENT, type CreditDocumentKind } from './credit-documents';
+import { phoneKey } from './enrichment-patch';
 
 export type CreateDraftGps = {
   lat: number;
@@ -158,14 +159,15 @@ export function emptyCreateForm(): CreateDraftForm {
 
 /**
  * The form as one comparable string: what decides "differs from what is saved".
- * Text trimmed (a trailing space is no change), the extra photos without their
+ * Text trimmed (a trailing space is no change), a phone as the edit form compares
+ * it (the server keeps 99887766 as +96899887766), the extra photos without their
  * empty slots, times as written. Two forms that would be saved as the same
  * request compare equal.
  */
 export function comparableCreateForm(f: CreateDraftForm): string {
   return JSON.stringify([
     f.paymentTerms,
-    TEXT_KEYS.map((k) => f[k].trim()),
+    TEXT_KEYS.map((k) => (k === 'primaryPhone' || k === 'altPhone' ? phoneKey(f[k].trim()) : f[k].trim())),
     f.crPhotoId,
     f.guaranteeIds,
     CREDIT_DOCUMENT_KINDS.map((k) => f.creditDocs[k] ?? []),

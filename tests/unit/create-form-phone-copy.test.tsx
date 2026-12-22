@@ -198,6 +198,31 @@ const saveDraft = () => fireEvent.click(screen.getByRole('button', { name: 'Save
  * shop (review of finding 4): "Continue …" lets him on with it.
  */
 const chooseContinue = () => fireEvent.click(screen.getByRole('button', { name: /^Continue / }));
+/** A tap on a button that takes none in its first second (LateButton), once that is over. */
+const tapLate = async (name: string) => {
+  await tick(1_000);
+  fireEvent.click(screen.getByRole('button', { name }));
+};
+/**
+ * A thumb that was tapping on the shut form and taps on. `ask` came to stand under it, and the
+ * answer that throws the work away takes the place of `ask`: neither takes a tap in its first
+ * second, and `kept` is there until both are over.
+ */
+const tapsOn = async (ask: string, yes: string, kept: () => unknown) => {
+  const before = kept();
+  const tap = (name: string) => act(() => screen.getByRole('button', { name }).click());
+  for (const name of [ask, yes]) {
+    for (let taps = 0; taps < 3; taps += 1) {
+      tap(name);
+      await tick(333);
+    }
+    tap(name);
+    expect(screen.getByRole('button', { name })).toBeDisabled();
+    expect(kept()).toEqual(before);
+    await tick(1);
+    tap(name);
+  }
+};
 /** The never-saved form reopened over its copy, and continued. */
 const reopenNew = (user = 'u1') => {
   const view = renderNew(user);
@@ -654,6 +679,30 @@ describe('4(b): after Save draft the form goes on keeping what is added', () => 
     expect(createKeys()).toEqual([keyOf('d7')]);
   });
 
+  // The server keeps 99887766 as +96899887766. In a copy that differed in this alone, the request
+  // was "not on the server yet", and a week later "removed from this phone".
+  it('the same phone number written the short way is nothing he added: it does not come back, and leaves no copy', async () => {
+    const first = renderSaved();
+    type('Primary phone *', '9988 7766');
+    replies.push(noAnswer);
+    saveDraft();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
+    first.unmount();
+    expect(createKeys()).toEqual([keyOf('d7')]);
+
+    // It had arrived.
+    const { customer } = draftOnFile();
+    renderSaved(draftOnFile({ version: sent[0]!.body.submissionId as string, customer: { ...customer, primaryPhone: '+96899887766' } }));
+    expect(restoredBanner()).toBeNull();
+    expect(createKeys()).toEqual([]);
+    type('Primary phone *', '99887766');
+    await tick();
+    expect(createKeys()).toEqual([]);
+    type('Primary phone *', '99887755');
+    await tick();
+    expect(stored(keyOf('d7'))).toMatchObject({ primaryPhone: '99887755' });
+  });
+
   it('a copy that holds nothing the saved draft does not is removed without a word', () => {
     // As the form writes it: the draft's own boxes, nothing added.
     const first = renderSaved();
@@ -675,14 +724,14 @@ describe('the restored copy can be given up', () => {
     await fillACreditRequest();
     first.unmount();
     reopenNew();
-    fireEvent.click(screen.getByRole('button', { name: 'Start a blank form' }));
+    await tapLate('Start a blank form');
     expect(screen.getByText('Discard this unsent form? Its photos will have to be taken again.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
     expect(box('Legal name *')).toHaveValue('Blue Sea Cafe');
     expect(stored()).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start a blank form' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, start blank' }));
+    await tapLate('Start a blank form');
+    await tapLate('Yes, start blank');
     expect(box('Legal name *')).toHaveValue('');
     expect(box('Notes')).toHaveValue('');
     expect(screen.getByRole('radio', { name: 'Cash' })).toBeChecked();
@@ -716,12 +765,12 @@ describe('the restored copy can be given up', () => {
 
     renderSaved();
     expect(shows('SIGNBOARD')).toEqual(['att-sign']);
-    fireEvent.click(screen.getByRole('button', { name: 'Discard these changes' }));
+    await tapLate('Discard these changes');
     expect(screen.getByText('Go back to the draft as it was last saved? What you added since will be lost.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Keep them' }));
     expect(box('Notes')).toHaveValue('Added on the phone');
-    fireEvent.click(screen.getByRole('button', { name: 'Discard these changes' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, discard' }));
+    await tapLate('Discard these changes');
+    await tapLate('Yes, discard');
     expect(box('Notes')).toHaveValue('');
     expect(shows('SIGNBOARD')).toEqual(['empty']);
     expect(shows('SHOP')).toEqual(['att-shop']);
@@ -733,12 +782,45 @@ describe('the restored copy can be given up', () => {
     expect(createKeys()).toEqual([]);
   });
 
+  // The banner comes up as the form opens, where he may be tapping, and "Yes, discard" meets the
+  // lower edge of the button that asked.
+  it('a thumb still tapping as the form opens discards nothing: each of the two takes no tap in its first second', async () => {
+    const first = renderSaved();
+    take(slots('SIGNBOARD')[0]!, 'att-sign');
+    first.unmount();
+    renderSaved();
+    await tapsOn('Discard these changes', 'Yes, discard', () => stored(keyOf('d7')));
+    expect(shows('SIGNBOARD')).toEqual(['empty']);
+    expect(createKeys()).toEqual([]);
+  });
+
+  // The banner moves the page down as the form opens. "Remove branch 1" then stands where the name
+  // box of the second shop was, and it asks nothing.
+  it('a thumb still tapping on the next shop does not remove the one above it: "Remove branch" takes no tap in its first second', async () => {
+    const shop = draftOnFile().branches[0]!;
+    const twoShops = draftOnFile({ branches: [shop, { ...shop, branchName: 'Seeb' }] });
+    const first = renderSaved(twoShops);
+    take(slots('SIGNBOARD')[0]!, 'att-sign');
+    first.unmount();
+    renderSaved(twoShops);
+    const tap = () => act(() => screen.getByRole('button', { name: 'Remove branch 1' }).click());
+    tap();
+    await tick(999);
+    tap();
+    expect(shows('SIGNBOARD')).toEqual(['att-sign', 'empty']);
+    await tick(1);
+    tap();
+    expect(shows('SIGNBOARD')).toEqual(['empty']);
+    expect(box('Branch name *')).toHaveValue('Seeb');
+  });
+
   it('the way out is off while a photo is going up or a send is on its way', async () => {
     const first = renderNew();
     type('Legal name *', 'Blue Sea Cafe');
     first.unmount();
     reopenNew();
     const out = () => screen.getByRole('button', { name: 'Start a blank form' });
+    await tick(1_000);
     expect(out()).toBeEnabled();
     act(() => slots('SHOP')[0]!.props.onBusyChange?.(true));
     expect(out()).toBeDisabled();
@@ -816,7 +898,7 @@ describe('4(e): never another salesman\'s copy, nor another request\'s', () => {
     expect(shows('SIGNBOARD')).toEqual(['att-sign-of-d7']);
   });
 
-  it('the banner of a never-saved form names the shop it holds, so the next shop\'s form is not filled with it unseen', () => {
+  it('the banner of a never-saved form names the shop it holds, so the next shop\'s form is not filled with it unseen', async () => {
     const first = renderNew();
     type('Legal name *', 'Shop A');
     take(slots('SHOP')[0]!, 'att-shop-a');
@@ -827,6 +909,7 @@ describe('4(e): never another salesman\'s copy, nor another request\'s', () => {
     expect(
       within(restoredBanner()!).getByText('Saved on this phone 2 days ago: “Shop A” — 1 shop, 1 GPS point, 1 photo.')
     ).toBeTruthy();
+    await tick(1_000);
     expect(within(restoredBanner()!).getByRole('button', { name: 'Start a blank form' })).toBeEnabled();
     // A reminder to check, not a success: amber, not green.
     expect(restoredBanner()!.className).toMatch(/amber/);
@@ -911,7 +994,7 @@ describe('review of finding 4: a never-saved copy is not used until he says it i
   it('"Start a new customer": asks, then a blank form — and nothing of shop A goes with the next shop', async () => {
     leaveShopA();
     renderNew();
-    fireEvent.click(screen.getByRole('button', { name: 'Start a new customer' }));
+    await tapLate('Start a new customer');
     expect(
       screen.getByText('Discard “Shop A”? It was never saved: its photos and GPS point will have to be taken again.')
     ).toBeTruthy();
@@ -919,8 +1002,8 @@ describe('review of finding 4: a never-saved copy is not used until he says it i
     expect(screen.getByRole('button', { name: 'Continue “Shop A” (saved 2 days ago)' })).toBeTruthy();
     expect(stored()).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Start a new customer' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, discard it' }));
+    await tapLate('Start a new customer');
+    await tapLate('Yes, discard it');
     expect(held()).toBeNull();
     expect(restoredBanner()).toBeNull();
     expect(box('Legal name *')).toHaveValue('');
@@ -937,6 +1020,17 @@ describe('review of finding 4: a never-saved copy is not used until he says it i
     await settleUntil(() => sent.length === 1);
     expect(sent[0]!.body).toMatchObject({ customer: { legalName: 'Shop B' } });
     expect(JSON.stringify(sent[0]!.body)).not.toMatch(/att-|Shop A|1111111|23\.5881/);
+  });
+
+  // On a slow phone the blank form stands there first and takes no tap, so he taps "Legal name"
+  // again and again. The question comes up with its buttons where that box was, one after the
+  // other: two of those taps threw the customer away.
+  it('a thumb still tapping where the name box was answers neither question: each takes no tap in its first second', async () => {
+    leaveShopA();
+    renderNew();
+    await tapsOn('Start a new customer', 'Yes, discard it', () => stored());
+    expect(held()).toBeNull();
+    expect(stored()).toBeNull();
   });
 
   it('asked on every reopen until he chooses; a form without a name is named as unsaved', () => {
@@ -1103,19 +1197,20 @@ describe('4(e): the copy is cleared on a submit, a withdraw and Sign out — and
     it('nothing is said when his own Submit had arrived with it, though the answer never came', async () => {
       const complete = draftOnFile({ branches: [{ ...draftOnFile().branches[0]!, signboardPhotoAttachmentId: 'att-sign' }] });
       const draft = renderSaved(complete);
-      type('Primary phone *', '9988 7766');
+      // An e-mail he typed before he chose Cash is not sent: compared with the page, the copy differs.
+      fireEvent.click(screen.getByRole('radio', { name: 'Credit' }));
+      type('E-mail *', 'accounts@bluesea.om');
+      fireEvent.click(screen.getByRole('radio', { name: 'Cash' }));
       take(slots('FREE')[0]!, 'att-extra');
       replies.push(noAnswer);
       fireEvent.click(screen.getByRole('button', { name: 'Submit for approval ▶' }));
       await settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
       draft.unmount();
       expect(createKeys()).toEqual([keyOf('d7')]);
-      // The server writes the phone its own way: compared with the page, the copy would differ.
       renderSaved({
         ...complete,
         state: 'SUBMITTED',
         version: sent[0]!.body.submissionId as string,
-        customer: { ...complete.customer, primaryPhone: '+96899887766' },
         branches: [{ ...complete.branches[0]!, extraPhotoAttachmentIds: ['att-extra'] }],
       });
       expect(screen.queryByText(REMOVED)).toBeNull();
@@ -1210,7 +1305,7 @@ describe('5(c) for this form: a copy is kept seven days from its last change', (
   // It is not asked about any more (the check is for a copy that comes back), and it may have
   // arrived: entered again, the customer would be there twice.
   it('an old one whose send got no answer: he is told to look first', async () => {
-    const LOOK = ' Its last send got no answer and may have arrived: look in Work and in Customers before you enter it again.';
+    const LOOK = ' A send of it got no answer and may have arrived: look in Work and in Customers before you enter it again.';
     const view = renderNew();
     type('Legal name *', 'Blue Sea Cafe');
     replies.push(noAnswer);
@@ -1234,6 +1329,27 @@ describe('5(c) for this form: a copy is kept seven days from its last change', (
     age(8 * DAY);
     renderNew();
     expect(screen.getByText(`${OLD}${LOOK}`)).toBeTruthy();
+  });
+
+  it('the empty copy that the old form left goes without a word', () => {
+    window.localStorage.setItem(NEW_KEY, JSON.stringify({ legalName: '  ', notes: '', savedAt: NOW - 8 * DAY, unanswered: [] }));
+    renderNew();
+    expect(screen.queryByText(/was removed/)).toBeNull();
+    expect(createKeys()).toEqual([]);
+  });
+
+  it('so does one of a saved request whose last save had arrived, though the answer never came', async () => {
+    const view = renderSaved();
+    type('Notes', 'Closed Fridays');
+    replies.push(noAnswer);
+    saveDraft();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
+    view.unmount();
+    age(8 * DAY, keyOf('d7'));
+    const { customer } = draftOnFile();
+    renderSaved(draftOnFile({ version: sent[0]!.body.submissionId as string, customer: { ...customer, notes: 'Closed Fridays' } }));
+    expect(screen.queryByText(/was removed/)).toBeNull();
+    expect(createKeys()).toEqual([]);
   });
 
   it('six days: restored. Opening it does not make it younger; a change to it does', async () => {
@@ -1380,8 +1496,8 @@ describe('a send that got no answer, then a reload (item 22), with the whole for
     renderNew();
     await settleUntil(() => screen.queryByText(/may have arrived/) !== null);
     chooseContinue();
-    fireEvent.click(screen.getByRole('button', { name: 'Start a blank form' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, start blank' }));
+    await tapLate('Start a blank form');
+    await tapLate('Yes, start blank');
     expect(box('Legal name *')).toHaveValue('');
     await tick();
     expect(stored(), 'nothing unsent, nothing to ask about: no copy').toBeNull();
@@ -1403,8 +1519,8 @@ describe('a send that got no answer, then a reload (item 22), with the whole for
     saveDraft();
     await settleUntil(() => screen.queryByText(UNCONFIRMED_MESSAGE) !== null);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Start a blank form' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, start blank' }));
+    await tapLate('Start a blank form');
+    await tapLate('Yes, start blank');
     expect(box('Legal name *')).toHaveValue('');
     expect(screen.queryByText(UNCONFIRMED_MESSAGE)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
@@ -1449,7 +1565,7 @@ describe('H2: "Start a new customer" while a send of the old one is in doubt', (
 
     const release = later(receipt({ editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true }));
     renderNew();
-    await tick(0);
+    await tick(1_000); // Past its first second: the check alone holds it.
     expect(sent.at(-1)!.url).toBe(`/api/forms/customer-create?submissionId=${id}`);
     const start = screen.getByRole('button', { name: 'Start a new customer' }) as HTMLButtonElement;
     expect(start.disabled).toBe(true);
@@ -1471,8 +1587,8 @@ describe('H2: "Start a new customer" while a send of the old one is in doubt', (
     replies.push(noAnswer);
     const second = renderNew();
     await settleUntil(() => screen.queryByText(SEND_CHECK_WAIT) === null);
-    fireEvent.click(screen.getByRole('button', { name: 'Start a new customer' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, discard it' }));
+    await tapLate('Start a new customer');
+    await tapLate('Yes, discard it');
     expect(screen.getByText(DISCARDED_SEND_IN_DOUBT)).toBeTruthy();
     type('Legal name *', 'Shop B');
     take(slots('SHOP')[0]!, 'att-shop-b');
@@ -1501,8 +1617,8 @@ describe('H2: "Start a new customer" while a send of the old one is in doubt', (
     replies.push(noAnswer);
     const second = renderNew();
     await settleUntil(() => screen.queryByText(SEND_CHECK_WAIT) === null);
-    fireEvent.click(screen.getByRole('button', { name: 'Start a new customer' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, discard it' }));
+    await tapLate('Start a new customer');
+    await tapLate('Yes, discard it');
     type('Legal name *', 'Shop B');
     take(slots('SHOP')[0]!, 'att-shop-b');
     await tick();

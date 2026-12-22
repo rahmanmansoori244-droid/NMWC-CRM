@@ -453,8 +453,10 @@ describe('a request that was sent back', () => {
     const page = document.createElement('div');
     page.innerHTML = renderToString(form);
     document.body.append(page);
-    // Every box, page and button of the form is in it.
+    // Every box, page and button of the form is in it, and it shows that it is shut.
     expect(page.querySelector('fieldset')!.disabled).toBe(true);
+    expect(page.querySelector('fieldset')).toHaveClass('form-opening');
+    expect(page.querySelector('fieldset')).toHaveAttribute('aria-busy', 'true');
     const button = within(page).getByRole('button', { name: /Submit for approval/ });
     expect(button.closest('fieldset')).toBe(page.querySelector('fieldset'));
 
@@ -472,6 +474,10 @@ describe('a request that was sent back', () => {
         returnedEditId: 'e-back',
       });
       await waitFor(() => expect(nav.hardReplace).toHaveBeenCalled(), SLOW);
+      // Shut again, as it was sent: that looks as before.
+      expect(page.querySelector('fieldset')!.disabled).toBe(true);
+      expect(page.querySelector('fieldset')).not.toHaveClass('form-opening');
+      expect(page.querySelector('fieldset')).not.toHaveAttribute('aria-busy');
     } finally {
       root.unmount();
       page.remove();

@@ -81,6 +81,7 @@ import {
   type CreditDocumentKind,
 } from '@/lib/credit-documents';
 import { CreditDocumentSlots, documentPages, type DocumentPages } from './CreditDocumentSlots';
+import { LateButton } from './LateButton';
 
 type ChannelWithSubs = {
   id: string;
@@ -790,8 +791,9 @@ export function CreateCustomerForm({
       // once that step is not the one it waits at.
       drop();
       // Said when he loses something by it. Not when the version on file is a send
-      // of his own from this copy: what he had added went with it. By its id, as the
-      // server writes the phone number its own way and the two would always differ.
+      // of his own from this copy. By its id, as the two can differ all the same: an
+      // e-mail he typed before he chose Cash is not sent. What he added after that send
+      // is not in it, and goes without a word (04-PENDING-WORK B10.6).
       const arrivedSince = !!initial?.version && !!copy?.sent.includes(initial.version);
       if (copy?.version === 2 && !arrivedSince && comparableCreateForm(copy.form) !== baselineRef.current) {
         setInfo(
@@ -805,14 +807,9 @@ export function CreateCustomerForm({
           /* ignore */
         }
       }
-      // Read-only, and open all the same: "Try again" of a photo that did not load.
-      setHydrated(true);
       return;
     }
-    if (!copy) {
-      setHydrated(true);
-      return;
-    }
+    if (!copy) return;
     const age = draftAgeText(copy.savedAt);
     const copyComparable = comparableCreateForm(copy.form);
     // Whether it holds anything the boxes do not already show.
@@ -828,7 +825,6 @@ export function CreateCustomerForm({
           `An unsent copy of this form saved on this phone ${age ?? 'earlier'} was removed: unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days.${initial ? '' : whatItWas(copy)}`
         );
       }
-      setHydrated(true);
       return;
     }
 
@@ -849,14 +845,12 @@ export function CreateCustomerForm({
             'What you had added on this phone was not restored, because this draft was saved again since (from another phone or tab). The form shows what is saved now — check it and add anything that is missing.'
           );
         }
-        setHydrated(true);
         return;
       }
       applyForm(copy.form);
       sentRef.current = copy.sent.filter((x) => x !== version);
       if (numericAge) stampRef.current = { content: copyComparable, savedAt: copy.savedAt as number };
       setBanner({ kind: 'saved', savedAt: copy.savedAt, summary: createFormSummary(copy.form) });
-      setHydrated(true);
       return;
     }
 
@@ -888,7 +882,6 @@ export function CreateCustomerForm({
     lastSentRef.current = copy.lastSent;
     if (numericAge) stampRef.current = { content: copyComparable, savedAt: copy.savedAt as number };
     const unanswered = copy.unanswered.filter((x) => submissionIdSchema.safeParse(x).success);
-    setHydrated(true);
     if (unanswered.length === 0) {
       if (textOnly && holds) setInfo(RESTORED_TEXT_ONLY);
       return;
@@ -979,6 +972,9 @@ export function CreateCustomerForm({
     // Once, on mount (the ref above): the props it reads are this mount's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // The form opens whichever way the restore above ended, on a request that cannot be changed
+  // too: he can still tap "Try again" of a photo that did not load.
+  useEffect(() => setHydrated(true), []);
   // It asks once the restored boxes are drawn: answered before that, it took the blank
   // form for what he had added since, and laid it over the draft that had landed.
   useEffect(() => {
@@ -1342,14 +1338,14 @@ export function CreateCustomerForm({
                 {`Discard ${heldName}? It was never saved: its photos and GPS point will have to be taken again.`}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
+                <LateButton
+                  key="discard"
                   disabled={checkingSend}
                   onClick={() => resetTo(emptyCreateForm())}
                   className="min-h-11 rounded-md border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
                 >
                   Yes, discard it
-                </button>
+                </LateButton>
                 <button
                   type="button"
                   onClick={() => setConfirmingNew(false)}
@@ -1368,15 +1364,15 @@ export function CreateCustomerForm({
               >
                 {`Continue ${heldName}${heldAge ? ` (saved ${heldAge})` : ''}`}
               </button>
-              <button
-                type="button"
+              <LateButton
+                key="start"
                 disabled={checkingSend}
                 aria-describedby={checkingSend ? `${uid}-held-wait` : undefined}
                 onClick={() => setConfirmingNew(true)}
                 className="min-h-11 rounded-md border border-amber-300 bg-white px-3 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
               >
                 Start a new customer
-              </button>
+              </LateButton>
             </div>
           )}
           {checkingSend && (
@@ -1391,7 +1387,11 @@ export function CreateCustomerForm({
 
   return (
     // Not while a save is on its way: what he types meanwhile is kept (nowSavedAs).
-    <fieldset disabled={!hydrated} className="m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6">
+    <fieldset
+      disabled={!hydrated}
+      aria-busy={!hydrated || undefined}
+      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${hydrated ? '' : ' form-opening'}`}
+    >
       {/* Launch fix (review): a sent-back request saved as a draft since is a
           DRAFT that still carries the reason (only a submit clears it), and the
           reason vanished after one Save draft. */}
@@ -1424,7 +1424,9 @@ export function CreateCustomerForm({
           A never-saved form has one slot per salesman, so the banner names the
           shop it holds: at the next shop he starts a blank form instead of
           sending this one's photos and GPS point with it. No layer of its own
-          (tests/unit/mobile-submit-bar.test.ts): the two-step confirm is inline. */}
+          (tests/unit/mobile-submit-bar.test.ts): the two-step confirm is inline.
+          Both steps are late: it comes up as the form opens, under a thumb still
+          tapping, and the second meets the lower edge of the first. */}
       {banner && dirty && !arrived && (
         <div
           role="status"
@@ -1448,14 +1450,14 @@ export function CreateCustomerForm({
                   : 'Go back to the draft as it was last saved? What you added since will be lost.'}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
+                <LateButton
+                  key="yes"
                   disabled={resetBusy}
                   onClick={() => resetTo(banner.kind === 'new' ? emptyCreateForm() : initialForm)}
                   className="min-h-11 rounded-md border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
                 >
                   {banner.kind === 'new' ? 'Yes, start blank' : 'Yes, discard'}
-                </button>
+                </LateButton>
                 <button
                   type="button"
                   onClick={() => setConfirmingReset(false)}
@@ -1466,14 +1468,14 @@ export function CreateCustomerForm({
               </div>
             </div>
           ) : (
-            <button
-              type="button"
+            <LateButton
+              key="ask"
               disabled={resetBusy}
               onClick={() => setConfirmingReset(true)}
               className="mt-2 min-h-11 rounded-md border border-amber-300 bg-white px-3 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
             >
               {banner.kind === 'new' ? 'Start a blank form' : 'Discard these changes'}
-            </button>
+            </LateButton>
           )}
         </div>
       )}
@@ -2014,15 +2016,16 @@ export function CreateCustomerForm({
             </div>
 
             {!readOnly && branchStates.length > 1 && (
-              <button
-                type="button"
+              // Late: what the phone put back moves the page, and this comes to stand where
+              // the next shop's "Branch name" was. It asks nothing.
+              <LateButton
                 onClick={() =>
                   setBranchStates((list) => list.filter((b) => b.key !== s.key))
                 }
-                className="justify-self-start rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                className="justify-self-start rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-60"
               >
                 Remove branch {idx + 1}
-              </button>
+              </LateButton>
             )}
           </div>
         </FormSection>

@@ -7,10 +7,14 @@ import {
   clearDeviceDrafts,
   countDeviceDrafts,
 } from '@/lib/device-drafts';
-import { oldWorkOnDevice } from '@/lib/old-work';
+import { cut, oldWorkOnDevice } from '@/lib/old-work';
 
-/** No more old copies than this are named: a longer question would not be read. */
+/**
+ * No more old copies than this are named, each in so many characters. Chrome shows 24 rows of 80
+ * and drops the rest, "Sign out?" with it: five lines of three rows still fit beside fresh work.
+ */
 const NAMED = 5;
+const LINE = 180;
 
 /**
  * Asked only when there is something to lose. "Device", not "phone": Managers
@@ -28,9 +32,10 @@ export function signOutDraftsQuestion(n: number, old: readonly string[] = []): s
     n > 0
       ? `${fresh}\n\nAlso deleted, because work is kept on this device for ${DEVICE_DRAFT_MAX_AGE_DAYS} days and this is older:`
       : `Signing out deletes old work from this device. Work is kept for ${DEVICE_DRAFT_MAX_AGE_DAYS} days, and this is older:`;
-  const named = old.slice(0, NAMED).map((line) => `• ${line}`);
+  const named = old.slice(0, NAMED).map((line) => `• ${cut(line, LINE)}`);
   if (old.length > NAMED) named.push(`• and ${old.length - NAMED} more`);
-  return `${lead}\n${named.join('\n')}\n\nSign out?`;
+  // "No" would else look like a way to save it: its form removes it as it opens.
+  return `${lead}\n${named.join('\n')}\n\nThis older work cannot be opened or sent any more. Sign out?`;
 }
 
 /**

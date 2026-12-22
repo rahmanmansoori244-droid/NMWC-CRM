@@ -20,7 +20,6 @@ vi.mock('@/lib/create-draft', async (importOriginal) => {
     ...real,
     createCopyHoldsWork: failing(real.createCopyHoldsWork),
     parseCreateCopy: failing(real.parseCreateCopy),
-    parseSignedPagesCopy: failing(real.parseSignedPagesCopy),
     parsePaperPagesCopy: failing(real.parsePaperPagesCopy),
   };
 });
@@ -85,9 +84,10 @@ const change = (over: Record<string, unknown> = {}, savedAt = daysAgo(9)) => {
     ...over,
   });
 };
-const withDay = (id: string, dayOfVisit: string) => {
+/** …with something typed into the boxes of its shops. */
+const inShops = (typed: Record<string, Record<string, unknown>>) => {
   const states = draftBranchStates(loadedFormState(onFile).branches, onFile);
-  return { branchStates: { ...states, [id]: { ...states[id]!, dayOfVisit } } };
+  return { branchStates: Object.fromEntries(Object.entries(states).map(([id, s]) => [id, { ...s, ...typed[id] }])) };
 };
 
 /* ── a new customer ── */
@@ -137,8 +137,12 @@ describe('he reads whose it was, what it held and how old it was', () => {
   it.each([
     ['a customer whose contact and notes he had changed', CHANGE, change({ contactPerson: 'Omar', notes: 'Closed Fridays' }),
       '“Al Noor Trading”: Contact person, Notes (last changed 9 days ago)'],
-    ['a change of one shop of several, by the number it has on the page', CHANGE, change(withDay('ca-second', 'MON')),
-      '“Al Noor Trading”: Branch 2: Day of visit (last changed 9 days ago)'],
+    ['a change of one shop of several: by its number then and its address, as it may have another number now', CHANGE,
+      change(inShops({ 'ca-second': { dayOfVisit: 'MON' } })),
+      '“Al Noor Trading”: Branch 2 (Way 2, Seeb): Day of visit (last changed 9 days ago)'],
+    ['each shop once, before its first box, and by the address on file where he had changed that', CHANGE,
+      change({ notes: 'x', ...inShops({ 'cz-first': { address: 'Way 9, Muttrah', coolers: 3 }, 'ca-second': { stands: 1 } }) }),
+      '“Al Noor Trading”: Notes, Branch 2 (Way 2, Seeb): Stands, Branch 1 (Way 1, Ruwi): Address, Coolers (last changed 9 days ago)'],
     ['a customer change from before the copy said what it started from', CHANGE,
       JSON.stringify({ legalName: 'Al Noor Trading', notes: 'Closed Fridays', savedAt: daysAgo(9) }),
       '“Al Noor Trading”: changes you had made (last changed 9 days ago)'],
@@ -157,17 +161,20 @@ describe('he reads whose it was, what it held and how old it was', () => {
     ['one with neither', NEW, newCustomer({ legalName: 'Blue Sea Cafe' }), 'New customer “Blue Sea Cafe” (last changed 12 days ago)'],
     ['one he had only photographed', NEW, newCustomer(withPhotos(2)), 'New customer with no name yet, with 2 photos (last changed 12 days ago)'],
     ['one he had sent and saw no answer', NEW, newCustomer({ legalName: 'Blue Sea Cafe', ...withPhotos(1) }, { unanswered: [SEND] }),
-      'New customer “Blue Sea Cafe”, with 1 photo (last changed 12 days ago) Its last send got no answer.'],
-    ['what he added to a request after he saved it', SAVED,
+      'New customer “Blue Sea Cafe”, with 1 photo (last changed 12 days ago) A send of it got no answer.'],
+    ['what he changed on a request that he had saved, or that had come back', SAVED,
       newCustomer({ legalName: 'Green Valley', ...withPhotos(3) }, { base: 'v1', savedAt: daysAgo(10) }),
-      'New customer “Green Valley”: what you added after it was saved (last changed 10 days ago)'],
-    ['the same, when a save of it got no answer', SAVED,
+      'New customer “Green Valley”: what you changed after it was last saved or sent (last changed 10 days ago)'],
+    ['the same, when a Save draft or a Submit of it got no answer', SAVED,
       newCustomer({ legalName: 'Green Valley' }, { base: 'v1', sent: [SEND], savedAt: daysAgo(10) }),
-      'New customer “Green Valley”: what you added after it was saved (last changed 10 days ago) Its last save got no answer.'],
+      'New customer “Green Valley”: what you changed after it was last saved or sent (last changed 10 days ago) A send of it got no answer.'],
     // The saved one has its name on the server: "no name yet" would be untrue.
     ['the same, when he had emptied the name box', SAVED, newCustomer({ notes: 'x' }, { base: 'v1', savedAt: daysAgo(10) }),
-      'New customer: what you added after it was saved (last changed 10 days ago)'],
+      'New customer: what you changed after it was last saved or sent (last changed 10 days ago)'],
     ['pages of a signed application', SIGNED, pages(['on-file', 'p-new']),
+      'Signed credit application: pages you had added or removed (last changed 10 days ago)'],
+    // Kept only while it differs from what is on file: he had taken the page off that was sent back.
+    ['a signed application whose only page he had taken off', SIGNED, pages([]),
       'Signed credit application: pages you had added or removed (last changed 10 days ago)'],
   ])('%s', (_what, key, copy, line) => {
     put(key, copy);
@@ -187,13 +194,42 @@ describe('he reads whose it was, what it held and how old it was', () => {
   });
 });
 
+// Ten shops, all changed, made one line of 2,500 characters: the form began two screens further down.
+describe('a line stays a line', () => {
+  const everywhere = { dayOfVisit: 'MON', openingHours: '8 to 5', deliveryWindow: '9 to 11', coolers: 7, stands: 3 };
+  it('six boxes, and how many more', () => {
+    put(CHANGE, change({ contactPerson: 'Omar', notes: 'x', ...inShops({ 'cz-first': everywhere }) }));
+    expect(removeOldWork('u1')).toEqual([
+      '“Al Noor Trading”: Contact person, Notes, Branch 1 (Way 1, Ruwi): Day of visit, Opening hours, Delivery window, Coolers and 1 more (last changed 9 days ago)',
+    ]);
+    put(CHANGE, change({ contactPerson: 'Omar', ...inShops({ 'cz-first': everywhere }) }));
+    expect(removeOldWork('u1')[0], 'six are all said').toMatch(/Delivery window, Coolers, Stands \(last/);
+  });
+
+  it('a long name and a long address are cut, on one row; a shop with no address has its number alone', () => {
+    const long: LoadedCustomer = {
+      ...onFile,
+      legalName: 'Al Noor Trading and Contracting Company LLC, Muscat',
+      branches: [shop('b1', 'Building 12, Way 4521,\nAl Khuwair, Muscat'), shop('b2', ' ')],
+    };
+    const { customer, branches } = loadedFormState(long);
+    const states = draftBranchStates(branches, long);
+    for (const id of ['b1', 'b2']) states[id] = { ...states[id]!, dayOfVisit: 'MON' };
+    put(CHANGE, JSON.stringify({ ...customer, status: undefined, branchStates: states, base: enrichmentBase(long), savedAt: daysAgo(9) }));
+    put(NEW, newCustomer({ legalName: 'Al Noor Trading and Contracting Company LLC, Muscat' }));
+    expect(removeOldWork('u1')).toEqual([
+      '“Al Noor Trading and Contracting Company…”: Branch 1 (Building 12, Way 4521, Al Khu…): Day of visit, Branch 2: Day of visit (last changed 9 days ago)',
+      'New customer “Al Noor Trading and Contracting Company…” (last changed 12 days ago)',
+    ]);
+  });
+});
+
 describe('he is not told of a copy that held no work; it goes all the same', () => {
   it.each([
     ['a customer he had only opened', CHANGE, change()],
     ['a customer whose phone he had typed another way', CHANGE, change({ primaryPhone: '9123 4567' })],
     ['a blank new customer', NEW, newCustomer()],
     ['the old form’s empty copy of one', NEW, JSON.stringify({ legalName: '  ', notes: '', savedAt: daysAgo(30), unanswered: [] })],
-    ['a signed application whose only page he took off', SIGNED, pages([])],
   ])('%s', (_what, key, copy) => {
     put(key, copy);
     expect(oldWorkOnDevice('u1')).toEqual([]);
@@ -204,7 +240,7 @@ describe('he is not told of a copy that held no work; it goes all the same', () 
   it('but of a blank new customer that he had sent he is told: it may have arrived', () => {
     put(NEW, newCustomer({}, { unanswered: [SEND] }));
     expect(removeOldWork('u1')).toEqual([
-      'New customer with no name yet (last changed 12 days ago) Its last send got no answer.',
+      'New customer with no name yet (last changed 12 days ago) A send of it got no answer.',
     ]);
   });
 });
@@ -280,6 +316,12 @@ describe('Sign out, which deletes every copy, names his old photos of renewed pa
     expect(keys()).toHaveLength(2);
   });
 
+  // Its pages can all be ones he had sent: with a page taken off, no photo of his is lost.
+  it('those he kept while he corrected a request that was sent back: his correction, not photos', () => {
+    put(paperPagesDraftKey('u1', 'c1', 'e-back'), papers([{ kind: 'ID_CARD', chosen: true, ids: ['sent-1'] }]));
+    expect(oldWorkOnDevice('u1')).toEqual(["Renewed papers: your correction of Owner's ID card (last changed 9 days ago)"]);
+  });
+
   it('a list that cannot be read is told in general', () => {
     put(PAPERS, papers('?'));
     expect(oldWorkOnDevice('u1')).toEqual(['Renewed papers: photos you had taken (last changed 9 days ago)']);
@@ -299,7 +341,7 @@ describe('a copy that cannot be put into words', () => {
       'A customer: changes you had made (last changed 9 days ago)',
       'Signed credit application: pages you had added or removed (last changed 10 days ago)',
       'New customer (last changed 12 days ago)',
-      'New customer: what you added after it was saved (last changed 12 days ago)',
+      'New customer: what you changed after it was last saved or sent (last changed 12 days ago)',
     ];
     expect(oldWorkOnDevice('u1')).toEqual(
       expect.arrayContaining([...told, 'Renewed papers: photos you had taken (last changed 9 days ago)'])

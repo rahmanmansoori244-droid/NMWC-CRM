@@ -384,11 +384,13 @@ describe('the customer update form', () => {
         gate="CORE"
       />
     );
+    // With nothing changed no copy is on the phone, and it says only that the draft is saved.
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Closed Fridays' } });
     replies.push(answer({ ok: true, data: { editId: 'd1', state: 'DRAFT', submittedAt: null, replayed: false } }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() =>
       expect(screen.getByRole('status').textContent).toBe(
-        '✓ Draft saved. It stays on this phone for 7 days, or until you submit.'
+        '✓ Draft saved. It stays on this phone for 7 days after your last change, or until you submit.'
       )
     );
   });
@@ -407,6 +409,7 @@ describe('the customer update form', () => {
         gate="CORE"
       />
     );
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Closed Fridays' } });
     replies.push(answer({ ok: true, data: { editId: 'd1', state: 'DRAFT', submittedAt: null, replayed: false } }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() =>

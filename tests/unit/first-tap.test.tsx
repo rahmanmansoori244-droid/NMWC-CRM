@@ -7,11 +7,18 @@
  * did it.
  *
  * Now each form is shut until the drawing that has the phone's values in it, as the renewed
- * papers' form is (renew-papers-form.test.tsx). And it opens whatever the phone answers. (On a
- * request in review: create-form-phone-copy.test.tsx.)
+ * papers' form is (renew-papers-form.test.tsx), and shows that it is. And it opens whatever the
+ * phone answers. (On a request in review: create-form-phone-copy.test.tsx.)
+ *
+ * As it opens, the page moves. A button that sends or throws away, and that comes to stand under
+ * a finger still tapping, takes no tap in its first second (LateButton): here Send, by a clock
+ * that runs; the others with their forms.
  */
+import { readFileSync } from 'node:fs';
+import postcss from 'postcss';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
+import { renderToString } from 'react-dom/server';
 import { cleanup, configure, render, waitFor } from '@testing-library/react';
 import { aMomentLater, inTheFirstMoment } from '../support/first-moment';
 
@@ -252,17 +259,17 @@ describe('a very quick tap sends nothing; once the form is open, what the phone 
     },
   ])('$which', async ({ form, kept: [key, copy, newer], name, goes }) => {
     window.localStorage.setItem(key, copy);
-    await inTheFirstMoment(form, name, async ({ button, fieldset, start, opened }) => {
+    await inTheFirstMoment(form, name, async ({ tap, fieldset, start, opened }) => {
       expect(fieldset, 'the button is in a fieldset').not.toBeNull();
       expect(fieldset!.disabled, 'shut, as the server draws it').toBe(true);
       start();
       await aMomentLater();
-      button.click();
+      tap();
       await opened();
       expect(sent).toEqual([]);
       expect(window.localStorage.getItem(key)).toContain(newer);
 
-      button.click();
+      tap();
       await waitFor(() => expect(sent).toHaveLength(1));
       expect(sent[0]).toMatchObject(goes);
       await waitFor(() => expect(nav.hardReplace).toHaveBeenCalled());
@@ -272,11 +279,11 @@ describe('a very quick tap sends nothing; once the form is open, what the phone 
 
   it('Save draft, on a customer as it is: what he had typed is still on the phone, and is what is saved', async () => {
     window.localStorage.setItem(EDIT_KEY, editCopy());
-    await inTheFirstMoment(editForm(), /^Save draft$/, async ({ page, button, fieldset, start, opened }) => {
+    await inTheFirstMoment(editForm(), /^Save draft$/, async ({ page, tap, fieldset, start, opened }) => {
       expect(fieldset!.disabled).toBe(true);
       start();
       await aMomentLater();
-      button.click();
+      tap();
       await opened();
       // An answer to that tap would be here by now.
       await new Promise((r) => setTimeout(r, 100));
@@ -284,10 +291,81 @@ describe('a very quick tap sends nothing; once the form is open, what the phone 
       expect(page.textContent).not.toContain('Draft saved');
       expect(window.localStorage.getItem(EDIT_KEY)).toContain('Corrected contact');
 
-      button.click();
+      tap();
       await waitFor(() => expect(page.textContent).toContain('✓ Draft saved.'));
       expect(sent).toMatchObject([{ isDraft: true, customer: { contactPerson: 'Corrected contact' } }]);
       expect(window.localStorage.getItem(EDIT_KEY)).toContain('Corrected contact');
+    });
+  });
+
+  // The page moves with that drawing, and Send with it. On a slow phone it can come long after
+  // React started: a second counted from there would be over by then.
+  it('Send, on a signed application: no tap is taken in the first second after the note is on the screen', async () => {
+    window.localStorage.setItem(SIGNED_KEY, signedCopy());
+    await inTheFirstMoment(
+      signedForm,
+      /Send signed application/,
+      async ({ page, tap, start, opened }) => {
+        let drawn = 0;
+        const eye = new MutationObserver(() => {
+          if (!drawn && page.textContent!.includes('Check them, then send.')) drawn = performance.now();
+        });
+        eye.observe(page, { childList: true, subtree: true });
+        start();
+        await waitFor(() => expect(drawn).toBeGreaterThan(0));
+        eye.disconnect();
+        tap();
+        await opened();
+        expect(performance.now() - drawn).toBeGreaterThan(950);
+        expect(sent).toEqual([]);
+        tap();
+        await waitFor(() => expect(sent).toHaveLength(1));
+      },
+      { busy: 1_100 }
+    );
+  });
+});
+
+// Shut, a form looked ready and answered nothing, for up to five seconds: he tapped on.
+describe('a form that is still shut shows it', () => {
+  it.each([
+    ['a customer change that was sent back', editForm(sentBack)],
+    ['a new customer', <CreateCustomerForm key="new" channels={channels} initial={null} sessionUserId="u1" />],
+    ['a signed application', signedForm],
+  ])('%s: as the server draws it, and no longer once it is open', (_which, form) => {
+    const page = document.createElement('div');
+    page.innerHTML = renderToString(form);
+    const shut = page.querySelector('fieldset')!;
+    expect(shut).toHaveClass('form-opening');
+    expect(shut).toHaveAttribute('aria-busy', 'true');
+    render(form);
+    const open = document.querySelector('fieldset')!;
+    expect(open).not.toHaveClass('form-opening');
+    expect(open).not.toHaveAttribute('aria-busy');
+  });
+
+  it('it fades after 700 ms, so one that opens sooner does not blink, and nothing on it moves (app/globals.css)', () => {
+    const css = postcss.parse(readFileSync('app/globals.css', 'utf8'));
+    const found: Record<string, string> = {};
+    css.walkDecls((d) => {
+      const rule = d.parent as postcss.Rule;
+      const around = rule.parent as postcss.Root | postcss.AtRule;
+      // Outside every @layer: Tailwind drops a class there that it does not find.
+      if (around.type === 'root' && rule.selector === '.form-opening') found[d.prop] = d.value;
+      if (around.type === 'atrule' && around.name === 'keyframes' && around.params === 'form-opening') {
+        found[`${rule.selector} ${d.prop}`] = d.value;
+      }
+    });
+    expect(found).toEqual({ animation: 'form-opening 200ms 700ms forwards', 'to opacity': '0.55' });
+  });
+
+  it('the signed application has its empty slot from the server on: the page does not jump when it opens', async () => {
+    await inTheFirstMoment(signedForm, /Send signed application/, async ({ page, start, opened }) => {
+      const slots = () => [...page.querySelectorAll('span')].filter((e) => e.textContent === 'photo').length;
+      expect(slots(), 'the page on file and the empty slot').toBe(2);
+      start();
+      await opened();
+      expect(slots()).toBe(2);
     });
   });
 });
@@ -343,12 +421,12 @@ describe('a phone that needs more than half a second to put it back, and nobody 
     await inTheFirstMoment(
       form,
       name,
-      async ({ button, start, opened }) => {
+      async ({ fieldset, start, opened }) => {
         const early: string[] = [];
         for (const call of ['setItem', 'removeItem'] as const) {
           const real = Storage.prototype[call] as (...args: string[]) => void;
           vi.spyOn(Storage.prototype, call).mockImplementation(function (this: Storage, ...args: string[]) {
-            if (args[0] === key && button.matches(':disabled')) early.push(call);
+            if (args[0] === key && fieldset!.disabled) early.push(call);
             real.apply(this, args);
           });
         }

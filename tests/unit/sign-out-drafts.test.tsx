@@ -150,6 +150,7 @@ describe('Sign out names the work that is past its seven days (lib/old-work.ts)'
   const FRESH = '2 unsent forms are saved on this device. Signing out deletes them, so the next person to use this device cannot read them.';
   const ALSO = 'Also deleted, because work is kept on this device for 7 days and this is older:';
   const ONLY_OLD = 'Signing out deletes old work from this device. Work is kept for 7 days, and this is older:';
+  const END = 'This older work cannot be opened or sent any more. Sign out?';
   const oldCustomer = (name: string, days: number) => JSON.stringify({ legalName: name, savedAt: Date.now() - days * DAY });
   const signOut = () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
 
@@ -160,12 +161,15 @@ describe('Sign out names the work that is past its seven days (lib/old-work.ts)'
     expect(signOutDraftsQuestion(1)).toBe(
       '1 unsent form is saved on this device. Signing out deletes it, so the next person to use this device cannot read it. Sign out?'
     );
-    expect(signOutDraftsQuestion(2, ['one', 'two'])).toBe(`${FRESH}\n\n${ALSO}\n• one\n• two\n\nSign out?`);
-    expect(signOutDraftsQuestion(0, ['one'])).toBe(`${ONLY_OLD}\n• one\n\nSign out?`);
-    expect(signOutDraftsQuestion(0, lines.slice(0, 5))).not.toContain('more');
+    expect(signOutDraftsQuestion(2, ['one', 'two'])).toBe(`${FRESH}\n\n${ALSO}\n• one\n• two\n\n${END}`);
+    expect(signOutDraftsQuestion(0, ['one'])).toBe(`${ONLY_OLD}\n• one\n\n${END}`);
+    expect(signOutDraftsQuestion(0, lines.slice(0, 5))).not.toContain('• and');
     expect(signOutDraftsQuestion(0, lines)).toBe(
-      `${ONLY_OLD}\n• one\n• two\n• three\n• four\n• five\n• and 3 more\n\nSign out?`
+      `${ONLY_OLD}\n• one\n• two\n• three\n• four\n• five\n• and 3 more\n\n${END}`
     );
+    // Chrome drops the end of a long question, and "Sign out?" with it.
+    expect(signOutDraftsQuestion(0, ['a'.repeat(180)])).toContain(`\n• ${'a'.repeat(180)}\n`);
+    expect(signOutDraftsQuestion(0, ['a'.repeat(181)])).toContain(`\n• ${'a'.repeat(179)}…\n`);
   });
 
   it('only old work: he is asked, and told whose it is, renewed papers included; "No" leaves every copy where it is', async () => {
@@ -181,7 +185,7 @@ describe('Sign out names the work that is past its seven days (lib/old-work.ts)'
     signOut();
     expect(confirm.mock.calls).toEqual([
       [
-        `${ONLY_OLD}\n• New customer “Blue Sea Cafe” (last changed 8 days ago)\n• Renewed papers: photos of Tax card (last changed 9 days ago)\n\nSign out?`,
+        `${ONLY_OLD}\n• New customer “Blue Sea Cafe” (last changed 8 days ago)\n• Renewed papers: photos of Tax card (last changed 9 days ago)\n\n${END}`,
       ],
     ]);
     expect(stored()).toEqual(before);
@@ -202,7 +206,7 @@ describe('Sign out names the work that is past its seven days (lib/old-work.ts)'
     render(<SignOutButton userId="u1" className="" />);
     signOut();
     expect(confirm.mock.calls).toEqual([
-      [`${FRESH}\n\n${ALSO}\n• New customer “Blue Sea Cafe” (last changed 8 days ago)\n\nSign out?`],
+      [`${FRESH}\n\n${ALSO}\n• New customer “Blue Sea Cafe” (last changed 8 days ago)\n\n${END}`],
     ]);
     expect(stored()).toEqual([createDraftKey('u2', null)]);
     await waitFor(() => expect(h.logout).toHaveBeenCalledTimes(1));

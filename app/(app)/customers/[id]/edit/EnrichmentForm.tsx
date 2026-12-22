@@ -58,6 +58,7 @@ import {
   type LoadedBranch,
   type LoadedCustomer,
 } from '@/lib/enrichment-patch';
+import { LateButton } from '../../new/LateButton';
 
 type CustomerWithBranches = Omit<LoadedCustomer, 'branches'> & {
   id: string;
@@ -794,12 +795,12 @@ export function EnrichmentForm({
           // (lib/enrichment-draft.ts) — say so now, not after. A pending
           // close does not; see pendingReplacesDraft in lib/submission-replay.ts.
           text:
-            returned && !savedStampRef.current
-              ? // With nothing added to what he had sent, no copy is on the phone (savePhoneDraft).
+            !savedStampRef.current
+              ? // With nothing changed, or nothing added to what he had sent, no copy is on the phone (savePhoneDraft).
                 '✓ Draft saved.'
               : pendingReplacesDraft
                 ? '✓ Draft saved on this phone. If the changes already waiting are approved first, they replace it.'
-                : `✓ Draft saved. It stays on this phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days, or until you submit.`,
+                : `✓ Draft saved. It stays on this phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days after your last change, or until you submit.`,
         });
         return;
       }
@@ -835,7 +836,11 @@ export function EnrichmentForm({
   }
 
   return (
-    <fieldset disabled={sending || arrived || !hydrated} className="m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6">
+    <fieldset
+      disabled={sending || arrived || !hydrated}
+      aria-busy={!hydrated || undefined}
+      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${hydrated ? '' : ' form-opening'}`}
+    >
       {info && (
         <div className="rounded-md bg-emerald-50 px-3 py-2 text-base font-medium text-emerald-700 ring-1 ring-emerald-200">
           {info}
@@ -860,13 +865,13 @@ export function EnrichmentForm({
                 Discard them? The form goes back to {returned ? 'what you sent' : 'the customer as saved'}.
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <button
-                  type="button"
+                <LateButton
+                  key="yes"
                   onClick={discardRestored}
-                  className="min-h-11 rounded-md border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 hover:bg-red-50"
+                  className="min-h-11 rounded-md border border-red-300 bg-white px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
                 >
                   Yes, discard
-                </button>
+                </LateButton>
                 <button
                   type="button"
                   onClick={() => setConfirmingDiscard(false)}
@@ -877,13 +882,15 @@ export function EnrichmentForm({
               </div>
             </div>
           ) : (
-            <button
-              type="button"
+            // Late, as "Yes, discard" is: the form opens with this one where "Legal name" was, and
+            // on its lower edge the next tap met that one.
+            <LateButton
+              key="ask"
               onClick={() => setConfirmingDiscard(true)}
-              className="mt-2 min-h-11 rounded-md border border-emerald-300 bg-white px-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100"
+              className="mt-2 min-h-11 rounded-md border border-emerald-300 bg-white px-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60"
             >
               Discard these changes
-            </button>
+            </LateButton>
           )}
         </div>
       )}

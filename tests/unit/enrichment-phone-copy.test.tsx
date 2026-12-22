@@ -140,6 +140,16 @@ const contact = () => screen.getByLabelText('Contact person *');
 const changingLine = () => screen.queryByText(/^You are changing:/)?.textContent ?? null;
 const banner = () => screen.queryByText('Restored a local draft from your last visit.')?.parentElement ?? null;
 const submitBtn = () => screen.getByRole('button', { name: 'Submit for approval ▶' });
+/** A tap on a button that takes none in its first second (LateButton), once that is over. */
+const tapLate = async (name: string) => {
+  await tick(1_000);
+  fireEvent.click(screen.getByRole('button', { name }));
+};
+/** "Discard these changes", and "Yes" to its question. */
+const discard = async () => {
+  await tapLate('Discard these changes');
+  await tapLate('Yes, discard');
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -249,6 +259,7 @@ describe('5(b): a restored copy says which fields it changes and how old it is, 
     expect(box).not.toBeNull();
     expect(box.getAttribute('role')).toBe('status');
     expect(within(box).getByText('Saved on this phone 3 days ago. It changes: Contact person, Coolers.')).toBeTruthy();
+    await tick(1_000);
     expect(within(box).getByRole('button', { name: 'Discard these changes' })).toBeEnabled();
     // The line above Submit says the same, from the boxes as they are.
     expect(changingLine()).toBe('You are changing: Contact person, Coolers.');
@@ -282,15 +293,14 @@ describe('5(b): a restored copy says which fields it changes and how old it is, 
   it('"Discard these changes" asks, then puts the boxes back and removes the copy', async () => {
     await leaveUnsent();
     form();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard these changes' }));
+    await tapLate('Discard these changes');
     expect(screen.getByText('Discard them? The form goes back to the customer as saved.')).toBeTruthy();
     // "Keep them" changes nothing.
     fireEvent.click(screen.getByRole('button', { name: 'Keep them' }));
     expect(contact()).toHaveValue('Said Al Harthy');
     expect(stored()).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Discard these changes' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, discard' }));
+    await discard();
     expect(contact()).toHaveValue('Said');
     expect(screen.getByRole('spinbutton', { name: 'Coolers' })).toHaveValue('2');
     expect(banner()).toBeNull();
@@ -300,6 +310,25 @@ describe('5(b): a restored copy says which fields it changes and how old it is, 
     await tick(5_000);
     expect(stored()).toBeNull();
     expect(countDeviceDrafts('u1')).toBe(0);
+  });
+
+  // It comes up as the form opens, where "Legal name" was, and "Yes, discard" meets its lower
+  // edge: a thumb still tapping there threw his correction away.
+  it('a thumb still tapping as the form opens discards nothing: each of the two takes no tap in its first second', async () => {
+    await leaveUnsent();
+    form();
+    const tap = (name: string) => act(() => screen.getByRole('button', { name }).click());
+    for (const name of ['Discard these changes', 'Yes, discard']) {
+      tap(name);
+      await tick(999);
+      tap(name);
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+      expect(stored()).toMatchObject({ contactPerson: 'Said Al Harthy' });
+      await tick(1);
+      tap(name);
+    }
+    expect(contact()).toHaveValue('Said');
+    expect(stored()).toBeNull();
   });
 
   it('a discarded GPS point: the chip goes back to the saved location, and the point is not sent', async () => {
@@ -314,8 +343,7 @@ describe('5(b): a restored copy says which fields it changes and how old it is, 
     form();
     expect(screen.getByText('24.000000, 59.000000')).toBeTruthy();
     expect(within(banner()!).getByText('Saved on this phone just now. It changes: Location.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard these changes' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, discard' }));
+    await discard();
     expect(screen.getByText('23.500000, 58.300000')).toBeTruthy();
     expect(screen.queryByText('24.000000, 59.000000')).toBeNull();
 
@@ -373,8 +401,7 @@ describe('5(b): a restored copy says which fields it changes and how old it is, 
     // Today he opens the customer to fix the phone number.
     form();
     expect(within(banner()!).getByText('Saved on this phone 5 days ago. It changes: Coolers.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard these changes' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, discard' }));
+    await discard();
     fireEvent.change(phone(), { target: { value: '+96899887766' } });
     expect(changingLine()).toBe('You are changing: Primary phone.');
     fireEvent.click(submitBtn());
@@ -620,9 +647,9 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
 
     form('SALESMAN', customer, returned());
     expect(within(banner()!).getByText('Saved on this phone just now. It changes: Notes.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard these changes' }));
+    await tapLate('Discard these changes');
     expect(screen.getByText('Discard them? The form goes back to what you sent.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, discard' }));
+    await tapLate('Yes, discard');
     expect(notes()).toHaveValue('');
     expect(screen.getByLabelText('Contact role')).toHaveValue('Partner');
     expect(changingLine()).toBe('You are changing: Contact role, Day of visit.');
@@ -667,6 +694,27 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     expect(within(banner()!).getByText('Saved on this phone just now. It changes: Contact role.')).toBeTruthy();
   });
 
+  it('so is "Keep mine" on a shop\'s field', async () => {
+    const visit = form('SALESMAN', customer, returned());
+    reply = {
+      ok: false,
+      code: 'STALE_FIELDS',
+      message: 'x',
+      fields: { 'branch.b1.dayOfVisit': 'Changed' },
+      current: { 'branch.b1.dayOfVisit': 'TUE' },
+    };
+    fireEvent.click(submitBtn());
+    await tick(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    await tick();
+    expect(stored()).toMatchObject({ returnedId: 'e9', kept: { branches: { b1: ['dayOfVisit'] } } });
+    visit.unmount();
+
+    const now = { ...customer, branches: [branch('b1', { dayOfVisit: 'TUE' })] };
+    form('SALESMAN', now, returned(now));
+    expect(screen.getByLabelText(/^Day of visit/)).toHaveValue('MON');
+  });
+
   // The version before this one wrote such a copy half a second after he opened the form.
   it('a copy of only what he sent leaves the phone at once, without a word', () => {
     const { prefill } = returned().returned;
@@ -685,19 +733,29 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     expect(screen.queryByText(/was removed/)).toBeNull();
   });
 
-  it('Save draft says how long the phone keeps it, and says nothing of the phone when he added nothing', async () => {
+  it.each([
+    ['on what he sent', returned()],
+    ['on the customer as it is', {}],
+  ])('Save draft says how long the phone keeps it, and says nothing of the phone when it keeps nothing: %s', async (_which, extra) => {
     reply = { ok: true, data: { editId: 'd1', state: 'DRAFT', submittedAt: null, replayed: false } };
-    form('SALESMAN', customer, returned());
+    form('SALESMAN', customer, extra);
+    const said = () => screen.queryByText(/^✓ Draft saved/)?.textContent ?? null;
     const save = async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
       await tick(0);
-      return screen.getByText(/^✓ Draft saved/).textContent;
+      return said();
     };
     expect(await save()).toBe('✓ Draft saved.');
     expect(stored()).toBeNull();
     fireEvent.change(notes(), { target: { value: 'Asked for by the supervisor' } });
-    expect(await save()).toBe('✓ Draft saved. It stays on this phone for 7 days, or until you submit.');
+    expect(said(), 'it goes when he types on').toBeNull();
+    expect(await save()).toBe('✓ Draft saved. It stays on this phone for 7 days after your last change, or until you submit.');
     expect(stored()).toMatchObject({ notes: 'Asked for by the supervisor' });
+    // Taken back again, it is on the phone no more.
+    fireEvent.change(notes(), { target: { value: '' } });
+    await tick();
+    expect(await save()).toBe('✓ Draft saved.');
+    expect(stored()).toBeNull();
   });
 });
 

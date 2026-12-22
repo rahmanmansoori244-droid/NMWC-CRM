@@ -28,3 +28,12 @@ html.nmwc-no-pull-refresh body {
   overscroll-behavior-y: contain;
 }
 
+/* A form that is shut until it has read the phone looks ready and answers no tap: past 700 ms it fades, so that he waits. */
+.form-opening {
+  animation: form-opening 200ms 700ms forwards;
+}
+@keyframes form-opening {
+  to {
+    opacity: 0.55;
+  }
+}

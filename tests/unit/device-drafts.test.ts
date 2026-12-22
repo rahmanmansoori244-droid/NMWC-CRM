@@ -11,6 +11,7 @@ import {
   announceRequestClosed,
   clearCorrectionOf,
   clearDeviceDrafts,
+  correctionsOf,
   countDeviceDrafts,
   createDraftKey,
   deviceDraftExpired,
@@ -189,7 +190,9 @@ describe('the correction of a change he has cleared', () => {
       [createDraftKey('u1', 'e1')]: JSON.stringify({ legalName: 'Blue Sea Cafe', returnedId: 'e1' }),
     };
     for (const [k, v] of Object.entries(stay)) window.localStorage.setItem(k, v);
+    expect(correctionsOf('e1')).toEqual([]);
     window.localStorage.setItem(his, editCopy({ notes: 'x', returnedId: 'e1' }));
+    expect(correctionsOf('e1')).toEqual([his]);
     clearCorrectionOf('e1');
     expect({ ...window.localStorage }).toEqual(stay);
   });
@@ -200,6 +203,7 @@ describe('the correction of a change he has cleared', () => {
       const spy = vi.spyOn(Storage.prototype, call).mockImplementation(() => {
         throw new Error('SecurityError');
       });
+      expect(() => correctionsOf('e1'), call).not.toThrow();
       expect(() => clearCorrectionOf('e1'), call).not.toThrow();
       spy.mockRestore();
     }

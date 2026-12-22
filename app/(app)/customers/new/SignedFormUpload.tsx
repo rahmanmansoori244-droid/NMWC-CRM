@@ -56,6 +56,7 @@ import {
   useLeaveGuard,
   useNoPullToRefresh,
 } from '@/lib/leave-guard';
+import { LateButton } from './LateButton';
 
 export function SignedFormUpload({
   editId,
@@ -146,7 +147,9 @@ export function SignedFormUpload({
         // The pages on file now are the truth.
         drop();
         setRestoredNote(
-          'The pages you had added on this phone were not restored, because this request changed since. Take them again.'
+          added > 0
+            ? 'The pages you had added on this phone were not restored, because this request changed since. Take them again.'
+            : 'What you changed in these pages on this phone was not restored, because this request changed since. Check the pages before you send.'
         );
       } else {
         // A fresh empty slot, as after any page that came in.
@@ -292,7 +295,11 @@ export function SignedFormUpload({
       )}
 
       {/* Not through `locked`: that takes the empty slot off the page, and it would jump. */}
-      <fieldset disabled={!hydrated} className="m-0 min-w-0 border-0 p-0">
+      <fieldset
+        disabled={!hydrated}
+        aria-busy={!hydrated || undefined}
+        className={`m-0 min-w-0 border-0 p-0${hydrated ? '' : ' form-opening'}`}
+      >
       <div className="mt-3">
         <p className="mb-1 text-sm font-medium text-slate-700">
           Pages of the signed application * (up to {MAX_SIGNED_FORM_PAGES})
@@ -346,14 +353,15 @@ export function SignedFormUpload({
       <div className="mt-3">
         <SubmitNoticeBox notice={notice} onRetry={send} busy={pending} />
       </div>
-      <button
-        type="button"
+      {/* Another one once the note is drawn: the note and the pages push it down, to where his finger is. */}
+      <LateButton
+        key={restoredNote ?? 'none'}
         onClick={send}
         disabled={!canSend}
         className="mt-1 min-h-11 rounded-md bg-brand-600 px-5 text-base font-semibold text-white hover:bg-brand-700 disabled:bg-slate-300"
       >
         {sent ? 'Sent — loading…' : pending ? 'Sending…' : uploading > 0 ? 'Uploading…' : 'Send signed application'}
-      </button>
+      </LateButton>
       </fieldset>
       <p className="mt-1 text-xs text-slate-500">It then goes to the Finance Manager.</p>
     </section>

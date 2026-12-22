@@ -70,6 +70,8 @@ describe('/today on a switched-off route', () => {
     expect(main.textContent).toMatch(
       /you cannot submit an enrichment, add or remove photos, send a renewed credit paper, mark a shop closed, request a reactivation or register a new customer/
     );
+    // As long as the phone keeps it (lib/device-drafts.ts), and no longer.
+    expect(main.textContent).toContain('An enrichment you start stays saved on this phone for 7 days.');
     expect(screen.getByRole('heading', { level: 3, name: 'Al Noor Grocery' })).toBeTruthy();
   });
 

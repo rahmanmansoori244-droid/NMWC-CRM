@@ -5,9 +5,9 @@
  * As in the app, the form stands inside a loading boundary: React draws what an effect puts
  * back there last of all, and a tap lands in between. So these use real timers and wait for
  * nothing of React (no act), and a tap is the button's own click(): fireEvent goes through a
- * disabled fieldset, and a test that uses it passes with a form that is never shut. With the
+ * disabled fieldset, and a test that uses it passes with a form that never opens. With the
  * real photo slots and a photo on file the photo queue draws the boxes early, and the test
- * passes the same way: mock the slot.
+ * passes with a form that is never shut: mock the slot.
  */
 import { expect } from 'vitest';
 import { Suspense, useEffect, type ReactElement } from 'react';
@@ -28,8 +28,8 @@ function Busy({ ms }: { ms: number }) {
 
 export type FirstMoment = {
   page: HTMLElement;
-  /** The button of that name, as the server drew it. */
-  button: HTMLButtonElement;
+  /** A tap on the button of that name, as it is now. */
+  tap: () => void;
   /** The fieldset that holds it, for its lock. */
   fieldset: HTMLFieldSetElement | null;
   /** React starts on the page. With `busy`, drawing what was restored takes so many ms longer. */
@@ -54,19 +54,19 @@ export async function inTheFirstMoment(
   const page = document.createElement('div');
   page.innerHTML = renderToString(tree);
   document.body.append(page);
-  const button = within(page).getByRole('button', { name }) as HTMLButtonElement;
+  const button = () => within(page).getByRole('button', { name });
   let root: Root | undefined;
   env.IS_REACT_ACT_ENVIRONMENT = false;
   try {
     await told({
       page,
-      button,
-      fieldset: button.closest('fieldset'),
+      tap: () => button().click(),
+      fieldset: button().closest('fieldset'),
       start: () => {
         root = hydrateRoot(page, tree);
       },
       opened: async () => {
-        await waitFor(() => expect(button).toBeEnabled(), { timeout: 10_000, interval: 5 });
+        await waitFor(() => expect(button()).toBeEnabled(), { timeout: 10_000, interval: 5 });
       },
     });
   } finally {

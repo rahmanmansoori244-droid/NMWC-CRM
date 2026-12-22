@@ -298,6 +298,8 @@ test.describe('update flow: a salesman enriches a customer, a Manager who is not
     await expect(submitButton(page)).toHaveAttribute('title', 'Pending edit already in review');
     await expect(missingBox(page)).toHaveCount(0);
     await expect(saveDraftButton(page)).toBeEnabled();
+    // With nothing changed no copy is on the phone, and it says only that the draft is saved.
+    await page.getByLabel('Notes', { exact: true }).fill(world.name('Side door after noon'));
     await saveDraftButton(page).click();
     await expect(page.getByText('✓ Draft saved on this phone. If the changes already waiting are approved first, they replace it.')).toBeVisible();
     expect(await editsOn(c.id, 'DRAFT')).toHaveLength(1);
@@ -1268,12 +1270,12 @@ test.describe('update flow: drafts on the phone and on the server', { tag: ['@ph
 
     // Save draft: said, and ONE draft row per salesman and customer, saved over in place (launch fix).
     await saveDraftButton(page).click();
-    await expect(page.getByText('✓ Draft saved. It stays on this phone for 7 days, or until you submit.')).toBeVisible();
+    await expect(page.getByText('✓ Draft saved. It stays on this phone for 7 days after your last change, or until you submit.')).toBeVisible();
     await expect.poll(async () => (await editsOn(c.id, 'DRAFT')).length).toBe(1);
     const second = world.name('Draft contact two');
     await page.getByLabel('Contact person *', { exact: true }).fill(second);
     await saveDraftButton(page).click();
-    await expect(page.getByText('✓ Draft saved. It stays on this phone for 7 days, or until you submit.')).toBeVisible();
+    await expect(page.getByText('✓ Draft saved. It stays on this phone for 7 days after your last change, or until you submit.')).toBeVisible();
     await expect.poll(async () => changeOf((await editsOn(c.id, 'DRAFT'))[0] ?? { fieldChanges: [] }, 'customer.contactPerson')?.after).toBe(second);
     expect(await editsOn(c.id, 'DRAFT')).toHaveLength(1);
     expect(await editsOn(c.id, 'SUBMITTED')).toHaveLength(0);

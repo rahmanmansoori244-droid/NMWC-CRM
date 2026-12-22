@@ -291,6 +291,20 @@ describe('comparableCreateForm — what "differs from what is saved" means', () 
     expect(same((f) => (f.notes = 'Closed Fridays\n'))).toBe(true);
   });
 
+  it('the same phone number written another way is no change: the server keeps it its own way', () => {
+    for (const number of ['91234567', '+96891234567', '00968 9123 4567', ' 9123-4567 ']) {
+      expect(same((f) => (f.primaryPhone = number)), number).toBe(true);
+    }
+    // Another number, or what is no number yet: as he typed it.
+    for (const number of ['91234568', '9123 456', '']) {
+      expect(same((f) => (f.primaryPhone = number)), number).toBe(false);
+    }
+    const alt = (altPhone: string) => comparableCreateForm({ ...full(), altPhone });
+    expect(alt('24601234')).toBe(alt('+968 2460 1234'));
+    expect(alt('2460 123')).not.toBe(alt('2460123'));
+    expect(alt('24601234')).not.toBe(alt(''));
+  });
+
   it('an empty extra-photo slot is no change, wherever it sits', () => {
     expect(same((f) => (f.branches[0]!.extraPhotoIds = ['att-extra']))).toBe(true);
     expect(same((f) => (f.branches[1]!.extraPhotoIds = []))).toBe(true);

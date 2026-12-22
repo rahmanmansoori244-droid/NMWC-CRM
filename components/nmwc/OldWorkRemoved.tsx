@@ -9,8 +9,8 @@
  * By the time this deletes and lists the old copies, the forms inside have read, judged and
  * told their OWN: so each copy is told once, there or here. And one that no form inside deals
  * with is told here: another customer's, the other view of the edit form, the signed pages of
- * a request on a route he has left. All of it is drawn together with the opening of the form,
- * so nothing moves under his thumb.
+ * a request on a route he has left. All of it is drawn together with the opening of the form:
+ * the page moves then, and once he can tap nothing moves any more.
  *
  * The lines are in this state only: never stored, never sent. A reload has nothing to say.
  */

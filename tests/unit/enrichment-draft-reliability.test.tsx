@@ -86,6 +86,12 @@ describe('OCT-02: the submitted snapshot stays fixed until its outcome', () => {
     expect(sent).toHaveLength(1);
     // Native fieldset disabling covers nested text, branch, photo, GPS and status controls.
     for (const control of document.querySelectorAll('input, textarea, select, button')) expect(control).toBeDisabled();
+    // It looks as it did: only a form that has not read the phone yet fades (first-tap.test.tsx).
+    const looksOpen = () => {
+      expect(document.querySelector('fieldset')).not.toHaveClass('form-opening');
+      expect(document.querySelector('fieldset')).not.toHaveAttribute('aria-busy');
+    };
+    looksOpen();
     fireEvent.change(notes(), { target: { value: 'Attempted while sending' } });
     expect(notes()).toHaveValue('First snapshot');
     if (outcome === 'timeout') await tick(SUBMIT_TIMEOUT_MS);
@@ -94,6 +100,7 @@ describe('OCT-02: the submitted snapshot stays fixed until its outcome', () => {
       : receipt('APPROVED', outcome === 'replay'));
     if (outcome === 'success' || outcome === 'replay') {
       expect(notes()).toBeDisabled();
+      looksOpen();
       expect(window.localStorage.getItem(draftKey)).toBeNull();
       await tick();
       expect(window.localStorage.getItem(draftKey)).toBeNull();
