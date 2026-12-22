@@ -166,7 +166,6 @@ test.describe('launch harness', { tag: ['@phone', '@desktop'] }, () => {
     const res = await fetchAs(page, `/api/photos/${shop.id}`);
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toBe('image/jpeg');
-    expect(Number(res.headers['content-length'])).toBe(shop.size);
     expect(res.body.equals(shop.bytes), 'the bytes stored in R2 come back unchanged').toBe(true);
 
     // The profile renders it: a real, decodable image.

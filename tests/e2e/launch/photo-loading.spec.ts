@@ -88,8 +88,11 @@ import {
 } from './support/update-flow-helpers';
 
 const R2_SKIP = 'R2 is not configured: the photo route reads the photo store';
-/** The five headers HEAD must share with GET (app/api/photos/[id]/route.ts). */
-const SERVING_HEADERS = ['content-type', 'content-disposition', 'cache-control', 'content-length', 'etag'] as const;
+/**
+ * The headers HEAD must share with GET (app/api/photos/[id]/route.ts). Not its Content-Length: since
+ * Next 16 that is dropped from every route's answer, and the bytes themselves are compared.
+ */
+const SERVING_HEADERS = ['content-type', 'content-disposition', 'cache-control', 'etag'] as const;
 /**
  * The starts after a failure are PACE_MS apart, the pace doubling while
  * photos started paced keep failing. Gaps are read in the page (the moment
@@ -154,7 +157,6 @@ test.describe('photo loading: HEAD of a photo', { tag: ['@desktop'] }, () => {
       expect(g[name], `GET ${name}`).toBeTruthy();
       expect(h[name], `HEAD ${name}`).toBe(g[name]);
     }
-    expect(g['content-length']).toBe(String(shop.size));
 
     expect(await views(), 'the HEAD is exactly one more view').toBe(afterGet + 1);
     const rows = await auditFor({ entityId: shop.id, action: 'PHOTO_VIEW' });
