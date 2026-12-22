@@ -27,6 +27,7 @@ import {
   clearDeviceDrafts,
   countDeviceDrafts,
   createDraftKey,
+  paperPagesDraftKey,
   signedFormDraftKey,
 } from '@/lib/device-drafts';
 import { EnrichmentForm } from '@/app/(app)/customers/[id]/edit/EnrichmentForm';
@@ -138,6 +139,82 @@ describe('Sign out deletes the signing-out user’s form copies from the phone',
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(confirm).toHaveBeenCalledWith(signOutDraftsQuestion(2));
     expect(stored()).toEqual([...theirs].sort());
+    await waitFor(() => expect(h.logout).toHaveBeenCalledTimes(1));
+  });
+});
+
+// With only old copies on the phone Sign out asked nothing and deleted them, and beside fresh
+// ones it counted only the fresh. It was the last place where old work went without a word.
+describe('Sign out names the work that is past its seven days (lib/old-work.ts)', () => {
+  const DAY = 24 * 3_600_000;
+  const FRESH = '2 unsent forms are saved on this device. Signing out deletes them, so the next person to use this device cannot read them.';
+  const ALSO = 'Also deleted, because work is kept on this device for 7 days and this is older:';
+  const ONLY_OLD = 'Signing out deletes old work from this device. Work is kept for 7 days, and this is older:';
+  const oldCustomer = (name: string, days: number) => JSON.stringify({ legalName: name, savedAt: Date.now() - days * DAY });
+  const signOut = () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+
+  it('its words: as before with no old work; under the count, or alone; five lines and how many more', () => {
+    const lines = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+    expect(signOutDraftsQuestion(2)).toBe(`${FRESH} Sign out?`);
+    expect(signOutDraftsQuestion(2, [])).toBe(signOutDraftsQuestion(2));
+    expect(signOutDraftsQuestion(1)).toBe(
+      '1 unsent form is saved on this device. Signing out deletes it, so the next person to use this device cannot read it. Sign out?'
+    );
+    expect(signOutDraftsQuestion(2, ['one', 'two'])).toBe(`${FRESH}\n\n${ALSO}\n• one\n• two\n\nSign out?`);
+    expect(signOutDraftsQuestion(0, ['one'])).toBe(`${ONLY_OLD}\n• one\n\nSign out?`);
+    expect(signOutDraftsQuestion(0, lines.slice(0, 5))).not.toContain('more');
+    expect(signOutDraftsQuestion(0, lines)).toBe(
+      `${ONLY_OLD}\n• one\n• two\n• three\n• four\n• five\n• and 3 more\n\nSign out?`
+    );
+  });
+
+  it('only old work: he is asked, and told whose it is, renewed papers included; "No" leaves every copy where it is', async () => {
+    localStorage.setItem(createDraftKey('u1', null), oldCustomer('Blue Sea Cafe', 8));
+    // Its own form is the only other place to hear of these, and he may never open that customer again.
+    localStorage.setItem(
+      paperPagesDraftKey('u1', 'cust-a', null),
+      JSON.stringify({ v: 1, savedAt: Date.now() - 9 * DAY, papers: [{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }] })
+    );
+    const before = stored();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<SignOutButton userId="u1" className="" />);
+    signOut();
+    expect(confirm.mock.calls).toEqual([
+      [
+        `${ONLY_OLD}\n• New customer “Blue Sea Cafe” (last changed 8 days ago)\n• Renewed papers: photos of Tax card (last changed 9 days ago)\n\nSign out?`,
+      ],
+    ]);
+    expect(stored()).toEqual(before);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(h.logout).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    signOut();
+    expect(stored()).toEqual([]);
+    await waitFor(() => expect(h.logout).toHaveBeenCalledTimes(1));
+  });
+
+  it('beside fresh work it is named and not counted; another user’s is neither', async () => {
+    for (const key of ['nmwc:draft:u1:cust-a', 'nmwc:draft:u1:cust-b']) localStorage.setItem(key, '{"notes":"x"}');
+    localStorage.setItem(createDraftKey('u1', null), oldCustomer('Blue Sea Cafe', 8));
+    localStorage.setItem(createDraftKey('u2', null), oldCustomer('A colleague’s', 8));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<SignOutButton userId="u1" className="" />);
+    signOut();
+    expect(confirm.mock.calls).toEqual([
+      [`${FRESH}\n\n${ALSO}\n• New customer “Blue Sea Cafe” (last changed 8 days ago)\n\nSign out?`],
+    ]);
+    expect(stored()).toEqual([createDraftKey('u2', null)]);
+    await waitFor(() => expect(h.logout).toHaveBeenCalledTimes(1));
+  });
+
+  it('an old copy that held no work is not worth a question', async () => {
+    localStorage.setItem(createDraftKey('u1', null), oldCustomer('  ', 8));
+    const confirm = vi.spyOn(window, 'confirm');
+    render(<SignOutButton userId="u1" className="" />);
+    signOut();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(stored()).toEqual([]);
     await waitFor(() => expect(h.logout).toHaveBeenCalledTimes(1));
   });
 });

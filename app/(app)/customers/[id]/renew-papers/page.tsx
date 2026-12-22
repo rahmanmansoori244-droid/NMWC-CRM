@@ -36,6 +36,7 @@ import { RETENTION_RULES, retentionCutoff } from '@/lib/retention-rules';
 import { inIdOrder, openReturnedIds, papersStillToSend } from '@/lib/returned-work';
 import { omanWhen } from '@/lib/submission';
 import { salesmanSubmitGate } from '@/lib/submit-gate';
+import { OldWorkRemoved } from '@/components/nmwc/OldWorkRemoved';
 import { PageHeader } from '@/components/nmwc/PageHeader';
 import { PaymentTermsPill } from '@/components/nmwc/PaymentTermsPill';
 import { EarlierSendBacks, atStepText } from '@/components/nmwc/SendBackTrail';
@@ -270,6 +271,7 @@ export default async function RenewPapersPage({
         }
       />
 
+      <OldWorkRemoved userId={userId}>
       {returned && sentBack && (
         <div className={BANNER}>
           <p>
@@ -401,6 +403,7 @@ export default async function RenewPapersPage({
           </Link>
         </p>
       )}
+      </OldWorkRemoved>
     </main>
   );
 }

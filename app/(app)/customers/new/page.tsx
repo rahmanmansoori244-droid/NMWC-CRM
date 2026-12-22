@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { Role } from '@prisma/client';
 import { PageHeader } from '@/components/nmwc/PageHeader';
+import { OldWorkRemoved } from '@/components/nmwc/OldWorkRemoved';
 import { manualGpsReasonForPoint } from '@/lib/gps-manual';
 import { CreateCustomerForm, type CreateFormInitial } from './CreateCustomerForm';
 import { WithdrawRequest } from './WithdrawRequest';
@@ -222,6 +223,7 @@ export default async function NewCustomerPage({
             : 'Register a new shop'
         }
       />
+      <OldWorkRemoved userId={session.user.id}>
       {startedOn && me.ownedRoute && (
         <div className="mx-4 mt-4 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200 sm:mx-6 sm:mt-6">
           This request was started on route {startedOn}. You now work route {me.ownedRoute.code}, so
@@ -249,7 +251,7 @@ export default async function NewCustomerPage({
             heading="Before that, in this round:"
             className="mx-4 mt-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200 [overflow-wrap:anywhere] sm:mx-6 sm:mt-6"
           />
-          <SignedFormUpload {...signedForm} />
+          <SignedFormUpload key={signedForm.editId} {...signedForm} />
         </>
       )}
       {!me.ownedRoute || !me.ownedRoute.isActive ? (
@@ -260,6 +262,10 @@ export default async function NewCustomerPage({
         </div>
       ) : (
         <CreateCustomerForm
+          // A form per request, as the signed application above. Next keeps the one on the
+          // page when only the ?edit= of the address changes: from a request in review, "New
+          // customer" in the side menu opened with that request's boxes.
+          key={initial?.editId ?? 'new'}
           channels={channels}
           initial={initial}
           sessionUserId={session.user.id}
@@ -280,6 +286,7 @@ export default async function NewCustomerPage({
           atSignedForm={signedForm !== null}
         />
       )}
+      </OldWorkRemoved>
     </main>
   );
 }

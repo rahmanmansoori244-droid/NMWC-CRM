@@ -8,11 +8,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KeptPaper } from '@/lib/create-draft';
 import type { CreditDocumentKind } from '@/lib/credit-documents';
-import {
-  DEVICE_DRAFT_MAX_AGE_DAYS,
-  paperPagesDraftKey,
-  sweepExpiredDeviceDrafts,
-} from '@/lib/device-drafts';
+import { DEVICE_DRAFT_MAX_AGE_DAYS, paperPagesDraftKey } from '@/lib/device-drafts';
+import { removeOldWork } from '@/lib/old-work';
 import {
   clearPaperCopy,
   dropSentPapers,
@@ -655,7 +652,7 @@ describe('past the keep time', () => {
 
   it('another form of the app, opened before, leaves them for this one to tell', () => {
     put(OWN, [paper('TAX_CARD', ['t1'])], old);
-    expect(sweepExpiredDeviceDrafts('u1')).toBe(0);
+    expect(removeOldWork('u1')).toEqual([]);
     expect(openPaperCopies(me, undefined, []).expired).toEqual({ kinds: ['TAX_CARD'], savedAt: old });
   });
 

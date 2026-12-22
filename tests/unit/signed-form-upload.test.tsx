@@ -265,6 +265,31 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
     expect(stored()!.savedAt).toBeGreaterThan(savedAt);
   });
 
+  it('eight days after he had only taken a page off, there is no page to take again: he is told to check them', () => {
+    const first = render(<SignedFormUpload {...base} keptPageIds={['kept-1', 'kept-2']} />);
+    act(() => h.slots.find((x) => x.initial?.attachmentId === 'kept-1')!.onChange!(null));
+    first.unmount();
+    age(8 * DAY);
+    h.slots = [];
+    const old = render(<SignedFormUpload {...base} keptPageIds={['kept-1', 'kept-2']} />);
+    expect(shown()).toEqual(['kept-1', 'kept-2', 'empty']);
+    expect(
+      screen.getByText('What you changed in these pages on this phone 8 days ago was removed: unsent work is kept on the phone for 7 days. Check the pages before you send.')
+    ).toBeTruthy();
+    expect(screen.queryByText(/Take them again/)).toBeNull();
+    old.unmount();
+
+    // One taken again in its place is a page he had added.
+    h.slots = [];
+    const again = render(<SignedFormUpload {...base} keptPageIds={['kept-1', 'kept-2']} />);
+    act(() => h.slots.find((x) => x.initial?.attachmentId === 'kept-1')!.onChange!({ attachmentId: 'p-retake' }));
+    again.unmount();
+    age(8 * DAY);
+    h.slots = [];
+    render(<SignedFormUpload {...base} keptPageIds={['kept-1', 'kept-2']} />);
+    expect(screen.getByText(/^Pages added on this phone 8 days ago were removed: .* Take them again\.$/)).toBeTruthy();
+  });
+
   it('never another salesman\'s pages, nor another request\'s', () => {
     const mine = render(<SignedFormUpload {...base} />);
     addPage('p1');

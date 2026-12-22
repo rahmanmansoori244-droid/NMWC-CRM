@@ -231,12 +231,23 @@ describe('the edit form, opened on a sent-back update', () => {
     expect(screen.queryByText(/older than the latest server changes/)).toBeNull();
   });
 
-  it('the phone copy says it started from what he sent, and comes back when he asks for it again', async () => {
+  it('the phone keeps nothing until he adds to it; its copy says it started from what he sent, and comes back when he asks for it again', async () => {
     form();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(600);
     });
-    expect(JSON.parse(window.localStorage.getItem(DRAFT_KEY)!)).toMatchObject({ returnedId: 'e1', contactRole: 'Partner' });
+    // The page fills in what he sent each time: a copy of only that would be told a week
+    // later as work he had lost.
+    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    fireEvent.change(screen.getByLabelText('Contact person *'), { target: { value: 'Omar' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(JSON.parse(window.localStorage.getItem(DRAFT_KEY)!)).toMatchObject({
+      returnedId: 'e1',
+      contactRole: 'Partner',
+      contactPerson: 'Omar',
+    });
     cleanup();
     phoneDraft({ returnedId: 'e1' });
     form();

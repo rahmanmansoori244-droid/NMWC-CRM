@@ -27,8 +27,8 @@ import {
   DEVICE_DRAFT_MAX_AGE_DAYS,
   deviceDraftExpired,
   draftAgeText,
+  onRequestClosed,
   onSignOut,
-  sweepExpiredDeviceDrafts,
 } from '@/lib/device-drafts';
 import { EDIT_PAYLOAD_VERSION, fieldLabel, type BaseValue } from '@/lib/edit-values';
 import {
@@ -435,7 +435,8 @@ export function EnrichmentForm({
       // is. One started from what he sent never comes back on a plain visit, so
       // a value he was told not to send cannot ride along with a later edit; and
       // an older one is not put over what he asked to have filled in. The next
-      // autosave replaces it, or removes it when nothing was changed.
+      // autosave replaces it, or removes it when nothing was changed. Past its
+      // seven days it is told and removed above this form (OldWorkRemoved).
       if ((typeof d.returnedId === 'string' ? d.returnedId : null) !== returnedId) return;
       const age = draftAgeText(d.savedAt);
       // UXI-003: stale-draft guard. If the server values the draft started from
@@ -474,9 +475,9 @@ export function EnrichmentForm({
         customer.branches
       );
       if (labels.length === 0) {
-        // It changes nothing here: not restored, and not announced. A copy of
-        // the customer as it is — what the old form wrote on every visit — goes.
-        if (sentPaths(nextPatch).length === 0) drop();
+        // It changes nothing here: not restored, and not announced. It goes, or it
+        // would be told a week later as work he had lost.
+        drop();
         return;
       }
       // Finding 5: unsent work is kept for seven days from its last change.
@@ -502,15 +503,18 @@ export function EnrichmentForm({
       setRestored({ savedAt: d.savedAt, labels });
     } catch {
       /* ignore */
-    } finally {
-      // This customer's copy is dealt with (and said, above); the expired copies
-      // of other customers do not stay on the phone for good.
-      sweepExpiredDeviceDrafts(sessionUserId);
     }
     // Once per draft key (the ref above): the boxes and locks it reads are the
     // ones this form mounted with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey, customer.branches, userRole, returnedId]);
+  // The server draws the old values, and React answers a tap before the restored
+  // ones are drawn: a Submit in that moment sent the old ones again, and its
+  // success deleted the newer ones from the phone. So the form is shut until the
+  // render that has them. An effect of its own: the one above ends in several
+  // places, on a phone that refuses its storage too, and the form opens after each.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
 
   // Set when a submit arrived and the page is leaving: from then on nothing
   // writes the phone copy — not a keystroke's autosave already due, which fired
@@ -528,6 +532,14 @@ export function EnrichmentForm({
       }),
     []
   );
+  // And once he cleared the change that was sent back (ClearReturned, above this form).
+  useEffect(
+    () =>
+      onRequestClosed(returnedId, () => {
+        draftGoneRef.current = true;
+      }),
+    [returnedId]
+  );
 
   // OCT-04: both the debounce and explicit Save draft write this exact phone
   // snapshot. A successful server draft is not proof that local storage worked.
@@ -538,10 +550,17 @@ export function EnrichmentForm({
   // form opened, changed or not, so every customer merely opened left a "draft"
   // that the next visit "restored". With nothing to send there is nothing to
   // keep: the copy is removed, so a change undone does not come back either.
+  // Nor is there on a sent-back change to which he added nothing: this page fills
+  // in what he sent every time. "Keep mine" counts as his: it then leaves that out.
   const savePhoneDraft = useCallback(() => {
     if (typeof window === 'undefined' || draftGoneRef.current) return false;
     const unsent = patchFor({ customer: values, branches: branchStates }, kept);
-    if (sentPaths(unsent).length === 0) {
+    const asHeSentIt =
+      !!returned &&
+      kept.customer.length === 0 &&
+      Object.keys(kept.branches).length === 0 &&
+      patchDifference(unsent, patchFor(returned.prefill, NO_KEPT_FIELDS)).length === 0;
+    if (asHeSentIt || sentPaths(unsent).length === 0) {
       savedStampRef.current = null;
       try {
         window.localStorage.removeItem(draftKey);
@@ -570,12 +589,15 @@ export function EnrichmentForm({
 
   // Auto-save every change (debounced).
   useEffect(() => {
-    const handle = setTimeout(savePhoneDraft, 500);
-    autosaveTimerRef.current = handle;
     // Item 22: a green "saved" no longer describes the form once it changes.
     setNotice((n) => (n?.tone === 'received' ? null : n));
+    // Not from the server's values, before the phone's are in: a save of those
+    // deleted the copy about to be put back.
+    if (!hydrated) return;
+    const handle = setTimeout(savePhoneDraft, 500);
+    autosaveTimerRef.current = handle;
     return () => clearTimeout(handle);
-  }, [savePhoneDraft, rebaseGen]);
+  }, [hydrated, savePhoneDraft, rebaseGen]);
 
   function setBranch(id: string, change: Partial<FormBranch>) {
     if (submitLockRef.current || arrived) return;
@@ -771,9 +793,13 @@ export function EnrichmentForm({
           // When approving what is pending replaces this draft
           // (lib/enrichment-draft.ts) — say so now, not after. A pending
           // close does not; see pendingReplacesDraft in lib/submission-replay.ts.
-          text: pendingReplacesDraft
-            ? '✓ Draft saved on this phone. If the changes already waiting are approved first, they replace it.'
-            : '✓ Draft saved. It stays on this phone until you submit.',
+          text:
+            returned && !savedStampRef.current
+              ? // With nothing added to what he had sent, no copy is on the phone (savePhoneDraft).
+                '✓ Draft saved.'
+              : pendingReplacesDraft
+                ? '✓ Draft saved on this phone. If the changes already waiting are approved first, they replace it.'
+                : `✓ Draft saved. It stays on this phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days, or until you submit.`,
         });
         return;
       }
@@ -809,7 +835,7 @@ export function EnrichmentForm({
   }
 
   return (
-    <fieldset disabled={sending || arrived} className="m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6">
+    <fieldset disabled={sending || arrived || !hydrated} className="m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6">
       {info && (
         <div className="rounded-md bg-emerald-50 px-3 py-2 text-base font-medium text-emerald-700 ring-1 ring-emerald-200">
           {info}

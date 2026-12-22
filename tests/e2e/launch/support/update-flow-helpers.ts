@@ -33,7 +33,9 @@ export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 /**
  * Waits until React has hydrated the element (its props are attached): a click
  * or a keystroke before that is lost or reset. Defaults to the enrichment form's
- * <fieldset>.
+ * <fieldset>, and waits until that has opened too: the form is shut until it has
+ * read the phone's copy, and "Submit is disabled" would hold for that reason alone.
+ * Not for /customers/new, where the first <fieldset> can be the signed application's.
  */
 export async function waitHydrated(target: Page | Locator, timeout = 60_000): Promise<void> {
   const isPage = (t: Page | Locator): t is Page => typeof (t as Page).goto === 'function';
@@ -45,6 +47,7 @@ export async function waitHydrated(target: Page | Locator, timeout = 60_000): Pr
       message: 'the element is hydrated by React',
     })
     .toBe(true);
+  if (isPage(target)) await expect(loc, 'the form has opened').toHaveJSProperty('disabled', false, { timeout });
 }
 
 /** The enrichment form's Submit button, in any of its states. */

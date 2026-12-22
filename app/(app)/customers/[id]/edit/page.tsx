@@ -6,6 +6,7 @@ import { Role } from '@prisma/client';
 import { isFieldLocked } from '@/lib/permissions';
 import { loadScope, filterBranchesByScope, canEditCustomer } from '@/lib/access';
 import { PageHeader } from '@/components/nmwc/PageHeader';
+import { OldWorkRemoved } from '@/components/nmwc/OldWorkRemoved';
 import { PaymentTermsPill } from '@/components/nmwc/PaymentTermsPill';
 import { StatusBadge } from '@/components/nmwc/StatusBadge';
 import { EnrichmentForm } from './EnrichmentForm';
@@ -213,6 +214,7 @@ export default async function EditCustomerPage({
         }
       />
 
+      <OldWorkRemoved userId={session.user.id}>
       {routeOff && (
         <div className="mx-4 mt-4 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200 sm:mx-6">
           {ROUTE_INACTIVE_MESSAGE} You can save a draft, but you cannot add or remove photos or
@@ -303,6 +305,7 @@ export default async function EditCustomerPage({
         gate={salesmanSubmitGate()}
         returned={returned && returnedId ? { id: returnedId, prefill: returned.state } : undefined}
       />
+      </OldWorkRemoved>
     </main>
   );
 }

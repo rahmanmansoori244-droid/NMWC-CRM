@@ -49,7 +49,6 @@ import {
   draftAgeText,
   onRequestClosed,
   onSignOut,
-  sweepExpiredDeviceDrafts,
 } from '@/lib/device-drafts';
 import { surfaceUnrenderedErrors } from '@/lib/form-errors';
 import {
@@ -284,7 +283,6 @@ export function RenewPapersForm({
       );
     }
     setElsewhere(opened.elsewhere);
-    sweepExpiredDeviceDrafts(sessionUserId);
     setHydrated(true);
     // Once, on mount (the ref above).
     // eslint-disable-next-line react-hooks/exhaustive-deps

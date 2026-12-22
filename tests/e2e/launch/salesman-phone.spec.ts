@@ -17,6 +17,8 @@
  *   + critic: the visit-day job from the no-day list (wave 2, decision 4), a route switched off mid-week (P2)
  *   + code review 2026-11-10, findings 4 and 5: a reload mid-form loses nothing (new customer, signed
  *     application), leaving asks first, an old unsent change on the edit form is named and can be discarded
+ *   + the older forms, 2026-12-22: no tap is taken before the form has read the phone, old unsent work of another
+ *     customer is named by the next form he opens, "New customer" beside a request in review opens blank (800 px)
  *
  * Fixed in wave 1 and asserted as fixed (no test.fail): the Today header in Oman
  * time, the Needs-correction tile and Work link to /rejected, 'Sent to a Manager'
@@ -93,6 +95,7 @@ import {
   dropDraftBuckets,
   fillCreateForm,
   generalTrade,
+  holdScripts,
   jpegSize,
   landsOn,
   layoutDiagnosis,
@@ -143,9 +146,9 @@ async function expectOneSet(editId: string, userIds: string[]): Promise<void> {
     .toEqual([...userIds].sort());
 }
 
-/** The enrich form of a customer, hydrated. Returns its Submit button. */
-async function openEnrich(page: Page, customerId: string): Promise<Locator> {
-  await page.goto(`/customers/${customerId}/edit`);
+/** The enrich form of a customer, hydrated. Returns its Submit button. `query`: '?returned=<id>' for a change sent back. */
+async function openEnrich(page: Page, customerId: string, query = ''): Promise<Locator> {
+  await page.goto(`/customers/${customerId}/edit${query}`);
   await settled(page);
   const submit = page.getByRole('button', { name: SUBMIT, exact: true });
   await expect(submit).toBeVisible();
@@ -2411,5 +2414,135 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     await expect(page.getByText('Restored a local draft from your last visit.', { exact: true })).toHaveCount(0);
     expect(await deviceCopy(page, key)).toBeNull();
     expect(await db.customerEdit.count({ where: { customerId: customer.id } }), 'nothing was sent').toBe(0);
+  });
+
+  // The older forms, 2026-12-22. The page comes from the server with what was refused, and
+  // Submit stood open over it until the form had read the phone: a quick tap sent the
+  // refused change again, and its success deleted the correction.
+  test('enrich, sent back: until the form has read the phone, Submit is shut over what was refused and a tap sends nothing; then his correction is back, and that is what goes, once', async ({ browser }) => {
+    notRunHere(FULL_GATE, CORE_ONLY);
+    const { user, customer } = await addFieldSalesman(world, 'N7');
+    await resetLimits({ users: [user] });
+    const refused = world.name('Majid The Driver');
+    const { id: sentBack } = await seedUpdateEdit(world, {
+      customer: customer.key,
+      submitter: user.key,
+      patch: { customer: { contactPerson: refused } },
+      state: 'NEEDS_CORRECTION',
+      decision: { by: 'M1', reason: world.name('That is the driver: ask for the owner') },
+    });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const posts = countRequests(page, '/api/forms/customer-edit');
+    const key = `nmwc:draft:${user.id}:${customer.id}`;
+    const query = `?returned=${sentBack}`;
+    const contactBox = page.getByLabel('Contact person *', { exact: true });
+
+    // Only opened, it leaves no copy: what he had sent is filled in every time.
+    const submit = await openEnrich(page, customer.id, query);
+    await expect(contactBox).toHaveValue(refused);
+    await page.waitForTimeout(1_200);
+    expect(await deviceCopy(page, key), 'no copy of a change he only opened').toBeNull();
+
+    // He corrects the contact, the phone keeps it, and he goes to Today.
+    const corrected = world.name('Nabil Al Zadjali');
+    await contactBox.fill(corrected);
+    await expect.poll(async () => (await deviceCopy(page, key))?.contactPerson).toBe(corrected);
+    await page.goto('/today');
+    await settled(page);
+
+    // Opened again on a weak link: the page is on the screen, its scripts are still on their way.
+    const letScriptsGo = await holdScripts(page);
+    await page.goto(`/customers/${customer.id}/edit${query}`, { waitUntil: 'commit' });
+    await expect(contactBox, 'as the server has it').toHaveValue(refused, { timeout: 60_000 });
+    await expect(submit, 'shut until the form has read the phone').toBeDisabled();
+    await expect.poll(() => hitTest(page, submit), { message: 'the tap lands on Submit' }).toBe(true);
+    await submit.tap({ force: true });
+    await page.waitForTimeout(1_000);
+    expect(posts.count, 'the tap sent nothing').toBe(0);
+    expect((await deviceCopy(page, key))?.contactPerson, 'and took nothing off the phone').toBe(corrected);
+
+    // The form opens with his correction in it, and says so.
+    letScriptsGo();
+    await expect(page.getByText('Restored a local draft from your last visit.', { exact: true })).toBeVisible();
+    await expect(contactBox).toHaveValue(corrected);
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}$`), { timeout: 45_000 });
+    const sent = await db.customerEdit.findMany({
+      where: { customerId: customer.id, id: { not: sentBack } },
+      select: { state: true, fieldChanges: true },
+    });
+    expect(sent.map((e) => e.state), 'one new request, not two').toEqual(['SUBMITTED']);
+    expect(sent[0]!.fieldChanges, 'with the corrected contact').toMatchObject([{ field: 'customer.contactPerson', after: corrected }]);
+    expect(posts.count).toBe(1);
+  });
+
+  // The older forms, 2026-12-22. Each form deleted, as it opened, his copies of OTHER
+  // customers that were past seven days, and said nothing.
+  test('enrich: a note left for eight days is named, with its customer, by the next one he opens; it has left the phone, it was never sent, and it is said once', async ({ browser }) => {
+    const { user, route, customer } = await addFieldSalesman(world, 'N8');
+    const next = await world.addCustomer({
+      key: 'CUN8B',
+      phone: true,
+      contact: 'Talib Al Hinai',
+      branches: [{ key: 'S', route: route.key }],
+    });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const key = `nmwc:draft:${user.id}:${customer.id}`;
+    await openEnrich(page, customer.id);
+    const notes = world.name('Closed at noon on Fridays');
+    await page.getByLabel('Notes', { exact: true }).fill(notes);
+    await expect.poll(async () => (await deviceCopy(page, key))?.notes).toBe(notes);
+    await page.goto('/today');
+    await settled(page);
+    await ageDeviceCopy(page, key, 8 * DAY_MS);
+
+    await openEnrich(page, next.id);
+    const removed = page.getByRole('status').filter({ hasText: 'Removed from this phone' });
+    await expect(removed, 'where he sees it: on the first screen').toBeInViewport();
+    await expect(removed).toContainText('Work is kept on this phone for 7 days. This was older, so it was removed:');
+    await expect(removed.getByRole('listitem')).toHaveText([`“${customer.legalName}”: Notes (last changed 8 days ago)`]);
+    await expect(removed).toContainText(
+      'Enter again what you still need. If you had sent it and saw no answer, look in Work and in Customers first.'
+    );
+    expect(await deviceCopy(page, key), 'the note left the phone').toBeNull();
+
+    // Opened again, the form has nothing to say.
+    await expect(await openEnrich(page, next.id), 'the form has opened').toBeEnabled();
+    await expect(removed).toHaveCount(0);
+    expect(await db.customerEdit.count({ where: { customerId: { in: [customer.id, next.id] } } }), 'nothing was sent').toBe(0);
+  });
+
+  // The older forms, 2026-12-22. Only the search part of the address changes on this tap, so
+  // Next kept the form that was there: the last request's boxes stayed in it. And one that is
+  // shut until it has read the phone, which it does once, could stay shut for good.
+  test('new customer: from a request in review, "New customer" in the side menu opens a blank form, and he can type in it (800 px)', async ({ browser }) => {
+    const { user } = await addFieldSalesman(world, 'N9');
+    const wide = { viewport: { width: 800, height: 1000 } };
+    const page = await (await contextAs(browser, user, { device: 'desktop', extra: wide })).newPage();
+    const net = trackRequests(page);
+    await page.goto('/today');
+    const inReview = world.name('Al Reef In Review');
+    const id = await seedCreateRequest(page, world, { legalName: inReview, state: 'SUBMITTED' });
+
+    await page.goto(`/customers/new?edit=${id}`);
+    await settled(page);
+    await expect(page.getByText(/^This request is in review — current step:/)).toBeVisible();
+    const nameBox = page.getByLabel('Legal name *', { exact: true });
+    await expect(nameBox).toHaveValue(inReview);
+    await expect(nameBox).toBeDisabled();
+
+    const sidebar = page.getByRole('navigation').filter({ has: page.getByRole('link', { name: 'Work items', exact: true }) });
+    await sidebar.getByRole('link', { name: 'New customer', exact: true }).click();
+    await landsOn(page, net, /\/customers\/new$/, 'New customer in the side menu');
+    await expect(page.getByRole('heading', { level: 1, name: 'New customer', exact: true })).toBeVisible();
+    await expect(nameBox, 'nothing of the request in review').toHaveValue('');
+    await expect(nameBox, 'open').toBeEnabled();
+    const name = world.name('Al Reef Next Door');
+    await nameBox.fill(name);
+    await expect(nameBox).toHaveValue(name);
+    // On the phone as a new customer, not as something added to the request he came from.
+    await expect.poll(async () => (await deviceCopy(page, `nmwc:create:${user.id}:new`))?.legalName).toBe(name);
+    expect(await db.customerEdit.count({ where: { submittedById: user.id, process: 'CREATE' } }), 'nothing was sent').toBe(1);
   });
 });

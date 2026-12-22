@@ -75,7 +75,10 @@ export function pngFile(name = 'photo'): PickedFile {
   return { name: `${name}.png`, mimeType: 'image/png', buffer: uniquePng() };
 }
 
-/** Picks a file in a slot, as the camera would hand it over. */
+/**
+ * Picks a file in a slot, as the camera would hand it over. It does not wait for the form to
+ * open, as a click does: on one with work kept on the phone, expect a control to be enabled first.
+ */
 export async function pickFile(slot: Locator, file: PickedFile): Promise<void> {
   await slot.locator('input[type="file"]').setInputFiles(file);
 }
@@ -235,6 +238,27 @@ export async function delayDocument(page: Page, path: string, ms: number): Promi
       await route.continue();
     }
   );
+}
+
+/**
+ * Holds the page's scripts from now on, as a weak link does: what the server drew is on
+ * the screen, and nothing of it works yet. Open the page with `waitUntil: 'commit'`, for
+ * its load event waits for them too. The answer lets them go. Only the .js files: the
+ * build keeps the stylesheets in the same folder. Never un-routed while one is held
+ * (README): Chromium would send it on.
+ */
+export async function holdScripts(page: Page): Promise<() => void> {
+  let letGo!: () => void;
+  const released = new Promise<void>((r) => (letGo = r));
+  await page.route(
+    (url) => url.pathname.startsWith('/_next/static/') && url.pathname.endsWith('.js'),
+    async (route) => {
+      await released;
+      // The page may have gone meanwhile, and its scripts with it.
+      await route.continue().catch(() => undefined);
+    }
+  );
+  return letGo;
 }
 
 /**

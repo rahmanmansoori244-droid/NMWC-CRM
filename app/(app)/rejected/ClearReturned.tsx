@@ -16,6 +16,9 @@
  * (lib/paper-copies.ts), which the question says too. `form`: the empty form, where this
  * page has it; he goes on there with them.
  *
+ * Without `paper`, a customer change: a correction of it that he began on this phone goes
+ * too (lib/device-drafts.ts clearCorrectionOf), and the question says so.
+ *
  * Its own component, as the edit form never imports a server action
  * (tests/unit/submit-wiring-guard.test.ts). A lost answer is retried by tapping
  * again: one already cleared answers ok.
@@ -23,7 +26,7 @@
 import { useEffect, useState, useTransition } from 'react';
 import { clearReturnedEditAction } from '@/services/edits';
 import { ConfirmModal } from '@/components/nmwc/ConfirmModal';
-import { announceRequestClosed } from '@/lib/device-drafts';
+import { announceRequestClosed, clearCorrectionOf } from '@/lib/device-drafts';
 import { leaveHeldBy, onLeaveHoldChange } from '@/lib/leave-guard';
 import { hardReplace } from '@/lib/navigate';
 import { clearPaperCopy, otherPhotosStay, type ClearedPapers } from '@/lib/paper-copies';
@@ -76,7 +79,8 @@ export function ClearReturned({
           return;
         }
         if (paper) clearPaperCopy(editId, paper);
-        // The form beside it, where there is one (renew-papers), writes nothing of it back.
+        else clearCorrectionOf(editId);
+        // The form beside it, where there is one, writes nothing of it back.
         announceRequestClosed(editId);
         // A document load: Today, Work and this list must not come from the router cache.
         hardReplace(othersStay && form ? form : then);
@@ -118,7 +122,7 @@ export function ClearReturned({
               } Do this when nothing needs sending again, for example when ${
                 several ? 'the papers on file are' : 'the paper on file is'
               } still good. The customer is not changed, and the request stays on record as sent back.`
-            : 'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. The request stays on record as sent back.'
+            : 'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. A correction you started on this phone is removed. The request stays on record as sent back.'
         }
         confirmLabel="Clear it"
         onConfirm={clear}

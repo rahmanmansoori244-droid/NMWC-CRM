@@ -19,6 +19,7 @@
  * one for every customer merely opened, so Sign out counted "unsent forms" that
  * held nothing. A copy is now kept for DEVICE_DRAFT_MAX_AGE_DAYS from the last
  * time its content changed, and the count is of copies that hold unsent work.
+ * Past that time it is deleted, and he is told what it was (lib/old-work.ts).
  *
  * Every storage call is guarded: a browser that refuses storage has nothing
  * stored, and must still be able to sign out.
@@ -89,21 +90,25 @@ export function paperPagesDraftKey(
 
 /** The key of a list of renewed papers, up to the customer: his form of them can keep two. */
 const PAPER_LIST = /^(nmwc:create:[^:]+:papers:[^:]+):/;
+export const isPaperList = (key: string): boolean => PAPER_LIST.test(key);
 
-function ownKeys(userId: string): string[] {
-  if (!userId) return [];
-  const mine = DEVICE_DRAFT_PREFIXES.map((p) => `${p}${userId}:`);
+function keysUnder(prefixes: readonly string[]): string[] {
   const keys: string[] = [];
   try {
     const store = window.localStorage;
     for (let i = 0; i < store.length; i += 1) {
       const k = store.key(i);
-      if (k && mine.some((p) => k.startsWith(p))) keys.push(k);
+      if (k && prefixes.some((p) => k.startsWith(p))) keys.push(k);
     }
   } catch {
     return [];
   }
   return keys;
+}
+
+/** The keys of this user's copies, of every form. */
+export function ownKeys(userId: string): string[] {
+  return userId ? keysUnder(DEVICE_DRAFT_PREFIXES.map((p) => `${p}${userId}:`)) : [];
 }
 
 /**
@@ -152,30 +157,20 @@ export function clearDeviceDrafts(userId: string): number {
 }
 
 /**
- * Deletes this user's copies that are past their keep time; returns how many
- * went. Run when a form opens, after it has dealt with its own copy (which it
- * tells him about): names, phones and addresses of work abandoned on other
- * customers do not stay on the phone for good. Another user's are left alone.
- *
- * And so are his lists of renewed papers. They hold photo ids and no name, and the form
- * of their customer deletes them and tells him (lib/paper-copies.ts). Deleted here, they
- * went without a word whenever he opened any other form first (third review, 2026-12-20).
+ * He cleared a customer change that was sent back ("Nothing to send again", rejected/
+ * ClearReturned.tsx): the correction he had begun on this phone goes with it. Left here, it
+ * would be told to him a week later as old work, although he gave it up. By the request
+ * alone: on Needs correction neither the customer nor the user of the copy is known.
  */
-export function sweepExpiredDeviceDrafts(userId: string, now: number = Date.now()): number {
-  let removed = 0;
-  for (const k of ownKeys(userId)) {
-    if (PAPER_LIST.test(k)) continue;
+export function clearCorrectionOf(returnedId: string): void {
+  for (const k of keysUnder(['nmwc:draft:'])) {
     try {
-      const d: unknown = JSON.parse(window.localStorage.getItem(k) ?? '');
-      if (!d || typeof d !== 'object') continue;
-      if (!deviceDraftExpired((d as { savedAt?: unknown }).savedAt, now)) continue;
-      window.localStorage.removeItem(k);
-      removed += 1;
+      const d = JSON.parse(window.localStorage.getItem(k) ?? '') as { returnedId?: unknown } | null;
+      if (d?.returnedId === returnedId) window.localStorage.removeItem(k);
     } catch {
-      /* An unreadable copy has no age to judge: left for Sign out. */
+      /* One that cannot be read is not known to be this one's. */
     }
   }
-  return removed;
 }
 
 /**

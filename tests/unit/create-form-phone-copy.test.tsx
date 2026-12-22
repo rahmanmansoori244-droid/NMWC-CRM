@@ -93,6 +93,7 @@ import {
 } from '@/lib/device-drafts';
 import { LEAVE_FORM_LOST_QUESTION, LEAVE_FORM_QUESTION, NO_PULL_REFRESH_CLASS } from '@/lib/leave-guard';
 import { UNCONFIRMED_MESSAGE } from '@/lib/submission';
+import * as photoQueue from '@/components/nmwc/photo-queue';
 
 const NOW = new Date('2026-11-10T08:00:00.000Z').getTime();
 const MINUTE = 60_000;
@@ -637,6 +638,10 @@ describe('4(b): after Save draft the form goes on keeping what is added', () => 
     replies.push(() => new Promise<Response>((resolve) => (reply = resolve)));
     saveDraft();
     await settleUntil(() => sent.length === 1);
+    // Open to his thumb too (toBeEnabled sees a fieldset that is not): the form is shut only
+    // until what the phone kept is in it.
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+    expect(box('Notes')).toBeEnabled();
     type('Notes', 'Typed while saving'); // arms the half-second write
     await act(async () => {
       reply(await saved('d7')());
@@ -1064,6 +1069,97 @@ describe('4(e): the copy is cleared on a submit, a withdraw and Sign out — and
     renderSaved(draftOnFile({ state: 'SUBMITTED', pendingRole: 'Signed application' }), { signedFormOpen: true });
     expect(createKeys()).toEqual([signedKey]);
   });
+
+  describe('a request that cannot be changed any more says what it takes off the phone', () => {
+    const REMOVED = 'What you had added to this request on this phone was removed: it cannot be changed here any more.';
+    /** He adds a photo to his draft and leaves: the phone keeps it. Then the request opens as `initial`. */
+    const addThenOpen = (initial: CreateFormInitial, props: { startedOnOtherRoute?: boolean } = {}) => {
+      const draft = renderSaved();
+      take(slots('SIGNBOARD')[0]!, 'att-sign');
+      draft.unmount();
+      expect(createKeys()).toEqual([keyOf('d7')]);
+      return { open: () => render(<CreateCustomerForm channels={channels} initial={initial} sessionUserId="u1" {...props} />) };
+    };
+
+    it.each([
+      ['in review: he had sent it from his other phone', { state: 'SUBMITTED', version: 'sent-from-the-other-phone' }, {}],
+      ['withdrawn', { state: 'REJECTED' }, {}],
+      ['on a route he has left', { state: 'NEEDS_CORRECTION' }, { startedOnOtherRoute: true }],
+    ] as const)('%s', (_why, over, props) => {
+      addThenOpen(draftOnFile(over), props).open();
+      expect(screen.getByText(REMOVED)).toBeTruthy();
+      expect(createKeys()).toEqual([]);
+    });
+
+    it('however old it is, and only here: the page above has nothing left to tell', () => {
+      const { open } = addThenOpen(draftOnFile({ state: 'SUBMITTED' }));
+      age(9 * DAY, keyOf('d7'));
+      open();
+      expect(screen.getByText(REMOVED)).toBeTruthy();
+      expect(screen.queryByText(/kept on the phone for 7 days/)).toBeNull();
+      expect(createKeys()).toEqual([]);
+    });
+
+    it('nothing is said when his own Submit had arrived with it, though the answer never came', async () => {
+      const complete = draftOnFile({ branches: [{ ...draftOnFile().branches[0]!, signboardPhotoAttachmentId: 'att-sign' }] });
+      const draft = renderSaved(complete);
+      type('Primary phone *', '9988 7766');
+      take(slots('FREE')[0]!, 'att-extra');
+      replies.push(noAnswer);
+      fireEvent.click(screen.getByRole('button', { name: 'Submit for approval ▶' }));
+      await settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
+      draft.unmount();
+      expect(createKeys()).toEqual([keyOf('d7')]);
+      // The server writes the phone its own way: compared with the page, the copy would differ.
+      renderSaved({
+        ...complete,
+        state: 'SUBMITTED',
+        version: sent[0]!.body.submissionId as string,
+        customer: { ...complete.customer, primaryPhone: '+96899887766' },
+        branches: [{ ...complete.branches[0]!, extraPhotoAttachmentIds: ['att-extra'] }],
+      });
+      expect(screen.queryByText(REMOVED)).toBeNull();
+      expect(createKeys()).toEqual([]);
+    });
+
+    it('nor of a copy that holds what the page shows, of one that cannot be read, or of none', () => {
+      const { open } = addThenOpen(
+        draftOnFile({ state: 'SUBMITTED', branches: [{ ...draftOnFile().branches[0]!, signboardPhotoAttachmentId: 'att-sign' }] })
+      );
+      const saysNothing = () => {
+        const view = open();
+        expect(screen.queryByText(REMOVED)).toBeNull();
+        expect(createKeys()).toEqual([]);
+        view.unmount();
+      };
+      saysNothing();
+      for (const unreadable of ['{oops', JSON.stringify({ savedAt: NOW })]) {
+        window.localStorage.setItem(keyOf('d7'), unreadable);
+        saysNothing();
+      }
+      saysNothing();
+    });
+  });
+
+  it('a request in review is open for what he can still do there: "Try again" of a photo that did not load', async () => {
+    renderSaved(draftOnFile({ state: 'SUBMITTED', pendingRole: 'Supervisor' }));
+    const starts = vi.fn();
+    const photo = photoQueue.register(starts, () => {});
+    try {
+      act(() => photoQueue.request(photo));
+      for (let i = 0; i < photoQueue.MAX_FAILURES; i += 1) {
+        act(() => photoQueue.done(photo, false));
+        await tick(photoQueue.PACE_MAX_MS);
+      }
+      const before = starts.mock.calls.length;
+      const again = screen.getByRole('button', { name: 'Try again' });
+      expect(again).toBeEnabled();
+      act(() => again.click()); // not fireEvent, which goes through a disabled fieldset
+      expect(starts.mock.calls.length).toBe(before + 1);
+    } finally {
+      photoQueue.resetPhotoQueueForTests();
+    }
+  });
 });
 
 describe('5(c) for this form: a copy is kept seven days from its last change', () => {
@@ -1074,19 +1170,70 @@ describe('5(c) for this form: a copy is kept seven days from its last change', (
     view.unmount();
   };
 
-  it('an eight-day-old copy is removed, and said; the form opens blank', () => {
+  const OLD = 'An unsent copy of this form saved on this phone 8 days ago was removed: unsent work is kept on the phone for 7 days.';
+
+  it('an eight-day-old copy is removed, and said with the customer it was; the form opens blank', () => {
     leave();
     age(8 * DAY);
     renderNew();
     expect(box('Legal name *')).toHaveValue('');
     expect(shows('SHOP')).toEqual(['empty']);
     expect(restoredBanner()).toBeNull();
-    expect(
-      screen.getByText(
-        'An unsent copy of this form saved on this phone 8 days ago was removed: unsent work is kept on the phone for 7 days.'
-      )
-    ).toBeTruthy();
+    expect(screen.getByText(`${OLD} It was “Blue Sea Cafe”, with 1 photo.`)).toBeTruthy();
     expect(createKeys()).toEqual([]);
+  });
+
+  it.each([
+    [
+      'its GPS point and photos',
+      () => {
+        type('Legal name *', 'Blue Sea Cafe');
+        capture(0, { lat: 23.5881, lng: 58.3829, accuracy: 9 });
+        take(slots('SHOP')[0]!, 'att-shop');
+        take(slots('SIGNBOARD')[0]!, 'att-sign');
+      },
+      ' It was “Blue Sea Cafe”, with 1 GPS point and 2 photos.',
+    ],
+    ['its name alone', () => type('Legal name *', 'Blue Sea Cafe'), ' It was “Blue Sea Cafe”.'],
+    ['two photos and no name', () => ['CR', 'SHOP'].forEach((kind) => take(slots(kind)[0]!, `att-${kind}`)), ' It had no name yet, with 2 photos.'],
+    // Nothing in it says which shop it was: only that there was one.
+    ['a note and no more', () => type('Notes', 'Closed Fridays'), ''],
+  ])('what the line says of it: %s', (_what, fill, says) => {
+    const view = renderNew();
+    fill();
+    view.unmount();
+    age(8 * DAY);
+    renderNew();
+    expect(screen.getByText(`${OLD}${says}`)).toBeTruthy();
+  });
+
+  // It is not asked about any more (the check is for a copy that comes back), and it may have
+  // arrived: entered again, the customer would be there twice.
+  it('an old one whose send got no answer: he is told to look first', async () => {
+    const LOOK = ' Its last send got no answer and may have arrived: look in Work and in Customers before you enter it again.';
+    const view = renderNew();
+    type('Legal name *', 'Blue Sea Cafe');
+    replies.push(noAnswer);
+    saveDraft();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
+    view.unmount();
+    age(8 * DAY);
+    const again = renderNew();
+    expect(screen.getByText(`${OLD} It was “Blue Sea Cafe”.${LOOK}`)).toBeTruthy();
+    expect(sent).toHaveLength(1);
+    again.unmount();
+
+    // Also when he had emptied the boxes since.
+    const empty = renderNew();
+    type('Legal name *', 'Blue Sea Cafe');
+    replies.push(noAnswer);
+    saveDraft();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
+    type('Legal name *', '');
+    empty.unmount();
+    age(8 * DAY);
+    renderNew();
+    expect(screen.getByText(`${OLD}${LOOK}`)).toBeTruthy();
   });
 
   it('six days: restored. Opening it does not make it younger; a change to it does', async () => {

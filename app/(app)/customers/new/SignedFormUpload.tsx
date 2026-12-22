@@ -97,7 +97,8 @@ export function SignedFormUpload({
   const idsKey = pages.ids.join(',');
   // Unsent work: a page added, retaken or taken off since the page loaded.
   const differs = idsKey !== keptKey;
-  // Nothing is written before the restore has run and its pages are in.
+  // Nothing is written or tapped before the restore has run and its pages are in:
+  // Send in that moment sent the refused pages again, and deleted the newer list.
   const [hydrated, setHydrated] = useState(false);
   const [restoredNote, setRestoredNote] = useState<string | null>(null);
   const [storageFailed, setStorageFailed] = useState(false);
@@ -128,13 +129,17 @@ export function SignedFormUpload({
     if (copy) {
       const age = draftAgeText(copy.savedAt);
       const content = copy.ids.join(',');
+      const added = copy.ids.filter((id) => !keptPageIds.includes(id)).length;
       if (content === keptKey) {
         // Nothing the page does not already show.
         drop();
       } else if (deviceDraftExpired(copy.savedAt)) {
         drop();
+        const why = `unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days`;
         setRestoredNote(
-          `Pages added on this phone ${age ?? 'earlier'} were removed: unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days. Take them again.`
+          added > 0
+            ? `Pages added on this phone ${age ?? 'earlier'} were removed: ${why}. Take them again.`
+            : `What you changed in these pages on this phone ${age ?? 'earlier'} was removed: ${why}. Check the pages before you send.`
         );
       } else if (copy.token !== decisionToken) {
         // Another visit of the step: sent back since, or its documents changed.
@@ -144,7 +149,6 @@ export function SignedFormUpload({
           'The pages you had added on this phone were not restored, because this request changed since. Take them again.'
         );
       } else {
-        const added = copy.ids.filter((id) => !keptPageIds.includes(id)).length;
         // A fresh empty slot, as after any page that came in.
         setPages({ ids: copy.ids, emptySlot: 1 });
         if (typeof copy.savedAt === 'number' && Number.isFinite(copy.savedAt)) {
@@ -287,6 +291,8 @@ export function SignedFormUpload({
         </p>
       )}
 
+      {/* Not through `locked`: that takes the empty slot off the page, and it would jump. */}
+      <fieldset disabled={!hydrated} className="m-0 min-w-0 border-0 p-0">
       <div className="mt-3">
         <p className="mb-1 text-sm font-medium text-slate-700">
           Pages of the signed application * (up to {MAX_SIGNED_FORM_PAGES})
@@ -348,6 +354,7 @@ export function SignedFormUpload({
       >
         {sent ? 'Sent — loading…' : pending ? 'Sending…' : uploading > 0 ? 'Uploading…' : 'Send signed application'}
       </button>
+      </fieldset>
       <p className="mt-1 text-xs text-slate-500">It then goes to the Finance Manager.</p>
     </section>
   );

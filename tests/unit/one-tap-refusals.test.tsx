@@ -60,6 +60,39 @@ describe('a refused one-tap decision is read out', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('This request is no longer waiting on you.');
   });
 
+  // On Needs correction, where neither the customer nor the user of the phone's copy is known.
+  it('a customer change: the question names the correction on the phone, which goes once the server has cleared it', async () => {
+    window.localStorage.clear();
+    const correction = 'nmwc:draft:u1:c1';
+    const other = 'nmwc:draft:u1:c2';
+    window.localStorage.setItem(correction, JSON.stringify({ returnedId: 'e1', notes: 'x', savedAt: Date.now() }));
+    window.localStorage.setItem(other, JSON.stringify({ returnedId: 'e2', notes: 'x', savedAt: Date.now() }));
+    const clearIt = async () => {
+      // An answer shows a moment before the button leaves "Clearing…": wait for it.
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Nothing to send again — clear this' }, { timeout: 10_000 })
+      );
+      expect(screen.getByRole('dialog').querySelector('p')!.textContent).toBe(
+        'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. A correction you started on this phone is removed. The request stays on record as sent back.'
+      );
+      confirm();
+    };
+    render(<ClearReturned editId="e1" then="/rejected" />);
+    // Refused, or no answer: it may still wait for him, so his correction stays.
+    h.clear.mockResolvedValueOnce({ ok: false, code: 'EDIT_LOCKED', message: 'This request was not sent back to you.' });
+    await clearIt();
+    await screen.findByText('This request was not sent back to you.');
+    h.clear.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await clearIt();
+    await screen.findByText(/^No answer — we cannot tell if it was cleared/);
+    expect(Object.keys(window.localStorage).sort()).toEqual([correction, other]);
+    h.clear.mockResolvedValueOnce({ ok: true, data: { editId: 'e1' } });
+    await clearIt();
+    await waitFor(() => expect(hardReplace).toHaveBeenCalledWith('/rejected'));
+    expect(Object.keys(window.localStorage)).toEqual([other]);
+    window.localStorage.clear();
+  });
+
   // A renewed credit paper is cleared beside the form that corrects it, which keeps a
   // list of its pages on the phone until this says the request is closed.
   const paper = { userId: 'u1', customerId: 'c1', papers: ['TAX_CARD'] as const, pages: ['t1'] };

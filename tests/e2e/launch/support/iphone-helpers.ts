@@ -595,7 +595,8 @@ export async function deviceCopies(page: Page): Promise<Record<string, string>> 
 /**
  * components/nmwc/SignOutButton.tsx signOutDraftsQuestion, copied: that module
  * is a 'use client' component importing a server action, which the Playwright
- * runner should not load.
+ * runner should not load. For a phone with no work older than seven days: the
+ * app's own question names that work too.
  */
 export function signOutDraftsQuestion(n: number): string {
   const [what, it] = n === 1 ? ['1 unsent form is', 'it'] : [`${n} unsent forms are`, 'them'];

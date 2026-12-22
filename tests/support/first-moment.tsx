@@ -1,0 +1,80 @@
+/**
+ * The first moment of a form: the server's page of it is on the screen, React has begun to
+ * listen, and what the phone kept is not in the boxes yet. A tap then sent the old values.
+ *
+ * As in the app, the form stands inside a loading boundary: React draws what an effect puts
+ * back there last of all, and a tap lands in between. So these use real timers and wait for
+ * nothing of React (no act), and a tap is the button's own click(): fireEvent goes through a
+ * disabled fieldset, and a test that uses it passes with a form that is never shut. With the
+ * real photo slots and a photo on file the photo queue draws the boxes early, and the test
+ * passes the same way: mock the slot.
+ */
+import { expect } from 'vitest';
+import { Suspense, useEffect, type ReactElement } from 'react';
+import { hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import { waitFor, within } from '@testing-library/react';
+
+const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+
+/** Keeps the phone busy between the moment a form has read what it kept and the drawing of it. */
+function Busy({ ms }: { ms: number }) {
+  useEffect(() => {
+    const until = performance.now() + ms;
+    while (performance.now() < until);
+  }, [ms]);
+  return null;
+}
+
+export type FirstMoment = {
+  page: HTMLElement;
+  /** The button of that name, as the server drew it. */
+  button: HTMLButtonElement;
+  /** The fieldset that holds it, for its lock. */
+  fieldset: HTMLFieldSetElement | null;
+  /** React starts on the page. With `busy`, drawing what was restored takes so many ms longer. */
+  start: () => void;
+  /** Waits until the button can be tapped. */
+  opened: () => Promise<void>;
+};
+
+/** Draws `form` as the server does, tells the story `told`, and takes the page away again. */
+export async function inTheFirstMoment(
+  form: ReactElement,
+  name: RegExp,
+  told: (at: FirstMoment) => Promise<void>,
+  { busy = 0 }: { busy?: number } = {}
+): Promise<void> {
+  const tree = (
+    <Suspense fallback={<p>Loading…</p>}>
+      {form}
+      <Busy ms={busy} />
+    </Suspense>
+  );
+  const page = document.createElement('div');
+  page.innerHTML = renderToString(tree);
+  document.body.append(page);
+  const button = within(page).getByRole('button', { name }) as HTMLButtonElement;
+  let root: Root | undefined;
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    await told({
+      page,
+      button,
+      fieldset: button.closest('fieldset'),
+      start: () => {
+        root = hydrateRoot(page, tree);
+      },
+      opened: async () => {
+        await waitFor(() => expect(button).toBeEnabled(), { timeout: 10_000, interval: 5 });
+      },
+    });
+  } finally {
+    root?.unmount();
+    page.remove();
+    env.IS_REACT_ACT_ENVIRONMENT = true;
+  }
+}
+
+/** As soon after that as a thumb can be. */
+export const aMomentLater = () => new Promise<void>((r) => setTimeout(r, 0));

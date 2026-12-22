@@ -26,6 +26,7 @@ import { FormSection } from '@/components/nmwc/FormSection';
 import { GpsCaptureButton, type Gps } from '@/components/nmwc/GpsCaptureButton';
 import { GPS_MAX_ACCURACY_M, isGpsTooInaccurate } from '@/lib/gps-accuracy';
 import { StepperInput } from '@/components/nmwc/StepperInput';
+import { useOldWorkShown } from '@/components/nmwc/OldWorkRemoved';
 import { PhotoQueueStatus } from '@/components/nmwc/PhotoQueueStatus';
 import { createFormPhotoCount, photoModeFor } from '@/lib/photo-pacing';
 import { PhotoCaptureSlot } from '@/components/nmwc/PhotoCaptureSlot';
@@ -54,7 +55,6 @@ import {
   onRequestClosed,
   onSignOut,
   signedFormDraftKey,
-  sweepExpiredDeviceDrafts,
 } from '@/lib/device-drafts';
 import {
   comparableCreateForm,
@@ -66,6 +66,7 @@ import {
   type CreateDraftBranch,
   type CreateDraftForm,
 } from '@/lib/create-draft';
+import { whatItWas } from '@/lib/old-work';
 import {
   LEAVE_FORM_LOST_QUESTION,
   LEAVE_FORM_QUESTION,
@@ -624,9 +625,10 @@ export function CreateCustomerForm({
     [formNow]
   );
 
-  // Nothing is written before the restore below has run and its boxes are in
-  // (one render, with them): a write from the mount's blank boxes would delete
-  // the copy about to be put back.
+  // Nothing is written or tapped before the restore below has run and its boxes
+  // are in (one render, with them): a write from the mount's blank boxes would
+  // delete the copy about to be put back, and a tap on Submit sent the request as
+  // it was refused, which then deleted the newer copy.
   const [hydrated, setHydrated] = useState(false);
   const [storageFailed, setStorageFailed] = useState(false);
   const [banner, setBanner] = useState<RestoreBanner | null>(null);
@@ -653,6 +655,13 @@ export function CreateCustomerForm({
   // deleted its copy). A ref for resetTo, the state for the buttons.
   const [checkingSend, setCheckingSend] = useState(false);
   const checkingSendRef = useRef(false);
+  const lastSendCheckRef = useRef<(() => Promise<void>) | null>(null);
+  // The draft that the check found his last send saved as, when the page has just told him
+  // above this form what was removed from the phone (OldWorkRemoved). Opened at once, it took
+  // that message with it unread: he opens it himself. By a ref: the check is the first render's.
+  const oldWorkShownRef = useRef(false);
+  oldWorkShownRef.current = useOldWorkShown();
+  const [landedDraft, setLandedDraft] = useState<string | null>(null);
   // The copy as last written or restored, with its save time: its age runs
   // from the last change to it, not from the last visit.
   const stampRef = useRef<{ content: string; savedAt: number } | null>(null);
@@ -774,14 +783,21 @@ export function CreateCustomerForm({
         /* ignore */
       }
     };
-    // This form's own copy is in hand (and said, below); the expired copies of
-    // other forms do not stay on the phone for good.
-    sweepExpiredDeviceDrafts(sessionUserId);
+    const copy = parseCreateCopy(raw);
     if (readOnly) {
       // In review, withdrawn, or on a route he has left: nothing here can be
       // saved, so no copy of it is kept — nor of the signed-application pages
       // once that step is not the one it waits at.
       drop();
+      // Said when he loses something by it. Not when the version on file is a send
+      // of his own from this copy: what he had added went with it. By its id, as the
+      // server writes the phone number its own way and the two would always differ.
+      const arrivedSince = !!initial?.version && !!copy?.sent.includes(initial.version);
+      if (copy?.version === 2 && !arrivedSince && comparableCreateForm(copy.form) !== baselineRef.current) {
+        setInfo(
+          'What you had added to this request on this phone was removed: it cannot be changed here any more.'
+        );
+      }
       if (editId && !signedFormOpen) {
         try {
           window.localStorage.removeItem(signedFormDraftKey(sessionUserId, editId));
@@ -789,9 +805,10 @@ export function CreateCustomerForm({
           /* ignore */
         }
       }
+      // Read-only, and open all the same: "Try again" of a photo that did not load.
+      setHydrated(true);
       return;
     }
-    const copy = parseCreateCopy(raw);
     if (!copy) {
       setHydrated(true);
       return;
@@ -804,9 +821,11 @@ export function CreateCustomerForm({
 
     if (deviceDraftExpired(copy.savedAt)) {
       drop();
-      if (holds) {
+      // A never-saved one says which it was, and a send of it that may have arrived. Over a
+      // saved request the page names it.
+      if (holds || (!initial && copy.unanswered.length > 0)) {
         setInfo(
-          `An unsent copy of this form saved on this phone ${age ?? 'earlier'} was removed: unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days.`
+          `An unsent copy of this form saved on this phone ${age ?? 'earlier'} was removed: unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days.${initial ? '' : whatItWas(copy)}`
         );
       }
       setHydrated(true);
@@ -887,7 +906,7 @@ export function CreateCustomerForm({
       checkingSendRef.current = false;
       setCheckingSend(false);
     };
-    void (async () => {
+    lastSendCheckRef.current = async () => {
       let noAnswer = false;
       const checked: string[] = [];
       for (const id of [...unanswered].reverse()) {
@@ -930,7 +949,8 @@ export function CreateCustomerForm({
           // Nothing writes the never-saved copy back — not even an autosave already due.
           dropPhoneCopy();
           setArrived(true);
-          hardReplace(`/customers/new?edit=${r.receipt.editId}`);
+          if (oldWorkShownRef.current) setLandedDraft(r.receipt.editId);
+          else hardReplace(`/customers/new?edit=${r.receipt.editId}`);
           return;
         }
         dropPhoneCopy();
@@ -955,10 +975,15 @@ export function CreateCustomerForm({
       }
       // None landed: the form is all there is.
       setInfo(textOnly ? RESTORED_TEXT_ONLY : null);
-    })();
+    };
     // Once, on mount (the ref above): the props it reads are this mount's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // It asks once the restored boxes are drawn: answered before that, it took the blank
+  // form for what he had added since, and laid it over the draft that had landed.
+  useEffect(() => {
+    if (hydrated) void lastSendCheckRef.current?.();
+  }, [hydrated]);
 
   // Half a second after any change (and once the restore is in, and when a
   // saved draft gives the form its own key).
@@ -1264,6 +1289,27 @@ export function CreateCustomerForm({
   // A never-saved form waits for the check of its unanswered send (H2).
   const resetBusy = sending || uploading > 0 || (!editId && checkingSend);
 
+  if (landedDraft) {
+    // No boxes: nothing typed here would be kept.
+    return (
+      <div className="space-y-4 p-4 sm:p-6">
+        <p
+          role="status"
+          className="rounded-md bg-emerald-50 px-3 py-2 text-base font-medium text-emerald-700 ring-1 ring-emerald-200"
+        >
+          Your last send arrived after all: it is saved as a draft.
+        </p>
+        <button
+          type="button"
+          onClick={() => hardReplace(`/customers/new?edit=${landedDraft}`)}
+          className="min-h-11 rounded-md bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700"
+        >
+          Open the draft
+        </button>
+      </div>
+    );
+  }
+
   if (choosing && mustChoose) {
     const held = mustChoose.summary;
     const heldAge = draftAgeText(mustChoose.savedAt);
@@ -1344,7 +1390,8 @@ export function CreateCustomerForm({
   }
 
   return (
-    <div className="space-y-4 p-4 sm:p-6">
+    // Not while a save is on its way: what he types meanwhile is kept (nowSavedAs).
+    <fieldset disabled={!hydrated} className="m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6">
       {/* Launch fix (review): a sent-back request saved as a draft since is a
           DRAFT that still carries the reason (only a submit clears it), and the
           reason vanished after one Save draft. */}
@@ -2039,6 +2086,6 @@ export function CreateCustomerForm({
           )}
         </>
       )}
-    </div>
+    </fieldset>
   );
 }

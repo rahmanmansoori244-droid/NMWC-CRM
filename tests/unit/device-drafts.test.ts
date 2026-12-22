@@ -1,13 +1,15 @@
 /**
  * lib/device-drafts.ts — the form copies a phone keeps (code review 2026-11-10,
  * findings 4 and 5): how long one is kept, how its age reads, which ones Sign
- * out counts as unsent work, and the sweep of the ones past their keep time.
+ * out counts as unsent work, and the ones that go when he clears a request. The
+ * ones past their keep time: old-work.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEVICE_DRAFT_MAX_AGE_DAYS,
   DEVICE_DRAFT_PREFIXES,
   announceRequestClosed,
+  clearCorrectionOf,
   clearDeviceDrafts,
   countDeviceDrafts,
   createDraftKey,
@@ -16,7 +18,6 @@ import {
   onRequestClosed,
   paperPagesDraftKey,
   signedFormDraftKey,
-  sweepExpiredDeviceDrafts,
 } from '@/lib/device-drafts';
 import { emptyCreateBranch, emptyCreateForm, serializeCreateCopy } from '@/lib/create-draft';
 import { enrichmentBase } from '@/lib/enrichment-draft';
@@ -174,35 +175,34 @@ describe('Sign out counts only copies that hold unsent work', () => {
   });
 });
 
-describe('sweepExpiredDeviceDrafts', () => {
-  it('removes this user\'s copies past their keep time, of both forms, and nothing else', () => {
-    const old = NOW - 8 * DAY;
-    const keep: Record<string, string> = {
-      'nmwc:draft:u1:fresh': editCopy({ notes: 'x' }, NOW - 6 * DAY),
-      'nmwc:create:u1:edit-7': JSON.stringify({ legalName: 'Blue Sea Cafe', savedAt: NOW - HOUR }),
-      'nmwc:draft:u1:no-age': JSON.stringify({ notes: 'x' }),
+// "Nothing to send again" on a customer change that was sent back (rejected/ClearReturned.tsx).
+describe('the correction of a change he has cleared', () => {
+  it('leaves the phone, whichever customer it is of; every other copy stays', () => {
+    const his = 'nmwc:draft:u1:c1';
+    const stay: Record<string, string> = {
+      // Another sent-back change, a plain change, and what cannot be read.
+      'nmwc:draft:u1:c2': editCopy({ notes: 'x', returnedId: 'e2' }),
+      'nmwc:draft:u1:c3': editCopy({ notes: 'x' }),
       'nmwc:draft:u1:not-json': '{oops',
-      // Another user's old copy on a shared phone, and keys that are not form copies.
-      'nmwc:draft:u2:old': editCopy({ notes: 'x' }, old),
-      'nmwc:sidebar': JSON.stringify({ savedAt: old }),
-      // Photo ids, no name: the customer's own form deletes them and says so (lib/paper-copies.ts).
-      [paperPagesDraftKey('u1', 'c1', null)]: JSON.stringify({ papers: [], savedAt: old }),
+      'nmwc:draft:u1:nothing': 'null',
+      // Not an edit form's copy, whatever is in it.
+      [createDraftKey('u1', 'e1')]: JSON.stringify({ legalName: 'Blue Sea Cafe', returnedId: 'e1' }),
     };
-    for (const [k, v] of Object.entries(keep)) window.localStorage.setItem(k, v);
-    window.localStorage.setItem('nmwc:draft:u1:old', editCopy({ notes: 'x' }, old));
-    window.localStorage.setItem('nmwc:create:u1:new', JSON.stringify({ legalName: 'Old Cafe', savedAt: old }));
-
-    expect(sweepExpiredDeviceDrafts('u1')).toBe(2);
-    expect(Object.keys(window.localStorage).sort()).toEqual(Object.keys(keep).sort());
-    for (const [k, v] of Object.entries(keep)) expect(window.localStorage.getItem(k)).toBe(v);
-    expect(sweepExpiredDeviceDrafts('u1')).toBe(0);
+    for (const [k, v] of Object.entries(stay)) window.localStorage.setItem(k, v);
+    window.localStorage.setItem(his, editCopy({ notes: 'x', returnedId: 'e1' }));
+    clearCorrectionOf('e1');
+    expect({ ...window.localStorage }).toEqual(stay);
   });
 
-  it('a browser that refuses storage is left alone', () => {
-    vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
-      throw new Error('SecurityError');
-    });
-    expect(sweepExpiredDeviceDrafts('u1')).toBe(0);
+  it('a browser that refuses storage does not stop him', () => {
+    window.localStorage.setItem('nmwc:draft:u1:c1', editCopy({ notes: 'x', returnedId: 'e1' }));
+    for (const call of ['key', 'getItem', 'removeItem'] as const) {
+      const spy = vi.spyOn(Storage.prototype, call).mockImplementation(() => {
+        throw new Error('SecurityError');
+      });
+      expect(() => clearCorrectionOf('e1'), call).not.toThrow();
+      spy.mockRestore();
+    }
   });
 });
 

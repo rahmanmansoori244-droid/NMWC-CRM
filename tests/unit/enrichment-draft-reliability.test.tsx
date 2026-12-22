@@ -161,6 +161,8 @@ describe('OCT-02: the submitted snapshot stays fixed until its outcome', () => {
     }
     form();
     expect(screen.getByText(/could not read.*phone/i)).toBeTruthy();
+    // Nothing of his to wait for: the form is open.
+    expect(notes()).toBeEnabled();
     changeNotes('Received snapshot');
     await tick();
     expect(screen.getByText(/could not save.*phone/i)).toBeTruthy();
@@ -242,10 +244,11 @@ describe('OCT-04: explicit draft success means the phone copy is already durable
     expect(screen.getByText(/could not save.*phone/i)).toBeTruthy();
   });
 
-  it('handles blocked storage reads without crashing or claiming restoration', () => {
+  it('handles blocked storage reads without crashing or claiming restoration, and opens the form', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('Synthetic storage refusal', 'SecurityError'); });
     expect(() => form()).not.toThrow();
     expect(screen.getByText(/could not read.*phone/i)).toBeTruthy();
+    for (const control of [notes(), save(), submit(), screen.getByRole('button', { name: 'Recapture GPS' })]) expect(control).toBeEnabled();
   });
 });
 

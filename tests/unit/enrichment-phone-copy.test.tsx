@@ -31,6 +31,7 @@ vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({ PhotoCaptureSlot: () => <
 const nav = vi.hoisted(() => ({ hardReplace: vi.fn() }));
 vi.mock('@/lib/navigate', () => nav);
 
+import { OldWorkRemoved } from '@/components/nmwc/OldWorkRemoved';
 import { EnrichmentForm } from '@/app/(app)/customers/[id]/edit/EnrichmentForm';
 import { returnedPrefill } from '@/app/(app)/customers/[id]/edit/returned';
 import { enrichmentBase } from '@/lib/enrichment-draft';
@@ -456,16 +457,31 @@ describe('5(c): a copy is kept for seven days from its last change', () => {
     expect(Date.now() - stored()!.savedAt).toBeLessThan(1_000);
   });
 
-  it('the expired copies of other customers leave the phone when a form opens; another user\'s stay', async () => {
+  it('the expired copies of other customers leave the phone when the form\'s page opens, and he is told; another user\'s stay', async () => {
     const old = JSON.stringify({ notes: 'x', savedAt: NOW - 9 * DAY, base: enrichmentBase(customer) });
     const fresh = JSON.stringify({ notes: 'x', savedAt: NOW - DAY, base: enrichmentBase(customer) });
     window.localStorage.setItem('nmwc:draft:u1:other-old', old);
     window.localStorage.setItem('nmwc:draft:u1:other-fresh', fresh);
     window.localStorage.setItem('nmwc:draft:u2:c1', old);
-    form();
+    // As the page has it (every page and every kind of copy: old-work-pages.test.tsx).
+    render(
+      <OldWorkRemoved userId="u1">
+        <EnrichmentForm
+          customer={customer}
+          channels={channels}
+          lockName
+          lockCr={false}
+          userRole="SALESMAN"
+          canSubmit
+          sessionUserId="u1"
+          gate="CORE"
+        />
+      </OldWorkRemoved>
+    );
     expect(window.localStorage.getItem('nmwc:draft:u1:other-old')).toBeNull();
     expect(window.localStorage.getItem('nmwc:draft:u1:other-fresh')).toBe(fresh);
     expect(window.localStorage.getItem('nmwc:draft:u2:c1')).toBe(old);
+    expect(screen.getByText('“Al Noor Trading”: Notes (last changed 9 days ago)')).toBeTruthy();
   });
 });
 
@@ -575,24 +591,31 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     { field: 'customer.contactRole', before: null, after: 'Partner' },
     { field: 'branch.b1.dayOfVisit', before: 'SUN', after: 'MON' },
   ];
-  const returned = () => ({
-    returned: { id: 'e9', prefill: returnedPrefill(customer, sentBack, { lockName: true, lockCr: false }).state },
+  const returned = (c: Customer = customer) => ({
+    returned: { id: 'e9', prefill: returnedPrefill(c, sentBack, { lockName: true, lockCr: false }).state },
   });
 
-  it('the copy of what he sent is not announced as a restore each time he opens it; only what he added on the phone is', async () => {
+  it('what he sent is no work on the phone, and no restore each time he opens it; only what he added is', async () => {
     const first = form('SALESMAN', customer, returned());
     await tick();
-    // What he sent differs from the customer: it is unsent work, kept (and tagged).
-    expect(stored()).toMatchObject({ returnedId: 'e9', contactRole: 'Partner' });
+    // What he sent differs from the customer, but the page fills it in every time: a copy of
+    // it alone would be told a week later as work he had lost, and counted at Sign out.
+    expect(stored()).toBeNull();
+    expect(countDeviceDrafts('u1')).toBe(0);
     first.unmount();
 
     const second = form('SALESMAN', customer, returned());
     expect(banner()).toBeNull();
     expect(changingLine()).toBe('You are changing: Contact role, Day of visit.');
     await tick();
-    expect(stored()).toMatchObject({ returnedId: 'e9', contactRole: 'Partner' });
     fireEvent.change(notes(), { target: { value: 'Asked for by the supervisor' } });
     await tick();
+    // Kept with all of it, and tagged.
+    expect(stored()).toMatchObject({
+      returnedId: 'e9',
+      contactRole: 'Partner',
+      notes: 'Asked for by the supervisor',
+    });
     second.unmount();
 
     form('SALESMAN', customer, returned());
@@ -603,6 +626,78 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     expect(notes()).toHaveValue('');
     expect(screen.getByLabelText('Contact role')).toHaveValue('Partner');
     expect(changingLine()).toBe('You are changing: Contact role, Day of visit.');
+    await tick();
+    expect(stored()).toBeNull();
+  });
+
+  it('an addition taken back again leaves nothing on the phone; what he sent taken back is his work', async () => {
+    form('SALESMAN', customer, returned());
+    fireEvent.change(notes(), { target: { value: 'Asked for by the supervisor' } });
+    await tick();
+    expect(stored()).not.toBeNull();
+    fireEvent.change(notes(), { target: { value: '' } });
+    await tick();
+    expect(stored()).toBeNull();
+    fireEvent.change(screen.getByLabelText('Contact role'), { target: { value: '' } });
+    await tick();
+    expect(stored()).toMatchObject({ returnedId: 'e9', contactRole: '' });
+  });
+
+  // The page fills in only what still stands against the customer as he is. After "Keep mine"
+  // on a value that changed meanwhile, it leaves that field out: only the phone has it.
+  it('"Keep mine" on what he sent is kept, and comes back over the page that does not fill it in any more', async () => {
+    const visit = form('SALESMAN', customer, returned());
+    reply = {
+      ok: false,
+      code: 'STALE_FIELDS',
+      message: 'x',
+      fields: { 'customer.contactRole': 'Changed' },
+      current: { 'customer.contactRole': 'Manager' },
+    };
+    fireEvent.click(submitBtn());
+    await tick(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    await tick();
+    expect(stored()).toMatchObject({ returnedId: 'e9', contactRole: 'Partner', kept: { customer: ['contactRole'] } });
+    visit.unmount();
+
+    const now = { ...customer, contactRole: 'Manager' };
+    form('SALESMAN', now, returned(now));
+    expect(screen.getByLabelText('Contact role')).toHaveValue('Partner');
+    expect(within(banner()!).getByText('Saved on this phone just now. It changes: Contact role.')).toBeTruthy();
+  });
+
+  // The version before this one wrote such a copy half a second after he opened the form.
+  it('a copy of only what he sent leaves the phone at once, without a word', () => {
+    const { prefill } = returned().returned;
+    window.localStorage.setItem(
+      KEY,
+      JSON.stringify({
+        ...mirrorCopy(customer, 'SALESMAN', NOW - 3 * DAY),
+        contactRole: prefill.customer.contactRole,
+        branchStates: draftBranchStates(prefill.branches, customer),
+        returnedId: 'e9',
+      })
+    );
+    form('SALESMAN', customer, returned());
+    expect(stored()).toBeNull();
+    expect(banner()).toBeNull();
+    expect(screen.queryByText(/was removed/)).toBeNull();
+  });
+
+  it('Save draft says how long the phone keeps it, and says nothing of the phone when he added nothing', async () => {
+    reply = { ok: true, data: { editId: 'd1', state: 'DRAFT', submittedAt: null, replayed: false } };
+    form('SALESMAN', customer, returned());
+    const save = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+      await tick(0);
+      return screen.getByText(/^✓ Draft saved/).textContent;
+    };
+    expect(await save()).toBe('✓ Draft saved.');
+    expect(stored()).toBeNull();
+    fireEvent.change(notes(), { target: { value: 'Asked for by the supervisor' } });
+    expect(await save()).toBe('✓ Draft saved. It stays on this phone for 7 days, or until you submit.');
+    expect(stored()).toMatchObject({ notes: 'Asked for by the supervisor' });
   });
 });
 

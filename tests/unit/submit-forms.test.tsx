@@ -387,7 +387,9 @@ describe('the customer update form', () => {
     replies.push(answer({ ok: true, data: { editId: 'd1', state: 'DRAFT', submittedAt: null, replayed: false } }));
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() =>
-      expect(screen.getByRole('status').textContent).toBe('✓ Draft saved. It stays on this phone until you submit.')
+      expect(screen.getByRole('status').textContent).toBe(
+        '✓ Draft saved. It stays on this phone for 7 days, or until you submit.'
+      )
     );
   });
 
