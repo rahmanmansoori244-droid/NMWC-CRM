@@ -62,6 +62,8 @@ const PLANTED = {
   crumbNested: 'ZQXCRUMBNESTED',
   extra: 'ZQXEXTRAVALUE',
   spanArray: 'ZQXSPANARRAY',
+  madeUpHeader: 'ZQXMADEUPHEADER',
+  plainCookie: 'ZQXPLAINCOOKIE',
 } as const;
 
 /**
@@ -229,6 +231,49 @@ describe('a performance transaction', () => {
     const tx = transactions[0] as { spans?: Array<{ data?: Record<string, unknown> }>; contexts?: Record<string, unknown> };
     expect(tx.spans?.[0]?.data?.['http.url']).toBe('https://api.example.test/lookup?q=[redacted]');
     expect(tx.contexts?.lastSearch).toEqual({ href: '/customers?q=[redacted]', nested: { again: '?q=[redacted]' } });
+  });
+});
+
+/**
+ * Review of Qareen's part 1 (2026-12-23): the SDK writes the headers and cookies of a traced
+ * request a second time, on its root span, and filters only the names it knows itself. That copy
+ * went out in one request of ten, whatever the allowlist said.
+ */
+describe('the headers of a traced request', () => {
+  it('reach the transport by the same allowlist where the SDK copies them into the trace', async () => {
+    const address = [203, 0, 113, 9].join('.');
+    // A real HTTP server, so the SDK notes the request's headers itself; it copies them when Next
+    // starts the span of the request.
+    const server = http.createServer((_req, res) => {
+      const attributes = { 'http.method': 'GET', 'http.target': '/customers', 'next.span_type': 'BaseServer.handleRequest' };
+      const tracer = trace.getTracer('next.js', '0.0.1');
+      tracer.startActiveSpan('GET /customers', { kind: SpanKind.SERVER, attributes }, (span) => span.end());
+      res.end('done');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const headers = {
+        'user-agent': 'Mozilla/5.0 (Linux; Android 14) envelope-test',
+        'x-made-up': PLANTED.madeUpHeader,
+        'x-vercel-proxied-for': address,
+        cookie: `nmwc_qareen_lang=ar; other=${PLANTED.plainCookie}`,
+      };
+      await new Promise<void>((resolve, reject) => {
+        http.get({ host: '127.0.0.1', port, path: '/customers', headers }, (res) => res.resume().on('end', resolve)).on('error', reject);
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    await Sentry.flush(3000);
+
+    const transactions = items().filter((i) => i.type === 'transaction') as Array<{ contexts?: { trace?: { data?: Record<string, unknown> } } }>;
+    expect(transactions).toHaveLength(1);
+    expect(leaked()).toEqual([]);
+    expect(envelopes.join('\n')).not.toContain(address);
+    // Not vacuous: the SDK did copy the headers, and the one that debugging uses is there.
+    const copied = Object.entries(transactions[0]!.contexts?.trace?.data ?? {}).filter(([k]) => k.startsWith('http.request.header.'));
+    expect(copied).toEqual([['http.request.header.user_agent', 'Mozilla/5.0 (Linux; Android 14) envelope-test']]);
   });
 });
 

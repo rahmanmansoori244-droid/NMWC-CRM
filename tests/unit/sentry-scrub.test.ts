@@ -627,6 +627,35 @@ describe('request headers are an allowlist', () => {
     );
     expect(out['User-Agent']).toBe('Mozilla/5.0 (Android 14)');
   });
+
+  it('so is the copy the SDK puts on a traced request, cookies included; nothing beside it goes', () => {
+    const copy = {
+      'http.request.header.x_some_header_added_next_year': 'anything',
+      'http.request.header.x_vercel_proxied_for': '203.0.113.9',
+      'http.request.header.x-vercel-sc-headers': 'Bearer secret',
+      'http.request.header.cookie.nmwc_qareen_lang': 'ar',
+      'http.request.header.cookie': '[Filtered]',
+      'http.request.header.referer': 'https://nmwc-cm.vercel.app/customers?q=Ali+Said',
+    };
+    const kept = {
+      'http.request.header.user_agent': 'Mozilla/5.0 (Android 14)',
+      'http.request.header.accept': 'text/x-component',
+      'http.request.header.content_type': 'text/plain;charset=UTF-8',
+      'http.request.header.rsc': '1',
+      'http.request.header.next_action': '7f3a9c0d1e2b',
+      'http.request.header.next-router-prefetch': '1',
+      'http.request.header.x_vercel_id': 'iad1::abcde-1695849871234-f00',
+      'http.request.method': 'GET',
+      'http.response.header.content_type': 'text/html',
+      'http.route': '/customers',
+    };
+    const data = () => ({ ...copy, ...kept });
+    const event = { contexts: { trace: { data: data() }, other: { deep: data() } }, spans: [{ data: data() }], extra: { seen: data() } };
+    const e = scrubEvent(event as unknown as SentryEvent);
+    expect(e).toEqual({ contexts: { trace: { data: kept }, other: { deep: kept } }, spans: [{ data: kept }], extra: { seen: kept } });
+    const alone = { span_id: 's', trace_id: 't', start_timestamp: 0, data: data() } as unknown as ReturnType<typeof spanToJSON>;
+    expect(scrubSpan(alone).data).toEqual(kept);
+  });
 });
 
 describe('every context is scrubbed, not only trace.data', () => {

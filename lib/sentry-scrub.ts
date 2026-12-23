@@ -359,6 +359,15 @@ const KEPT_HEADERS = new Set([
   'x-vercel-id',
 ]);
 
+/**
+ * The SDK writes the headers and cookies a second time, as attributes of a traced request
+ * (`http.request.header.x_name`). The same allowlist, or that copy goes out with the trace.
+ */
+const HEADER_ATTRIBUTE = 'http.request.header.';
+const isDroppedHeader = (key: string): boolean =>
+  key.startsWith(HEADER_ATTRIBUTE) &&
+  !KEPT_HEADERS.has(key.slice(HEADER_ATTRIBUTE.length).toLowerCase().replace(/_/g, '-'));
+
 function keepAllowedHeaders(headers: Record<string, unknown>): Record<string, string> {
   const kept: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers)) {
@@ -401,7 +410,7 @@ function scrubDeep(value: unknown, depth = 0, copy = false): unknown {
   const obj = value as Record<string, unknown>;
   const out: Record<string, unknown> = copy ? {} : obj;
   for (const [k, v] of Object.entries(obj)) {
-    if (QAREEN_KEY.test(k)) delete out[k];
+    if (QAREEN_KEY.test(k) || isDroppedHeader(k)) delete out[k];
     else if (!TRACE_IDS.has(k)) out[k] = scrubDeep(v, depth + 1, copy);
     else if (copy) out[k] = v;
   }
