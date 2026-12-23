@@ -20,7 +20,7 @@
  * (tests/integration). The form: renew-papers-form.test.tsx, renew-papers-page.test.tsx.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 type Row = Record<string, unknown>;
@@ -416,7 +416,8 @@ describe('Work, for a Manager who sent a paper himself', () => {
     expect(asked.textContent).toContain('Tax card will not be sent again, and the photos of this request are removed');
     expect(asked.textContent).toContain('Other photos that you have not sent yet stay on this phone.');
     fireEvent.click(within(asked).getByRole('button', { name: 'Clear it' }));
-    await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/work'), { timeout: 10_000 });
+    await screen.findByRole('button', { name: 'Cleared' }, { timeout: 10_000 });
+    expect(h.hardReplace, 'the answer has drawn the list anew').not.toHaveBeenCalled();
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
     // What his phone had of it went too; another paper is not its own.
     expect(phoneKeys()).toEqual(['nmwc:create:u-mgr:papers:c1:new']);
@@ -529,9 +530,8 @@ describe('Needs correction', () => {
     );
     expect(ofPaper.textContent).toContain('Other photos that you have not sent yet stay on this phone.');
     fireEvent.click(within(ofPaper).getByRole('button', { name: 'Clear it' }));
-    await waitFor(() => expect(h.hardReplace).toHaveBeenCalledWith('/rejected'), {
-      timeout: 10_000,
-    });
+    await screen.findByRole('button', { name: 'Cleared' }, { timeout: 10_000 });
+    expect(h.hardReplace, 'the answer has drawn the list anew').not.toHaveBeenCalled();
     expect(h.clear).toHaveBeenCalledWith({ editId: 'e-back' });
     expect(phoneKeys()).toEqual(['nmwc:create:u-sales:papers:c1:new']);
     expect(window.localStorage.getItem(phoneKeys()[0]!)).toContain('v-new');

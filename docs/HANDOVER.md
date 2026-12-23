@@ -111,7 +111,7 @@ the title **`[needs Claude]`**. Batch these PRs for Claude's review.
 | Database schema and migrations | `prisma/` |
 | Sign-in, sessions and users | `lib/session.ts`, `lib/auth.ts`, `auth.config.ts`, `app/actions/auth.ts`, `services/password.ts`, `lib/login-throttle.ts`, `middleware.ts`, `lib/csp.ts`, `lib/demo-accounts.ts`, `lib/auth-handlers.ts`, `lib/password-policy.ts`, `lib/rate-limit.ts`, `app/api/auth/**`, `services/users.ts` |
 | Privacy and exports | `lib/scrub.ts`, `lib/sentry-scrub.ts`, `sentry.*.config.ts`, `instrumentation*.ts`, `lib/sentry-*.ts`, `lib/logger.ts`, `services/exports.ts`, `services/customer-export.ts`, `app/api/exports/**`, `lib/export-scope.ts` |
-| Forms, submissions, offline and drafts | `lib/enrichment-draft.ts`, `lib/enrichment-patch.ts`, `app/(app)/customers/[id]/edit/EnrichmentForm.tsx`, `app/(app)/customers/new/CreateCustomerForm.tsx`, `app/api/forms/**`, `lib/fetch-route.ts`, `lib/submission*.ts`, `lib/submit-client.ts`, `lib/create-*.ts` |
+| Forms, submissions, offline and drafts | `lib/enrichment-draft.ts`, `lib/enrichment-patch.ts`, `app/(app)/customers/[id]/edit/EnrichmentForm.tsx`, `app/(app)/customers/new/CreateCustomerForm.tsx`, `app/api/forms/**`, `lib/fetch-route.ts`, `lib/submission*.ts`, `lib/submit-client.ts`, `lib/navigate.ts`, `lib/page-load.ts`, `lib/going-up.ts`, `lib/leave-guard.ts`, `lib/saved-since-load.ts`, `lib/device-drafts.ts`, `lib/create-*.ts` |
 | Photos, storage and scheduled jobs | `services/photos.ts`, `app/api/photos/**`, `lib/r2.ts`, `app/api/cron/**`, `lib/cron-auth.ts`, `lib/photo-*.ts` |
 | Audit and database access | `lib/audit.ts`, `lib/db.ts` |
 | Build, deployment, CI and dependencies | `.github/workflows/**`, `package.json`, `package-lock.json`, `next.config.ts`, `vercel.json` |
@@ -390,8 +390,8 @@ Decided since the list below was written: **X-AUTH-2** (the owner, 2026-10-04) โ
 | X-IMPORTS-4 | Clearing an account's e-mail or phone | A Steward edit on the Users screen, not the import. The e-mail half is built (2026-10-05, F1); the phone half is open |
 
 Also carried: whether an import row with a blank `temix_code` takes the full lane; unkeyed
-dismissal digests; the new-customer form's Back after "Save draft" and a way to discard a
-create draft; placeholder CR numbers on `/duplicates`; the salesman guide's create section;
+dismissal digests; a way for an approver to discard a create draft; placeholder CR numbers
+on `/duplicates`; the salesman guide's create section;
 `BranchStatusActions` pending state; whether a GM breach notifies every Manager; the
 exact-name synthetic-account denylist question in ยง6.2; five security items from the
 re-benchmark that the owner parked.

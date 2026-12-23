@@ -34,9 +34,11 @@ import {
   HEIC_PHOTO_MESSAGE,
   PHOTO_UNREADABLE_MESSAGE,
   PHOTO_KEPT_NOTE,
+  LEFT_PHOTO_FAILED_MESSAGE,
   RATE_LIMIT_MAX_WAIT_S,
   PHOTO_REFILL_S,
   resetPhotoLimitClock,
+  forgetPhotosOnTheirWay,
   rateLimitedMessage,
   rateLimitWaitMessage,
   postBodyDeadlineMs,
@@ -44,6 +46,7 @@ import {
 } from '@/components/nmwc/PhotoCaptureSlot';
 import { ALREADY_ATTACHED_MESSAGE, PHOTO_CHANGED_MESSAGE, PHOTO_GONE_MESSAGE, PRESIGN_EXPIRES_S } from '@/lib/photo-attach';
 import { PasswordChangeRequiredError } from '@/lib/errors';
+import { whenClear } from '@/lib/going-up';
 import { PHOTO_LIMIT } from '@/lib/rate-limit';
 
 // lib/rate-limit is read for PHOTO_LIMIT only: no bucket is ever charged here.
@@ -216,8 +219,9 @@ beforeEach(() => {
   presigned = 0;
   bucket = null;
   refusedAt = [];
-  // The slots' shared photo clock is the page's: each test is a fresh page.
+  // The slots' shared photo clock is the page's, and so is what is on its way: each test is a fresh page.
   resetPhotoLimitClock();
+  forgetPhotosOnTheirWay();
   serveChain();
   vi.stubGlobal('Image', FakeImage);
   vi.stubGlobal('XMLHttpRequest', FakeXHR);
@@ -397,6 +401,124 @@ describe('PhotoCaptureSlot onBusyChange', () => {
     expect(calls).toEqual([true]);
     await act(async () => held[0]!.onerror?.());
     await waitFor(() => expect(calls).toEqual([true, false]));
+  });
+});
+
+// The older forms, 2026-12-23. Such a photo runs on when he leaves the form, and the app loads a
+// page by itself now and then. The page load cut it off, and nobody told him.
+describe('what a page load of the app would cut off holds that load (lib/going-up.ts)', () => {
+  const waitsFor = () => {
+    let why: string | null = null;
+    whenClear(
+      () => {
+        why = null;
+      },
+      (held) => {
+        why = held;
+      }
+    )();
+    return why;
+  };
+  const photo = { attachmentId: 'att-9', remoteUrl: '/api/photos/att-9' };
+
+  it('a photo that goes straight on a shop, until it has got on, also when its form is gone', async () => {
+    uploadable();
+    const view = render(<PhotoCaptureSlot kind="SHOP" attachTo={shopOfB1} />);
+    expect(waitsFor()).toBeNull();
+    pick(view.container);
+    await waitFor(() => expect(xhrs).toHaveLength(1));
+    view.unmount();
+    expect(waitsFor()).toBe('photo');
+    act(() => xhrs[0]!.answer());
+    await waitFor(() => expect(requests(ATTACH)).toHaveLength(1));
+    await waitFor(() => expect(waitsFor()).toBeNull());
+  });
+
+  it('not one that is nothing without its form: Withdraw would wait for the photos of what he withdraws', async () => {
+    uploadable();
+    const view = render(<PhotoCaptureSlot kind="SHOP" />);
+    pick(view.container);
+    await waitFor(() => expect(xhrs).toHaveLength(1));
+    expect(waitsFor()).toBeNull();
+    act(() => xhrs[0]!.answer());
+    await screen.findByLabelText('Retake photo');
+  });
+
+  it('a photo that he takes off, until the server has answered', async () => {
+    let answer!: () => void;
+    vi.stubGlobal('fetch', () => new Promise<Response>((r) => (answer = () => r(new Response('{"ok":true}', { headers: JSON_HEADERS })))));
+    render(<PhotoCaptureSlot kind="SHOP" initial={photo} attachTo={shopOfB1} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove photo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(waitsFor()).toBe('send');
+    await act(async () => answer());
+    expect(waitsFor()).toBeNull();
+  });
+});
+
+// The older forms, 2026-12-23. He takes the photo of a shop on a weak link, looks something up in
+// Work and goes Back while it is still going up. The box was empty and the photo "missing", so he
+// took it again.
+describe('he comes back to the form while a photo that he took there is still on its way', () => {
+  const slot = (over: Partial<Parameters<typeof PhotoCaptureSlot>[0]> = {}) => (
+    <PhotoCaptureSlot kind="SHOP" attachTo={shopOfB1} {...over} />
+  );
+  const leftOnItsWay = async (over: Parameters<typeof slot>[0] = {}) => {
+    uploadable();
+    const view = render(slot(over));
+    pick(view.container);
+    await waitFor(() => expect(xhrs).toHaveLength(1));
+    view.unmount();
+  };
+
+  it('the box says so and holds Submit; when it is in, it stands in the box and the form has it', async () => {
+    await leftOnItsWay();
+    const calls: boolean[] = [];
+    const onChange = vi.fn();
+    render(slot({ onChange, onBusyChange: (b) => calls.push(b) }));
+    expect(screen.getByText('Uploading…')).toBeTruthy();
+    expect(screen.queryByLabelText('Capture photo'), 'nothing to take again').toBeNull();
+    expect(calls).toEqual([true]);
+    act(() => xhrs[0]!.answer());
+    await screen.findByLabelText('Retake photo');
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: 'att-1' }));
+    await waitFor(() => expect(calls).toEqual([true, false]));
+    expect(requests(ATTACH), 'it got on once').toHaveLength(1);
+    // From here on the slot is as any other: what he takes next is its own.
+    cleanup();
+    render(slot());
+    expect(screen.queryByText('Uploading…')).toBeNull();
+  });
+
+  it('it fails: he is told that it is gone, because the picture went with the form that he had left', async () => {
+    attachPlan = [{ ok: false, code: 'NOT_FOUND', message: 'Branch not found.' }];
+    await leftOnItsWay();
+    const calls: boolean[] = [];
+    render(slot({ onBusyChange: (b) => calls.push(b) }));
+    act(() => xhrs[0]!.answer());
+    expect((await screen.findByRole('alert')).textContent).toBe(LEFT_PHOTO_FAILED_MESSAGE);
+    expect(screen.getByLabelText('Capture photo')).toBeTruthy();
+    await waitFor(() => expect(calls).toEqual([true, false]));
+  });
+
+  it('…and one that was to take the place of another: that one is still there', async () => {
+    const before = { attachmentId: 'att-9', remoteUrl: '/api/photos/att-9' };
+    attachPlan = [{ ok: false, code: 'NOT_FOUND', message: 'Branch not found.' }];
+    await leftOnItsWay({ initial: before });
+    render(slot({ initial: before }));
+    act(() => xhrs[0]!.answer());
+    expect((await screen.findByRole('alert')).textContent).toBe(`${LEFT_PHOTO_FAILED_MESSAGE} ${PHOTO_KEPT_NOTE}`);
+    expect(screen.getByLabelText('Retake photo')).toBeTruthy();
+  });
+
+  it('only that box: not the signboard of the shop, nor the same box of another one', async () => {
+    await leftOnItsWay();
+    render(slot({ kind: 'SIGNBOARD', attachTo: { ...shopOfB1, slot: 'SIGNBOARD' } as AttachTarget }));
+    render(slot({ attachTo: { ...shopOfB1, branchId: 'b2' } as AttachTarget }));
+    render(slot({ attachTo: undefined }));
+    expect(screen.queryByText('Uploading…')).toBeNull();
+    act(() => xhrs[0]!.answer());
+    await waitFor(() => expect(requests(ATTACH)).toHaveLength(1));
   });
 });
 
@@ -1223,7 +1345,7 @@ describe('Remove', () => {
       await advance(1);
       expect(detach.signal?.aborted).toBe(true);
       await settleUntil(() => onChange.mock.calls.length === 1);
-      expect(onChange).toHaveBeenCalledWith(null);
+      expect(onChange, 'and the form hears that this is not certain').toHaveBeenCalledWith(null, false);
       expect(screen.queryByRole('button', { name: 'Removing…' })).toBeNull();
       expect(screen.getByLabelText('Capture photo')).toBeTruthy();
     }));

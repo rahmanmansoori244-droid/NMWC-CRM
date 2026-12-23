@@ -18,6 +18,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { returnedPrefill } from '@/app/(app)/customers/[id]/edit/returned';
 import { enrichmentBase } from '@/lib/enrichment-draft';
 import type { LoadedCustomer } from '@/lib/enrichment-patch';
+import { savedSinceLoad } from '@/lib/saved-since-load';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }));
 vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({ PhotoCaptureSlot: () => <button>Photo fixture</button> }));
@@ -149,6 +150,7 @@ describe('the edit form, opened on a sent-back update', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     window.localStorage.clear();
+    savedSinceLoad.clear();
     bodies = [];
     vi.stubGlobal(
       'fetch',
@@ -169,6 +171,8 @@ describe('the edit form, opened on a sent-back update', () => {
   });
 
   const DRAFT_KEY = 'nmwc:draft:u-sales:c1';
+  /** The copy of the form that has filled in what he had sent. */
+  const OWN_KEY = `${DRAFT_KEY}:e1`;
   const form = (fill: boolean = true) =>
     render(
       <EnrichmentForm
@@ -183,9 +187,9 @@ describe('the edit form, opened on a sent-back update', () => {
         returned={fill ? { id: 'e1', prefill: returnedPrefill(customer, sent, LOCKS).state } : undefined}
       />
     );
-  const phoneDraft = (over: Record<string, unknown>) =>
+  const phoneDraft = (over: Record<string, unknown>, key = DRAFT_KEY) =>
     window.localStorage.setItem(
-      DRAFT_KEY,
+      key,
       JSON.stringify({ notes: 'Typed on the phone', savedAt: Date.now(), base: enrichmentBase(customer), ...over })
     );
   const settle = () =>
@@ -238,37 +242,40 @@ describe('the edit form, opened on a sent-back update', () => {
     });
     // The page fills in what he sent each time: a copy of only that would be told a week
     // later as work he had lost.
-    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(window.localStorage.length).toBe(0);
     fireEvent.change(screen.getByLabelText('Contact person *'), { target: { value: 'Omar' } });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(600);
     });
-    expect(JSON.parse(window.localStorage.getItem(DRAFT_KEY)!)).toMatchObject({
+    expect(JSON.parse(window.localStorage.getItem(OWN_KEY)!)).toMatchObject({
       returnedId: 'e1',
       contactRole: 'Partner',
       contactPerson: 'Omar',
     });
+    // The customer as it is keeps a copy of its own.
+    expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
     cleanup();
-    phoneDraft({ returnedId: 'e1' });
+    phoneDraft({ returnedId: 'e1' }, OWN_KEY);
     form();
     await settle();
     expect(screen.getByLabelText(/Notes/)).toHaveValue('Typed on the phone');
     expect(screen.getByText('Restored a local draft from your last visit.')).toBeTruthy();
   });
 
-  it('opened on the customer as it is, a phone copy of what he sent is not restored, and is replaced', async () => {
+  it('opened on the customer as it is, his correction of what he sent is not restored: it waits under its own key and is named, and the edit he then makes is a plain one', async () => {
     // The reviewer's case: he once opened what he sent, and a month later edits
     // only the opening hours. The contact role he was told not to send stays out.
-    phoneDraft({ returnedId: 'e1', contactRole: 'Partner' });
+    phoneDraft({ returnedId: 'e1', contactRole: 'Partner' }, OWN_KEY);
+    const correction = window.localStorage.getItem(OWN_KEY);
     form(false);
     await settle();
     expect(screen.getByLabelText(/Notes/)).toHaveValue('Old note');
     expect(screen.queryByText(/Restored a local draft/)).toBeNull();
+    expect(screen.getByText(/^You also began to correct what was sent back\./)).toBeTruthy();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(600);
     });
-    // Code review 2026-11-10, finding 5: an untouched form keeps no copy, so the
-    // old one is gone rather than rewritten…
+    // Code review 2026-11-10, finding 5: an untouched form keeps no copy…
     expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
     // …and the copy of the edit he then makes is a plain one: not tagged with
     // what he sent, and without the contact role he was told not to send.
@@ -280,5 +287,7 @@ describe('the edit form, opened on a sent-back update', () => {
     expect(copy.returnedId).toBeUndefined();
     expect(copy.contactRole).toBe('Owner');
     expect(copy.branchStates.b1.openingHours).toBe('08:00 – 22:00');
+    // With one key for both, his correction went with the first letter he typed here.
+    expect(window.localStorage.getItem(OWN_KEY)).toBe(correction);
   });
 });

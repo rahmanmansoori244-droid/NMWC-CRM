@@ -1,8 +1,8 @@
 /**
  * lib/device-drafts.ts — the form copies a phone keeps (code review 2026-11-10,
  * findings 4 and 5): how long one is kept, how its age reads, which ones Sign
- * out counts as unsent work, and the ones that go when he clears a request. The
- * ones past their keep time: old-work.test.ts.
+ * out counts as unsent work, the two an edited customer can have, and the ones
+ * that go when he clears a request. The ones past their keep time: old-work.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -16,9 +16,12 @@ import {
   createDraftKey,
   deviceDraftExpired,
   draftAgeText,
+  editDraftKey,
+  moveCorrection,
   onRequestClosed,
   paperPagesDraftKey,
   signedFormDraftKey,
+  unsentEditForms,
 } from '@/lib/device-drafts';
 import { emptyCreateBranch, emptyCreateForm, serializeCreateCopy } from '@/lib/create-draft';
 import { enrichmentBase } from '@/lib/enrichment-draft';
@@ -151,6 +154,15 @@ describe('Sign out counts only copies that hold unsent work', () => {
     expect(countDeviceDrafts('u1')).toBe(3);
   });
 
+  // The refused value put back to what is on file changes nothing on the customer, and is what he
+  // was asked for. Not counted, it was deleted without a question.
+  it('his correction of a change that was sent back counts whatever it changes', () => {
+    window.localStorage.setItem('nmwc:draft:u1:c1:e1', editCopy({ returnedId: 'e1' }));
+    expect(countDeviceDrafts('u1')).toBe(1);
+    window.localStorage.setItem('nmwc:draft:u1:c1:e1', editCopy({ returnedId: 'e1' }, NOW - 8 * DAY));
+    expect(countDeviceDrafts('u1'), 'past its keep time').toBe(0);
+  });
+
   it('a copy past its keep time is not counted — the form removes it the next time it opens', () => {
     window.localStorage.setItem('nmwc:draft:u1:old', editCopy({ notes: 'Closed Fridays' }, NOW - 8 * DAY));
     window.localStorage.setItem('nmwc:create:u1:new', JSON.stringify({ legalName: 'Blue Sea Cafe', savedAt: NOW - 8 * DAY }));
@@ -173,6 +185,77 @@ describe('Sign out counts only copies that hold unsent work', () => {
     window.localStorage.setItem('nmwc:draft:u10:c1', editCopy({ notes: 'x' }));
     expect(countDeviceDrafts('u1')).toBe(0);
     expect(countDeviceDrafts('')).toBe(0);
+  });
+});
+
+// With one key for both, opening the one form deleted what he had typed on the other.
+describe('what he changed on the customer as it is, and his correction of a change that was sent back: two copies', () => {
+  const PLAIN = editDraftKey('u1', 'c1', null);
+  const OF_E1 = editDraftKey('u1', 'c1', 'e1');
+  const put = (key: string, copy: string) => window.localStorage.setItem(key, copy);
+  const all = () => ({ ...window.localStorage });
+  const correction = editCopy({ contactPerson: 'Corrected', returnedId: 'e1' });
+
+  it('the forms of this customer that hold unsent work, and no other’s', () => {
+    expect(unsentEditForms('u1', 'c1')).toEqual([]);
+    put(PLAIN, editCopy({ notes: 'x' }));
+    put(OF_E1, correction);
+    put(editDraftKey('u1', 'c1', 'e2'), editCopy({ returnedId: 'e2' }));
+    // Past its keep time: that one is told and removed as old work.
+    put(editDraftKey('u1', 'c1', 'e3'), editCopy({ returnedId: 'e3' }, NOW - 8 * DAY));
+    // A customer whose id begins the same, another customer, and a colleague.
+    put(editDraftKey('u1', 'c10', null), editCopy({ notes: 'x' }));
+    put(editDraftKey('u1', 'c2', 'e1'), correction);
+    put(editDraftKey('u2', 'c1', 'e1'), correction);
+    expect(unsentEditForms('u1', 'c1').sort()).toEqual(['e1', 'e2', null]);
+    // A customer he had only opened (the old form wrote a copy all the same).
+    put(PLAIN, editCopy());
+    expect(unsentEditForms('u1', 'c1').sort()).toEqual(['e1', 'e2']);
+  });
+
+  it('a correction that the version before kept under the one key goes to its own, as it is; the newer of two stays', () => {
+    put(PLAIN, correction);
+    moveCorrection('u1', 'c1');
+    expect(all()).toEqual({ [OF_E1]: correction });
+    moveCorrection('u1', 'c1');
+    expect(all()).toEqual({ [OF_E1]: correction });
+    // After a step back to that version and forward again there can be one under each: the one under
+    // the old key is the younger.
+    const later = editCopy({ contactPerson: 'Corrected again', returnedId: 'e1' });
+    put(PLAIN, later);
+    moveCorrection('u1', 'c1');
+    expect(all()).toEqual({ [OF_E1]: later });
+  });
+
+  it('what he changed on the customer as it is stays where it is, and what cannot be read', () => {
+    for (const copy of [editCopy({ notes: 'x' }), editCopy({ returnedId: '' }), '{oops', 'null', '[]']) {
+      put(PLAIN, copy);
+      moveCorrection('u1', 'c1');
+      expect(all()).toEqual({ [PLAIN]: copy });
+    }
+  });
+
+  // Left under the old key, the first letter he types on the customer as it is would write over it.
+  it('a phone with no room for one more copy: the correction still gets its own key, or stays', () => {
+    put(PLAIN, correction);
+    const real = Storage.prototype.setItem;
+    const room = (limit: number) =>
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+        const others = Object.entries({ ...this }).filter(([k]) => k !== key);
+        const size = others.reduce((n, [k, v]) => n + k.length + String(v).length, key.length + value.length);
+        if (size > limit) throw new DOMException('full', 'QuotaExceededError');
+        real.call(this, key, value);
+      });
+    const full = room(PLAIN.length + correction.length + 10);
+    moveCorrection('u1', 'c1');
+    expect(all()).toEqual({ [OF_E1]: correction });
+    full.mockRestore();
+
+    window.localStorage.clear();
+    put(PLAIN, correction);
+    room(PLAIN.length + correction.length);
+    expect(() => moveCorrection('u1', 'c1')).toThrow('full');
+    expect(all()).toEqual({ [PLAIN]: correction });
   });
 });
 
@@ -212,6 +295,11 @@ describe('the correction of a change he has cleared', () => {
 
 // Code review 2026-11-10, finding 4.
 describe('the keys: each names the user and the form it belongs to', () => {
+  it('the edit form: one for the customer as it is, one per change that was sent back', () => {
+    expect(editDraftKey('u1', 'c1', null)).toBe('nmwc:draft:u1:c1');
+    expect(editDraftKey('u1', 'c1', 'ckedit1')).toBe('nmwc:draft:u1:c1:ckedit1');
+  });
+
   it('the new-customer form: one slot for the never-saved form, one per saved request', () => {
     expect(createDraftKey('u1', null)).toBe('nmwc:create:u1:new');
     expect(createDraftKey('u1', 'ckedit1')).toBe('nmwc:create:u1:ckedit1');
@@ -234,6 +322,8 @@ describe('the keys: each names the user and the form it belongs to', () => {
 
   it('all under the prefixes Sign out clears', () => {
     for (const k of [
+      editDraftKey('u1', 'c1', null),
+      editDraftKey('u1', 'c1', 'e'),
       createDraftKey('u1', null),
       createDraftKey('u1', 'e'),
       signedFormDraftKey('u1', 'e'),

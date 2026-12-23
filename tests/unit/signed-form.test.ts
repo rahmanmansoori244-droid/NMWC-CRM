@@ -31,7 +31,11 @@ const h = vi.hoisted(() => ({
   bound: [] as string[],
   claimCount: 1,
   pageClaimCount: null as number | null,
-  landedRow: null as { id: string } | null,
+  landedRow: null as { id: string; at?: Date } | null,
+  /** The pages that are on the request; null: just the ones he sends. */
+  onRequest: null as string[] | null,
+  /** What else is stored: none of it is a page of this signed application. */
+  alsoStored: [] as Array<{ id: string; editId: string; kind: string; deletedAt: Date | null }>,
   /** Runs when the claim misses: what another try did in between. */
   onClaimMiss: null as null | (() => void),
   calls: [] as Array<[string, unknown]>,
@@ -108,7 +112,18 @@ vi.mock('@/lib/db', () => ({
     attachment: {
       findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
         h.pages.filter((p) => where.id.in.includes(p.id as string)),
-      count: async () => h.pages.length,
+      // By the question as it is asked: of which request, which kind, and whether deleted ones count.
+      count: async ({ where }: { where: { id?: { in: string[] }; editId?: string; kind?: string; deletedAt?: null } }) =>
+        [
+          ...(h.onRequest ?? h.pages.map((p) => p.id as string)).map((id) => ({ id, editId: EDIT, kind: 'CREDIT_FORM', deletedAt: null })),
+          ...h.alsoStored,
+        ].filter(
+          (p) =>
+            (!where.id || where.id.in.includes(p.id)) &&
+            (where.editId === undefined || p.editId === where.editId) &&
+            (where.kind === undefined || p.kind === where.kind) &&
+            (where.deletedAt === undefined || p.deletedAt === where.deletedAt)
+        ).length,
     },
     editApproval: { findFirst: async () => h.landedRow },
     $transaction: async (cb: (t: typeof tx) => Promise<unknown>) => {
@@ -176,6 +191,8 @@ beforeEach(() => {
   h.claimCount = 1;
   h.pageClaimCount = null;
   h.landedRow = null;
+  h.onRequest = null;
+  h.alsoStored = [];
   h.onClaimMiss = null;
   h.calls = [];
   h.rolledBack = false;
@@ -432,6 +449,37 @@ describe('a confirm that lands', () => {
     h.edit = row();
     h.claimCount = 0;
     expect(await send([P1, P2], token)).toMatchObject({ ok: false, code: 'NOT_PENDING' });
+  });
+
+  // The older forms, 2026-12-23. The first try had arrived, he saw no answer, and he added a page: it
+  // was answered as landed, so the card said "Sent" of a page that is on no request.
+  it.each([
+    ['a page more', [P1, P2], [P1]],
+    ['a page taken again', [P2], [P1]],
+    ['a page less', [P1], [P1, P2]],
+  ])('a retry with other pages than the ones that landed (%s) is refused, and says when those arrived', async (_what, now, onRequest) => {
+    h.edit = movedOn();
+    h.landedRow = { id: 'ea1', at: new Date('2020-01-02T10:40:00.000Z') };
+    h.onRequest = onRequest;
+    expect(await send(now, tokenOf(row()))).toEqual({
+      ok: false,
+      code: 'SIGNED_FORM_ALREADY_SENT',
+      message: 'Your pages already arrived at 2 Jan, 14:40 — see Work. What you added or changed since was NOT sent.',
+    });
+    expect(h.calls, 'nothing is written').toEqual([]);
+  });
+
+  // An honest retry was refused then: "What you added or changed since was NOT sent." of nothing he had changed.
+  it.each([
+    ['his ID card', { kind: 'ID_CARD' }],
+    ['a page of an upload before, taken off', { deletedAt: new Date('2020-01-01T00:00:00.000Z') }],
+    ['the signed application of another request', { editId: 'another' }],
+  ])('…but only the pages of this signed application count, not %s: the same pages again are answered as landed', async (_what, other) => {
+    h.edit = movedOn();
+    h.landedRow = { id: 'ea1', at: new Date('2020-01-02T10:40:00.000Z') };
+    h.onRequest = [P1, P2];
+    h.alsoStored = [{ id: 'p-other', editId: EDIT, kind: 'CREDIT_FORM', deletedAt: null, ...other }];
+    expect(await send([P1, P2], tokenOf(row()))).toEqual({ ok: true, data: { editId: EDIT, pages: 2, replayed: true } });
   });
 
   // Review (2026-10-11): he confirmed, the Finance Manager sent it back to the

@@ -21,7 +21,7 @@
  * tests/integration/golive-update-flow.test.ts; here the query is mocked.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, within } from '@testing-library/react';
+import { act, render, screen, cleanup, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 const h = vi.hoisted(() => ({
@@ -32,9 +32,11 @@ const h = vi.hoisted(() => ({
   findManyArgs: [] as Array<{ where: Record<string, unknown> }>,
   customer: null as unknown,
   customerArgs: null as unknown,
+  hardReplace: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ auth: async () => ({ user: { id: 'u-sales', role: h.role, username: 'mct01' } }) }));
+vi.mock('@/lib/navigate', () => ({ hardReplace: h.hardReplace }));
 vi.mock('next/navigation', () => ({
   redirect: (to: string) => {
     throw new Error(`REDIRECT ${to}`);
@@ -52,8 +54,8 @@ vi.mock('next/link', () => ({
   ),
 }));
 vi.mock('@/app/(app)/rejected/ClearReturned', () => ({
-  ClearReturned: ({ editId, then }: { editId: string; then: string }) => (
-    <button data-edit={editId} data-then={then}>
+  ClearReturned: ({ editId, then }: { editId: string; then?: string }) => (
+    <button data-edit={editId} data-then={then ?? 'the list itself'}>
       Nothing to send again — clear this
     </button>
   ),
@@ -135,6 +137,7 @@ beforeEach(() => {
   h.findManyArgs = [];
   h.customer = null;
   h.customerArgs = null;
+  h.hardReplace.mockReset();
 });
 afterEach(cleanup);
 
@@ -149,6 +152,38 @@ describe('Today', () => {
     const { countOpenReturned } = await import('@/lib/returned-work');
     expect(countOpenReturned).toHaveBeenCalledWith(expect.anything(), 'u-sales');
   });
+});
+
+// He submits a customer and does not wait: Work was drawn before the answer, and went on saying
+// "Unfinished create request - tap to continue" of one that was in review.
+describe('Work and Today have themselves loaded again when something of his has arrived since', () => {
+  it.each([
+    ['Work', async () => (await import('@/app/(app)/work/page')).default()],
+    ['Today', async () => (await import('@/app/(app)/today/page')).default({})],
+  ])('%s', async (_name, page) => {
+    const { forgetLateArrival, noteLateArrival } = await import('@/lib/saved-since-load');
+    const view = render(await page());
+    expect(h.hardReplace).not.toHaveBeenCalled();
+    act(() => noteLateArrival());
+    expect(h.hardReplace.mock.calls).toEqual([['/']]);
+    view.unmount();
+    render(await page());
+    expect(h.hardReplace, 'or when he comes to it').toHaveBeenCalledTimes(2);
+    forgetLateArrival();
+  });
+});
+
+// Next keeps the page when only the list on it changes. He tapped "Next" while Today was loading:
+// that ended the load, and the note stood there unread.
+it('Today has itself loaded again for each list of it', async () => {
+  const { forgetLateArrival, noteLateArrival } = await import('@/lib/saved-since-load');
+  const { default: TodayPage } = await import('@/app/(app)/today/page');
+  const view = render(await TodayPage({}));
+  act(() => noteLateArrival());
+  expect(h.hardReplace).toHaveBeenCalledTimes(1);
+  view.rerender(await TodayPage({ searchParams: Promise.resolve({ view: 'no-day' }) }));
+  expect(h.hardReplace).toHaveBeenCalledTimes(2);
+  forgetLateArrival();
 });
 
 describe('Work, for a salesman', () => {
@@ -331,7 +366,7 @@ describe('/rejected', () => {
     expect(clears.map((b) => b.getAttribute('data-edit'))).toEqual(['e-upd', 'e-close']);
     for (const b of clears) {
       expect(b.closest('a')).toBeNull();
-      expect(b.getAttribute('data-then')).toBe('/rejected');
+      expect(b.getAttribute('data-then')).toBe('the list itself');
     }
   });
 });

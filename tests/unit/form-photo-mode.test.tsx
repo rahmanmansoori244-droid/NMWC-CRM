@@ -13,7 +13,7 @@ import { render, cleanup } from '@testing-library/react';
 import { Role } from '@prisma/client';
 
 const slots = vi.hoisted(() => ({ initial: [] as Array<{ attachmentId: string; photoMode?: string } | null | undefined> }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => null, useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({
   PhotoCaptureSlot: (p: { initial?: { attachmentId: string; photoMode?: string } | null }) => {
     slots.initial.push(p.initial);

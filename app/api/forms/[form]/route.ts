@@ -80,9 +80,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ form: stri
 
 /**
  * Item 22: did this submission id land as a new-customer request? Asked by the
- * new-customer form when it reloads after a send that got no answer: its
- * branches, points and photos never lived on the phone, so without the answer
- * it could only tell the salesman to rebuild a request that may already be in.
+ * new-customer form when it opens after a send that got no answer. What he had
+ * entered is on the phone, but not whether it arrived: without this he could
+ * only be told to send again a request that may already be in.
  * Only the caller's own requests are looked up; a receipt of another kind is
  * "not landed as this", never an error. The update form needs no such thing —
  * its page says on reload whether his edit is pending.

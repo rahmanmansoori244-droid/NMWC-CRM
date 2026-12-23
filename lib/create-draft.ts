@@ -25,9 +25,11 @@
  *                it). The copy is put back only over that version.
  *   sent         the ids of this form's own saves that got no answer: a draft
  *                whose version is one of them is still the one this copy grew on.
- *   lastSent     { id, form }: the last send of a never-saved form, with the
- *                form as it was sent — so a reload that finds it landed can tell
- *                whether anything was added since.
+ *   lastSent     { id, form }: the last send of this form that may have landed,
+ *                with the form as it was sent — so whoever finds that it did can
+ *                tell whether anything was added since. `also`: the ids of sends
+ *                before it that carried the same form and got no answer either
+ *                (Submit, then Save draft): whichever of them landed, it is one.
  * A copy without `branches` is one the old form wrote (version 1, text only).
  *
  * Pure, and read by hand: no zod (it runs in the browser and in the Sign out
@@ -105,6 +107,10 @@ const DAYS: readonly string[] = ['SAT', 'SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI'
 
 /** What the form allows (it stops adding at ten shops); a copy is never read past them. */
 export const MAX_DRAFT_BRANCHES = 10;
+/** Sends without an answer that the server is asked about: one after the other, each for up to half a minute. */
+export const MAX_UNANSWERED = 3;
+/** Sends of a saved request that the copy names. These are only compared: a forgotten one is somebody else's save. */
+export const MAX_SENT = 10;
 const MAX_EXTRA_PHOTOS = 10;
 const MAX_GUARANTEES = 10;
 const MAX_TEXT = 5000;
@@ -251,8 +257,9 @@ export type CreateCopy = {
   unanswered: string[];
   base: string | null;
   sent: string[];
-  lastSent: { id: string; form: string } | null;
+  lastSent: LastSent | null;
 };
+export type LastSent = { id: string; form: string; also?: string[] };
 
 const text = (v: unknown): string | null => (typeof v === 'string' ? v.slice(0, MAX_TEXT) : null);
 const idOrNull = (v: unknown): string | null => (typeof v === 'string' && ID.test(v) ? v : null);
@@ -360,12 +367,12 @@ export function parseCreateCopy(raw: string | null | undefined): CreateCopy | nu
     version,
     form,
     savedAt: d.savedAt,
-    unanswered: uuidList(d.unanswered, 3),
+    unanswered: uuidList(d.unanswered, MAX_UNANSWERED),
     base: typeof d.base === 'string' && d.base.length > 0 && d.base.length <= 100 ? d.base : null,
-    sent: uuidList(d.sent, 3),
+    sent: uuidList(d.sent, MAX_SENT),
     lastSent:
       last && typeof last.id === 'string' && UUID.test(last.id) && typeof last.form === 'string'
-        ? { id: last.id, form: last.form }
+        ? { id: last.id, form: last.form, ...(last.also ? { also: uuidList(last.also, MAX_SENT) } : {}) }
         : null,
   };
 }
@@ -377,7 +384,7 @@ export function serializeCreateCopy(copy: {
   unanswered: readonly string[];
   base?: string | null;
   sent?: readonly string[];
-  lastSent?: { id: string; form: string } | null;
+  lastSent?: LastSent | null;
 }): Record<string, unknown> {
   const { form } = copy;
   return {

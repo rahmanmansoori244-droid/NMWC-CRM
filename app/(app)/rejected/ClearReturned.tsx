@@ -16,6 +16,9 @@
  * (lib/paper-copies.ts), which the question says too. `form`: the empty form, where this
  * page has it; he goes on there with them.
  *
+ * `then`: the page after it, where the button stands on a form. Not on Work and Needs correction:
+ * the answer of the action has drawn that list anew, and emptied Next's memory of the others.
+ *
  * Without `paper`, a customer change: his correction of what he had sent goes from this phone
  * too (lib/device-drafts.ts clearCorrectionOf), and the question says so when there is one.
  * What he typed into the customer as it is stays.
@@ -27,6 +30,7 @@
 import { useEffect, useState, useTransition } from 'react';
 import { clearReturnedEditAction } from '@/services/edits';
 import { ConfirmModal } from '@/components/nmwc/ConfirmModal';
+import { NextPageWaits } from '@/components/nmwc/PageOnItsWay';
 import { announceRequestClosed, clearCorrectionOf, correctionsOf } from '@/lib/device-drafts';
 import { leaveHeldBy, onLeaveHoldChange } from '@/lib/leave-guard';
 import { hardReplace } from '@/lib/navigate';
@@ -40,7 +44,7 @@ export function ClearReturned({
   form,
 }: {
   editId: string;
-  then: string;
+  then?: string;
   paper?: ClearedPapers;
   form?: string;
 }) {
@@ -51,6 +55,8 @@ export function ClearReturned({
   const [correction, setCorrection] = useState(false);
   // Why the form beside it holds the page, from his tap until it does not any more.
   const [held, setHeld] = useState<string | null>(null);
+  // Done, and the next page is on its way. That can take time (lib/navigate.ts).
+  const [cleared, setCleared] = useState(false);
   useEffect(
     () =>
       onLeaveHoldChange(() => {
@@ -85,8 +91,10 @@ export function ClearReturned({
         else clearCorrectionOf(editId);
         // The form beside it, where there is one, writes nothing of it back.
         announceRequestClosed(editId);
-        // A document load: Today, Work and this list must not come from the router cache.
-        hardReplace(othersStay && form ? form : then);
+        setCleared(true);
+        // A document load: the form is of before, and so is what it says of the phone.
+        const to = othersStay && form ? form : then;
+        if (to) hardReplace(to);
       } catch {
         setError('No answer — we cannot tell if it was cleared. Tap again when you have signal.');
       }
@@ -103,12 +111,15 @@ export function ClearReturned({
       )}
       <button
         type="button"
-        disabled={pending}
+        disabled={pending || cleared}
         onClick={ask}
         className="min-h-11 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
       >
-        {pending ? 'Clearing…' : 'Nothing to send again — clear this'}
+        {cleared ? 'Cleared' : pending ? 'Clearing…' : 'Nothing to send again — clear this'}
       </button>
+      <div role="status" className="text-sm font-medium text-slate-600">
+        {cleared && <NextPageWaits signal />}
+      </div>
       <ConfirmModal
         open={confirming}
         title={

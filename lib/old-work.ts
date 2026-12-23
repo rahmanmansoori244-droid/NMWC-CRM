@@ -112,7 +112,8 @@ const NO_ANSWER = 'A send of it got no answer.';
 const HELD: Record<Kind, (old: OldCopy) => Held | null> = {
   change({ copy }) {
     const paths = draftChangedPaths(copy);
-    if (paths?.length === 0) return null;
+    const correction = typeof copy.returnedId === 'string';
+    if (paths?.length === 0 && !correction) return null;
     const base = valuesOfBase(copy.base);
     // The name on file: a Manager may have begun to change it.
     const name = [base?.legalName, copy.legalName].find(
@@ -120,7 +121,7 @@ const HELD: Record<Kind, (old: OldCopy) => Held | null> = {
     );
     const who = name ? quoted(name) : 'A customer';
     // The boxes hold what he had sent as well, and nothing says which part he added.
-    if (typeof copy.returnedId === 'string') return { what: `${who}: your correction of a change that was sent back` };
+    if (correction) return { what: `${who}: your correction of a change that was sent back` };
     if (!paths) return { what: `${who}: changes you had made` };
     // The shops as the form numbered them. The list inside `base` is sorted by id.
     const shops = Object.keys(copy.branchStates ?? {}).map((id) => ({ id }));

@@ -116,7 +116,6 @@ export default async function RejectedPage() {
                   <div className="px-4 pb-3">
                     <ClearReturned
                       editId={e.id}
-                      then="/rejected"
                       paper={
                         isPaper && e.customerId
                           ? {

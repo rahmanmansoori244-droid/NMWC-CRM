@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useId, useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { Role, type CustomerStatus, type DayOfWeek, type PaymentTerms } from '@prisma/client';
 import { FormSection } from '@/components/nmwc/FormSection';
 import {
@@ -12,12 +13,15 @@ import { GpsCaptureButton, type Gps } from '@/components/nmwc/GpsCaptureButton';
 import { GPS_MAX_ACCURACY_M, isGpsTooInaccurate } from '@/lib/gps-accuracy';
 import { StepperInput } from '@/components/nmwc/StepperInput';
 import { PhotoCaptureSlot } from '@/components/nmwc/PhotoCaptureSlot';
+import { PageOnItsWay } from '@/components/nmwc/PageOnItsWay';
 import { PhotoQueueStatus } from '@/components/nmwc/PhotoQueueStatus';
 import { enrichmentPhotoCount, photoModeFor } from '@/lib/photo-pacing';
 import { postForm, noticeFor, SubmissionIds, type SubmitNotice } from '@/lib/submit-client';
 import { PHOTO_UPLOADING_MESSAGE, type SubmitReceipt } from '@/lib/submission';
 import { SubmitNoticeBox } from '@/components/nmwc/SubmitNoticeBox';
 import { hardReplace } from '@/lib/navigate';
+import { usePageIsGoing } from '@/lib/page-load';
+import { forgetPhoto, noteLateArrival, notePhoto, photoNow, savedSinceLoad } from '@/lib/saved-since-load';
 import { draftChangedPaths, draftIsStale, enrichmentBase } from '@/lib/enrichment-draft';
 import { isRequired, type SubmitGate } from '@/lib/submit-gate';
 import { gateScopeOf } from '@/lib/validation/gate-scope';
@@ -27,8 +31,11 @@ import {
   DEVICE_DRAFT_MAX_AGE_DAYS,
   deviceDraftExpired,
   draftAgeText,
+  editDraftKey,
+  moveCorrection,
   onRequestClosed,
   onSignOut,
+  unsentEditForms,
 } from '@/lib/device-drafts';
 import { EDIT_PAYLOAD_VERSION, fieldLabel, type BaseValue } from '@/lib/edit-values';
 import {
@@ -83,6 +90,14 @@ const RESTORED_LEAD = 'Restored a local draft from your last visit.';
 /** Said when a phone copy is dropped because the customer changed on the server since. */
 const STALE_DRAFT_MESSAGE =
   'Your offline draft is older than the latest server changes. The form has been refreshed — re-enter anything you still need.';
+
+/** On the form of what he had sent: this phone keeps changes of the customer as it is, too. */
+const OTHER_CHANGES = 'This phone also keeps changes that you made starting from the customer as it is.';
+/** …and on that one: his correction, which ends when this form arrives (lib/returned-work.ts). */
+const OTHER_CORRECTION =
+  'You also began to correct what was sent back. Your correction is not in this form. If you submit this form, your correction is removed from this phone.';
+const NOT_WAITING_MESSAGE =
+  'Your correction was removed from this phone: the change that was sent back is not waiting for you any more.';
 
 /** Why Submit waits after a STALE_FIELDS answer (ruling 1). */
 const UNRESOLVED_TITLE =
@@ -141,6 +156,7 @@ export function EnrichmentForm({
   sessionUserId,
   gate: gateProp,
   returned,
+  notWaiting,
 }: {
   customer: CustomerWithBranches;
   channels: ChannelWithSubs[];
@@ -178,6 +194,8 @@ export function EnrichmentForm({
    * as it is.
    */
   returned?: { id: string; prefill: FormState };
+  /** The sent-back update he asked for, when it does not wait for him any more: this is the customer as it is. */
+  notWaiting?: string;
 }) {
   const gate: SubmitGate = gateProp ?? 'FULL';
   const req = (field: string) => isRequired(field, gate);
@@ -263,17 +281,42 @@ export function EnrichmentForm({
   // read the INITIAL server snapshot only — so after taking the three required
   // photos the Submit button stayed disabled ("Missing: shop photo …") until the
   // salesman reloaded the page. Track the live slot state instead (go-live fix).
-  const [crPhotoId, setCrPhotoId] = useState<string | null>(customer.crPhotoId);
+  // And open on it: Back shows the page as it was first drawn, without a photo that he
+  // has taken here since (lib/saved-since-load.ts). It was "missing", and he took it again.
+  const [crPhotoId, setCrPhotoId] = useState(() => photoNow(`cr:${customer.id}`, customer.crPhotoId));
   const [branchPhotos, setBranchPhotos] = useState<
     Record<string, { shop: string | null; signboard: string | null }>
   >(() =>
     Object.fromEntries(
-      customer.branches.map((b) => [b.id, { shop: b.shopPhotoId, signboard: b.signboardPhotoId }])
+      customer.branches.map((b) => [
+        b.id,
+        {
+          shop: photoNow(`shop:${b.id}`, b.shopPhotoId),
+          signboard: photoNow(`signboard:${b.id}`, b.signboardPhotoId),
+        },
+      ])
     )
   );
-  function setBranchPhoto(branchId: string, slot: 'shop' | 'signboard', id: string | null) {
-    setBranchPhotos((s) => ({ ...s, [branchId]: { ...s[branchId], [slot]: id } }));
+  // Each of these is also called when he has left the form with the photo on its way. `sure`: not
+  // where he took the photo off and no answer came. The next page says then what the server has.
+  function setCrPhoto(id: string | null, sure = true) {
+    if (sure) notePhoto(`cr:${customer.id}`, customer.crPhotoId, id);
+    else forgetPhoto(`cr:${customer.id}`);
+    setCrPhotoId(id);
   }
+  function setBranchPhoto(
+    b: CustomerWithBranches['branches'][number],
+    slot: 'shop' | 'signboard',
+    id: string | null,
+    sure = true
+  ) {
+    if (sure) notePhoto(`${slot}:${b.id}`, slot === 'shop' ? b.shopPhotoId : b.signboardPhotoId, id);
+    else forgetPhoto(`${slot}:${b.id}`);
+    setBranchPhotos((s) => ({ ...s, [b.id]: { ...s[b.id]!, [slot]: id } }));
+  }
+  /** What a slot opens on. */
+  const photoOf = (id: string | null | undefined) =>
+    id ? { attachmentId: id, remoteUrl: `/api/photos/${id}`, photoMode } : null;
   // Photos still going up, in every slot — optional ones and retakes included,
   // which the gate below never sees (it reads a photo only once attached).
   // Submit leaves by a document load, and that aborts an upload in flight: the
@@ -354,9 +397,45 @@ export function EnrichmentForm({
   // ── Local draft auto-save (IndexedDB-lite via localStorage for v1) ───────
   // UXI-002: scope by user. Whether a saved draft may be restored is decided
   // by the server values it started from (item 22, lib/enrichment-draft.ts).
-  const draftKey = `nmwc:draft:${sessionUserId}:${customer.id}`;
-  // Launch fix: the sent-back update the boxes were filled from, if any.
+  // Launch fix: the sent-back update the boxes were filled from, if any. That form keeps a
+  // copy of its own: with one key for both, each deleted the other's work.
   const returnedId = returned?.id ?? null;
+  const draftKey = editDraftKey(sessionUserId, customer.id, returnedId);
+  // A page from before his change arrived (lib/saved-since-load.ts): loaded again, and that one says
+  // so. Until it is there this form stays shut and leaves the phone alone: a copy that goes here
+  // would be told on a page that he does not get to read.
+  const [older] = useState(() => canSubmit && savedSinceLoad.has(customer.id));
+  useEffect(() => {
+    if (older) hardReplace(`${window.location.pathname}${window.location.search}`, 'shut');
+  }, [older]);
+  /** The other form of this customer, when this phone keeps work of it: what is said at the top, and the way there. */
+  const [other, setOther] = useState<{ text: string; open?: 'Open it' | 'Open them'; returned?: string } | null>(null);
+  useEffect(() => {
+    if (older) return;
+    try {
+      moveCorrection(sessionUserId, customer.id);
+    } catch {
+      /* A phone that refuses its storage: said by the restore below. */
+    }
+    const forms = unsentEditForms(sessionUserId, customer.id);
+    if (notWaiting && forms.includes(notWaiting)) {
+      // By the page's word, and only of the one he asked for: Back shows an old page, and one
+      // drawn before his change was sent back would say so of every correction.
+      try {
+        window.localStorage.removeItem(editDraftKey(sessionUserId, customer.id, notWaiting));
+      } catch {
+        return;
+      }
+      setOther({ text: NOT_WAITING_MESSAGE });
+      return;
+    }
+    if (returnedId) {
+      if (forms.includes(null)) setOther({ text: OTHER_CHANGES, open: 'Open them' });
+      return;
+    }
+    const correction = forms.find((id) => id !== null);
+    if (correction) setOther({ text: OTHER_CORRECTION, open: 'Open it', returned: correction });
+  }, [older, sessionUserId, customer.id, returnedId, notWaiting]);
   // GpsCaptureButton reads its `initial` only when it mounts. A restore replaces
   // the branch GPS after that, so the chip kept showing the old point while the
   // form submitted the restored one — including a typed point and its reason
@@ -412,6 +491,7 @@ export function EnrichmentForm({
     ...(keptNow.customer.length > 0 || Object.keys(keptNow.branches).length > 0 ? { kept: keptNow } : {}),
   });
   useEffect(() => {
+    if (older) return;
     if (restoredForKeyRef.current === draftKey) return;
     restoredForKeyRef.current = draftKey;
     let saved: string | null;
@@ -435,9 +515,8 @@ export function EnrichmentForm({
       // from — what he sent (tagged with that request), or the customer as it
       // is. One started from what he sent never comes back on a plain visit, so
       // a value he was told not to send cannot ride along with a later edit; and
-      // an older one is not put over what he asked to have filled in. The next
-      // autosave replaces it, or removes it when nothing was changed. Past its
-      // seven days it is told and removed above this form (OldWorkRemoved).
+      // an older one is not put over what he asked to have filled in. Each has a
+      // key of its own; the mark is the check on it.
       if ((typeof d.returnedId === 'string' ? d.returnedId : null) !== returnedId) return;
       const age = draftAgeText(d.savedAt);
       // UXI-003: stale-draft guard. If the server values the draft started from
@@ -450,11 +529,13 @@ export function EnrichmentForm({
         // says whether it did) — one the old form wrote for a customer he had
         // only opened told him he had lost work he never did.
         const had = draftChangedPaths(d, userRole);
-        if (had === null) setInfo(STALE_DRAFT_MESSAGE);
-        else if (had.length > 0) {
+        if (had && had.length > 0) {
           setInfo(
             `${STALE_DRAFT_MESSAGE} It ${age ? `was saved ${age} and ` : ''}had changed: ${labelsForPaths(had, customer.branches).join(', ')}.`
           );
+        } else if (had === null || returnedId) {
+          // Or a refused value put back to what was on file: his too, and nothing to name.
+          setInfo(STALE_DRAFT_MESSAGE);
         }
         drop();
         return;
@@ -514,8 +595,15 @@ export function EnrichmentForm({
   // success deleted the newer ones from the phone. So the form is shut until the
   // render that has them. An effect of its own: the one above ends in several
   // places, on a phone that refuses its storage too, and the form opens after each.
+  // Not where the page is loaded again.
   const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  useEffect(() => {
+    if (!older) setHydrated(true);
+  }, [older]);
+  // Nor is it open while the app takes him elsewhere ("Nothing to send again", above this form):
+  // nothing that he does here is kept any more.
+  const going = usePageIsGoing();
+  const shut = !hydrated || (going && !arrived);
 
   // Set when a submit arrived and the page is leaving: from then on nothing
   // writes the phone copy — not a keystroke's autosave already due, which fired
@@ -523,7 +611,13 @@ export function EnrichmentForm({
   // landing during the document load (item 22 review; the create form's
   // phoneCopyGoneRef). The pending timer, so a replay that stays can drop it.
   const draftGoneRef = useRef(false);
-  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dueRef = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null);
+  const cancelDue = () => {
+    if (dueRef.current) clearTimeout(dueRef.current.timer);
+    dueRef.current = null;
+  };
+  // Set while this form is on the page: an answer that comes after he has left it moves nothing.
+  const unmountedRef = useRef(false);
   // And once Sign out has deleted it (lib/device-drafts.ts): the form stays on
   // screen until the sign-in page loads, and its autosave wrote the copy back.
   useEffect(
@@ -553,15 +647,18 @@ export function EnrichmentForm({
   // keep: the copy is removed, so a change undone does not come back either.
   // Nor is there on a sent-back change to which he added nothing: this page fills
   // in what he sent every time. "Keep mine" counts as his: it then leaves that out.
-  const savePhoneDraft = useCallback(() => {
-    if (typeof window === 'undefined' || draftGoneRef.current) return false;
-    const unsent = patchFor({ customer: values, branches: branchStates }, kept);
-    const asHeSentIt =
-      !!returned &&
+  // But a refused value put back to what is on file is his correction, though it sends nothing.
+  const nothingOfHis = () => {
+    if (!returned) return sentPaths(patch).length === 0;
+    return (
       kept.customer.length === 0 &&
       Object.keys(kept.branches).length === 0 &&
-      patchDifference(unsent, patchFor(returned.prefill, NO_KEPT_FIELDS)).length === 0;
-    if (asHeSentIt || sentPaths(unsent).length === 0) {
+      patchDifference(patch, patchFor(returned.prefill, NO_KEPT_FIELDS)).length === 0
+    );
+  };
+  const savePhoneDraft = useCallback(() => {
+    if (typeof window === 'undefined' || draftGoneRef.current) return false;
+    if (nothingOfHis()) {
       savedStampRef.current = null;
       try {
         window.localStorage.removeItem(draftKey);
@@ -573,9 +670,10 @@ export function EnrichmentForm({
     try {
       const copy = phoneDraftBody(values, branchStates, kept);
       const content = JSON.stringify(copy);
-      // Its age runs from the last change to it, not from the last visit.
-      const savedAt =
-        savedStampRef.current?.content === content ? savedStampRef.current.savedAt : Date.now();
+      // Written already, as old as it is: its age runs from the last change to it, not from the last
+      // visit. If it has left the phone since, what it holds has arrived, and it is not put back.
+      if (savedStampRef.current?.content === content) return true;
+      const savedAt = Date.now();
       window.localStorage.setItem(draftKey, JSON.stringify({ ...copy, savedAt }));
       savedStampRef.current = { content, savedAt };
       return true;
@@ -583,7 +681,7 @@ export function EnrichmentForm({
       setNotice({ tone: 'failed', text: 'Could not save the draft on this phone. Keep this page open; your entries are still here.', retry: false });
       return false;
     }
-    // patchFor and phoneDraftBody read this render's role, locks and returned
+    // nothingOfHis and phoneDraftBody read this render's role, locks and returned
     // id (all listed) and two refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey, values, branchStates, kept, userRole, lockName, lockCr, returnedId]);
@@ -595,10 +693,37 @@ export function EnrichmentForm({
     // Not from the server's values, before the phone's are in: a save of those
     // deleted the copy about to be put back.
     if (!hydrated) return;
-    const handle = setTimeout(savePhoneDraft, 500);
-    autosaveTimerRef.current = handle;
-    return () => clearTimeout(handle);
+    const save = () => {
+      dueRef.current = null;
+      savePhoneDraft();
+    };
+    const timer = setTimeout(save, 500);
+    dueRef.current = { timer, save };
+    return () => clearTimeout(timer);
   }, [hydrated, savePhoneDraft, rebaseGen]);
+
+  // …and at once when the page is hidden (the camera, another app), goes, or he taps a link: that
+  // half second may never end. Only what is due, so nothing after a submit that arrived.
+  useEffect(() => {
+    const now = () => {
+      const due = dueRef.current;
+      if (!due) return;
+      clearTimeout(due.timer);
+      due.save();
+    };
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') now();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('pagehide', now);
+    unmountedRef.current = false;
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', now);
+      unmountedRef.current = true;
+      now();
+    };
+  }, []);
 
   function setBranch(id: string, change: Partial<FormBranch>) {
     if (submitLockRef.current || arrived) return;
@@ -625,7 +750,7 @@ export function EnrichmentForm({
     setGpsGeneration((g) =>
       Object.fromEntries(customer.branches.map((b) => [b.id, (g[b.id] ?? 0) + 1]))
     );
-    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    cancelDue();
     savedStampRef.current = null;
     try {
       window.localStorage.removeItem(draftKey);
@@ -678,6 +803,8 @@ export function EnrichmentForm({
     loadedRef.current = next.loaded;
     // The phone copy now starts from these values (the autosave runs on rebaseGen).
     baseRef.current = enrichmentBase(next.loaded);
+    // Back shows this page with the values of before, and would take the copy for the older one.
+    savedSinceLoad.set(customer.id, 'a value saved since');
     setValues(next.state.customer);
     setBranchStates(next.state.branches);
     setKept(next.kept);
@@ -688,6 +815,42 @@ export function EnrichmentForm({
       setGpsGeneration((g) => ({ ...g, [id]: (g[id] ?? 0) + 1 }));
     }
     setRebaseGen((g) => g + 1);
+  }
+
+  /**
+   * It arrived: nothing writes the copy back, and it goes. With the customer as it is, his
+   * corrections of him go too: this request answers the one that was sent back
+   * (lib/returned-work.ts). Only where this form said so: one that it does not know of is told
+   * when he opens it.
+   */
+  function dropArrived() {
+    draftGoneRef.current = true;
+    cancelDue();
+    const corrections = other?.returned ? unsentEditForms(sessionUserId, customer.id).filter((id) => id !== null) : [];
+    for (const key of [draftKey, ...corrections.map((id) => editDraftKey(sessionUserId, customer.id, id))]) {
+      try {
+        if (typeof window !== 'undefined') window.localStorage.removeItem(key);
+      } catch {
+        /* Storage cleanup must not hide the server's receipt, nor prevent the navigation. */
+      }
+    }
+  }
+
+  /** Save draft was received: the phone keeps the copy from now on, however old his last change is (lib/device-drafts.ts). */
+  function keepSevenDaysMore(): boolean {
+    savedStampRef.current = null;
+    return savePhoneDraft();
+  }
+
+  /** Whether the phone's copy is still the one this form wrote. He may have opened the form again, and gone on. */
+  function copyIsThisForms(): boolean {
+    try {
+      const now = JSON.parse(window.localStorage.getItem(draftKey) ?? '') as Record<string, unknown>;
+      delete now.savedAt;
+      return JSON.stringify(now) === savedStampRef.current?.content;
+    } catch {
+      return false;
+    }
   }
 
   async function submit(isDraft: boolean) {
@@ -724,6 +887,20 @@ export function EnrichmentForm({
       const outcome = await postForm<SubmitReceipt>('customer-edit', { ...body, submissionId });
       const ids = idsRef.current!;
       ids.settle(outcome);
+      const landed = outcome.kind === 'answered' && outcome.result.ok ? outcome.result.data.state : null;
+      // Also while he is still here: "Already received" loads no page, and Back shows the one of before.
+      if (landed && landed !== 'DRAFT') savedSinceLoad.set(customer.id, submissionId);
+      if (unmountedRef.current) {
+        // He has left this form: no page of his moves any more. What went is off the phone, unless
+        // he has gone on with it since: then it is his work, and the next form says what it finds.
+        if (landed && copyIsThisForms()) {
+          if (landed === 'DRAFT') keepSevenDaysMore();
+          else window.localStorage.removeItem(draftKey);
+        }
+        // Where he is now can list what waits for him as it was before. No page shows such a draft.
+        if (landed && landed !== 'DRAFT') noteLateArrival();
+        return;
+      }
       // null for a first-time success and for field errors, which say
       // themselves; every other outcome is said beside the button.
       setNotice(noticeFor(outcome, { doubt: ids.doubt }));
@@ -764,8 +941,8 @@ export function EnrichmentForm({
       // Flush before acknowledging a first or replayed DRAFT, including a
       // response that beats the 500 ms debounce and an immediate page leave.
       if (isDraft && res.state === 'DRAFT') {
-        if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-        if (!savePhoneDraft()) {
+        cancelDue();
+        if (!keepSevenDaysMore()) {
           setNotice({ tone: 'failed', text: 'Draft received by the server. Could not save it on this phone; keep this page open to preserve your entries.', retry: false });
           return;
         }
@@ -774,15 +951,9 @@ export function EnrichmentForm({
         // It had already arrived: said above, beside the button. Stay — there
         // is nothing to send, and moving on would hide the answer.
         if (res.state === 'SUBMITTED' || res.state === 'APPROVED') {
-          // Drop the autosave already due before clearing the received copy.
           // A replay of Submit freezes the form even though it stays visible.
-          if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-          try {
-            if (typeof window !== 'undefined') window.localStorage.removeItem(draftKey);
-          } catch {
-            /* Storage cleanup must not hide the server's receipt. */
-          }
-          if (!isDraft) setArrived(true);
+          dropArrived();
+          setArrived(true);
         }
         return;
       }
@@ -800,16 +971,11 @@ export function EnrichmentForm({
                 '✓ Draft saved.'
               : pendingReplacesDraft
                 ? '✓ Draft saved on this phone. If the changes already waiting are approved first, they replace it.'
-                : `✓ Draft saved. It stays on this phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days after your last change, or until you submit.`,
+                : `✓ Draft saved. It stays on this phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days, or until you submit.`,
         });
         return;
       }
-      draftGoneRef.current = true;
-      try {
-        if (typeof window !== 'undefined') window.localStorage.removeItem(draftKey);
-      } catch {
-        /* Storage cleanup must not prevent confirmation and navigation. */
-      }
+      dropArrived();
       // Item 22: said beside the button BEFORE moving on — on weak signal the
       // next page can take a while, or fail to load, and the salesman must
       // already know that this arrived.
@@ -836,20 +1002,39 @@ export function EnrichmentForm({
   }
 
   return (
+    <>
     <fieldset
-      disabled={sending || arrived || !hydrated}
-      aria-busy={!hydrated || undefined}
-      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${hydrated ? '' : ' form-opening'}`}
+      disabled={sending || arrived || shut}
+      aria-busy={shut || undefined}
+      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${shut ? ' form-opening' : ''}`}
     >
+      {other && !arrived && (
+        <div role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-300">
+          <p>{other.text}</p>
+          {other.open && (
+            <Link
+              href={
+                other.returned
+                  ? `/customers/${customer.id}/edit?returned=${other.returned}`
+                  : `/customers/${customer.id}/edit`
+              }
+              className="mt-1 inline-flex min-h-11 items-center font-medium underline underline-offset-2"
+            >
+              {other.open}
+            </Link>
+          )}
+        </div>
+      )}
+      {/* Each of these says what was taken off this phone. */}
       {info && (
-        <div className="rounded-md bg-emerald-50 px-3 py-2 text-base font-medium text-emerald-700 ring-1 ring-emerald-200">
+        <div role="status" className="rounded-md bg-amber-50 px-3 py-2 text-base font-medium text-amber-900 ring-1 ring-amber-300">
           {info}
         </div>
       )}
       {/* Finding 5: what the phone copy put back, how old it is, and the way out.
           Inside the fieldset, so its buttons are off while a submit is on its
           way. Gone once nothing differs from the page any more. */}
-      {restored && changing.length > 0 && (
+      {restored && !nothingOfHis() && (
         <div
           role="status"
           className="rounded-md bg-emerald-50 px-3 py-2 text-emerald-800 ring-1 ring-emerald-200"
@@ -945,13 +1130,9 @@ export function EnrichmentForm({
               <PhotoCaptureSlot
                 kind="CR"
                 required={req('crPhoto') && !lockCrPhoto}
-                initial={
-                  customer.crPhotoId
-                    ? { attachmentId: customer.crPhotoId, remoteUrl: `/api/photos/${customer.crPhotoId}`, photoMode }
-                    : null
-                }
+                initial={photoOf(crPhotoId)}
                 attachTo={{ kind: 'customer', customerId: customer.id, slot: 'CR' }}
-                onChange={(p) => setCrPhotoId(p?.attachmentId ?? null)}
+                onChange={(p, sure) => setCrPhoto(p?.attachmentId ?? null, sure)}
                 onBusyChange={onPhotoBusy}
                 // Owner decision 2: shown, never captured, replaced or removed.
                 disabled={photosLocked || lockCrPhoto}
@@ -1103,7 +1284,7 @@ export function EnrichmentForm({
                 </p>
                 <GpsCaptureButton
                   key={`${restoreGeneration}:${gpsGeneration[b.id] ?? 0}`}
-                  disabled={sending || arrived}
+                  disabled={sending || arrived || going}
                   initial={gpsForButton(s.gps)}
                   saved={gpsForButton(loadedPoint(loadedRef.current.branches.find((x) => x.id === b.id) ?? b))}
                   onCapture={(g) => setBranch(b.id, { gps: g })}
@@ -1220,17 +1401,9 @@ export function EnrichmentForm({
                     required
                     capturedLat={s.gps?.lat}
                     capturedLng={s.gps?.lng}
-                    initial={
-                      b.shopPhotoId
-                        ? {
-                            attachmentId: b.shopPhotoId,
-                            remoteUrl: `/api/photos/${b.shopPhotoId}`,
-                            photoMode,
-                          }
-                        : null
-                    }
+                    initial={photoOf(branchPhotos[b.id]?.shop)}
                     attachTo={{ kind: 'branch', branchId: b.id, slot: 'SHOP' }}
-                    onChange={(p) => setBranchPhoto(b.id, 'shop', p?.attachmentId ?? null)}
+                    onChange={(p, sure) => setBranchPhoto(b, 'shop', p?.attachmentId ?? null, sure)}
                     onBusyChange={onPhotoBusy}
                     disabled={photosLocked}
                   />
@@ -1239,17 +1412,9 @@ export function EnrichmentForm({
                     required={req('signboardPhoto')}
                     capturedLat={s.gps?.lat}
                     capturedLng={s.gps?.lng}
-                    initial={
-                      b.signboardPhotoId
-                        ? {
-                            attachmentId: b.signboardPhotoId,
-                            remoteUrl: `/api/photos/${b.signboardPhotoId}`,
-                            photoMode,
-                          }
-                        : null
-                    }
+                    initial={photoOf(branchPhotos[b.id]?.signboard)}
                     attachTo={{ kind: 'branch', branchId: b.id, slot: 'SIGNBOARD' }}
-                    onChange={(p) => setBranchPhoto(b.id, 'signboard', p?.attachmentId ?? null)}
+                    onChange={(p, sure) => setBranchPhoto(b, 'signboard', p?.attachmentId ?? null, sure)}
                     onBusyChange={onPhotoBusy}
                     disabled={photosLocked}
                   />
@@ -1332,6 +1497,8 @@ export function EnrichmentForm({
         </div>
       )}
     </fieldset>
+    {(older || (going && !arrived)) && <PageOnItsWay />}
+    </>
   );
 }
 

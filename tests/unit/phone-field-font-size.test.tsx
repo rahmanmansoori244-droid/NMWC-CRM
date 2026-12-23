@@ -27,6 +27,7 @@ import { jsxElements } from '../support/jsx-ast';
 
 const h = vi.hoisted(() => ({ fn: () => {} }));
 vi.mock('next/navigation', () => ({
+  useSearchParams: () => null,
   useRouter: () => ({ replace: h.fn, push: h.fn, refresh: h.fn }),
 }));
 vi.mock('next/link', () => ({

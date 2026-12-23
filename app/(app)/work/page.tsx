@@ -7,6 +7,7 @@ import { Role, type Prisma } from '@prisma/client';
 import { OPEN_PROBLEM_ROW, WORK_BATCH_ROWS } from '@/lib/import-rows-view';
 import { batchAgeText, stagedBatchExpired, stagedLoadExpired } from '@/lib/import-batch-guard';
 import { batchLoadHistory } from '@/lib/import-master-lookup';
+import { DrawAgain } from '@/components/nmwc/DrawAgain';
 import { PageHeader } from '@/components/nmwc/PageHeader';
 import { EmptyState } from '@/components/nmwc/EmptyState';
 import Link from 'next/link';
@@ -472,6 +473,7 @@ export default async function WorkPage() {
 
   return (
     <main>
+      <DrawAgain />
       <PageHeader title="Work items" subtitle="Things that need your attention" />
       <div className="p-4 sm:p-6">
         {returnedCount > 0 && (
@@ -512,7 +514,7 @@ export default async function WorkPage() {
                     left his regions since: without this he could never clear it. */}
                 {it.clears && (
                   <div className="mt-2">
-                    <ClearReturned editId={it.id} then="/work" paper={it.clears} />
+                    <ClearReturned editId={it.id} paper={it.clears} />
                   </div>
                 )}
               </li>

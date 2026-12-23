@@ -1270,12 +1270,12 @@ test.describe('update flow: drafts on the phone and on the server', { tag: ['@ph
 
     // Save draft: said, and ONE draft row per salesman and customer, saved over in place (launch fix).
     await saveDraftButton(page).click();
-    await expect(page.getByText('✓ Draft saved. It stays on this phone for 7 days after your last change, or until you submit.')).toBeVisible();
+    await expect(page.getByText('✓ Draft saved. It stays on this phone for 7 days, or until you submit.')).toBeVisible();
     await expect.poll(async () => (await editsOn(c.id, 'DRAFT')).length).toBe(1);
     const second = world.name('Draft contact two');
     await page.getByLabel('Contact person *', { exact: true }).fill(second);
     await saveDraftButton(page).click();
-    await expect(page.getByText('✓ Draft saved. It stays on this phone for 7 days after your last change, or until you submit.')).toBeVisible();
+    await expect(page.getByText('✓ Draft saved. It stays on this phone for 7 days, or until you submit.')).toBeVisible();
     await expect.poll(async () => changeOf((await editsOn(c.id, 'DRAFT'))[0] ?? { fieldChanges: [] }, 'customer.contactPerson')?.after).toBe(second);
     expect(await editsOn(c.id, 'DRAFT')).toHaveLength(1);
     expect(await editsOn(c.id, 'SUBMITTED')).toHaveLength(0);

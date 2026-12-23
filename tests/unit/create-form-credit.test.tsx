@@ -26,6 +26,7 @@ vi.mock('@/components/nmwc/GpsCaptureButton', () => ({
 vi.mock('@/lib/navigate', () => ({ hardReplace: vi.fn() }));
 
 import { CreateCustomerForm, CREDIT_CHAIN_NOTE, type CreateFormInitial } from '@/app/(app)/customers/new/CreateCustomerForm';
+import { savedSinceLoad } from '@/lib/saved-since-load';
 
 /** What the form posts to the field-form route, as these tests read it. */
 type SentBody = {
@@ -40,6 +41,7 @@ let replies: unknown[] = [];
 beforeEach(() => {
   bodies = [];
   replies = [];
+  savedSinceLoad.clear(); // each test is a page that has just been loaded
   window.localStorage.clear();
   vi.stubGlobal('fetch', async (_url: string, init: RequestInit = {}) => {
     const body = JSON.parse(String(init.body));

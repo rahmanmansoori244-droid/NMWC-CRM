@@ -19,6 +19,7 @@
  * "Already received" if the first one landed, and writes nothing twice.
  */
 import { STALE_FIELDS_MESSAGE, type ActionResult } from '@/lib/errors';
+import { goesUp, serverAnswered } from '@/lib/going-up';
 import {
   alreadyReceivedMessage,
   FIX_FIELDS_MESSAGE,
@@ -64,10 +65,19 @@ export const MAINTENANCE_HEADER = 'x-nmwc-maintenance';
 
 const offlineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
-export async function postForm<T>(
+/** Sends a form, and says what became of it. No page load of the app cuts it off (lib/going-up.ts). */
+export function postForm<T>(
   form: FieldForm,
   body: Record<string, unknown>,
   { timeoutMs = SUBMIT_TIMEOUT_MS }: { timeoutMs?: number } = {}
+): Promise<SubmitOutcome<T>> {
+  return goesUp('send', post<T>(form, body, timeoutMs));
+}
+
+async function post<T>(
+  form: FieldForm,
+  body: Record<string, unknown>,
+  timeoutMs: number
 ): Promise<SubmitOutcome<T>> {
   // Sent even when the phone says it is offline: a wrong flag must not block
   // every try. It only decides the wording when the send then fails.
@@ -109,6 +119,7 @@ export async function postForm<T>(
     // can come after the commit, so this is not an answer about the write: keep
     // the submission id, and let the retry find out.
     if (!result.ok && TRANSIENT_DB_CODES.has(result.code)) return { kind: 'unconfirmed' };
+    serverAnswered();
     return { kind: 'answered', result };
   } catch {
     // No network interface before AND after: the request could not leave the

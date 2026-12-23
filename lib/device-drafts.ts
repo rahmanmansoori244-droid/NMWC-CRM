@@ -1,6 +1,7 @@
 /**
  * The form copies kept in this browser's localStorage, per user (UXI-002): the
- * enrichment form's `nmwc:draft:<userId>:<customerId>` (EnrichmentForm), the
+ * enrichment form's `nmwc:draft:<userId>:<customerId>`, with `:<editId>` after it for
+ * his correction of a change that was sent back (EnrichmentForm), the
  * new-customer form's `nmwc:create:<userId>:<editId|new>` (CreateCustomerForm),
  * the signed-application pages' `nmwc:create:<userId>:signed:<editId>`
  * (SignedFormUpload) and the renewed credit papers'
@@ -18,7 +19,8 @@
  * unsent came back weeks later inside an unrelated edit; and the edit form wrote
  * one for every customer merely opened, so Sign out counted "unsent forms" that
  * held nothing. A copy is now kept for DEVICE_DRAFT_MAX_AGE_DAYS from the last
- * time its content changed, and the count is of copies that hold unsent work.
+ * time its content changed, or from the last Save draft of a customer's form, and
+ * the count is of copies that hold unsent work.
  * Past that time it is deleted, and he is told what it was (lib/old-work.ts).
  *
  * Every storage call is guarded: a browser that refuses storage has nothing
@@ -31,9 +33,10 @@ export const DEVICE_DRAFT_PREFIXES = ['nmwc:draft:', 'nmwc:create:'] as const;
 
 /**
  * How long unsent work stays on the phone, counted from the last change to it
- * (`savedAt`) — opening the form again does not make a copy younger. Seven days
- * is what the salesman guide has always said (scripts/build-role-guides.ts:
- * "it stays on your phone for 7 days").
+ * (`savedAt`) — opening the form again does not make a copy younger. Save draft on
+ * a customer's form does: no page shows the draft that the server then has, so this
+ * copy is his only way back to it. Seven days is what the salesman guide has always
+ * said (scripts/build-role-guides.ts: "it stays on your phone for 7 days").
  */
 export const DEVICE_DRAFT_MAX_AGE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -63,6 +66,14 @@ export function draftAgeText(savedAt: unknown, now: number = Date.now()): string
   if (seconds < 3600) return ago(Math.floor(seconds / 60), 'minute');
   if (seconds < 86_400) return ago(Math.floor(seconds / 3600), 'hour');
   return ago(Math.floor(seconds / 86_400), 'day');
+}
+
+/**
+ * The edit form's keys: the customer as it is, and one per change of him that was sent back
+ * (the form that has filled in what he had sent). Two forms, so two copies.
+ */
+export function editDraftKey(userId: string, customerId: string, returnedId: string | null): string {
+  return `nmwc:draft:${userId}:${customerId}${returnedId ? `:${returnedId}` : ''}`;
 }
 
 /** The new-customer form's key: the never-saved form's one slot, or a saved request's. */
@@ -123,6 +134,9 @@ function holdsUnsentWork(key: string): boolean {
     const copy = d as Record<string, unknown>;
     if (deviceDraftExpired(copy.savedAt)) return false;
     if (key.startsWith('nmwc:draft:')) {
+      // His correction of a change that was sent back is work whatever it changes: it can be the
+      // refused value put back to what is on file.
+      if (typeof copy.returnedId === 'string') return true;
       // The edit form: what it changes from the values it started from. None
       // readable (no base) means nothing says it holds no change.
       const changed = draftChangedPaths(copy);
@@ -140,6 +154,45 @@ function holdsUnsentWork(key: string): boolean {
 export function countDeviceDrafts(userId: string): number {
   const copies = ownKeys(userId).filter(holdsUnsentWork);
   return new Set(copies.map((k) => PAPER_LIST.exec(k)?.[1] ?? k)).size;
+}
+
+/**
+ * The version before kept both copies of a customer under his one key. A correction found there
+ * goes to the key of its own, before a form of his reads or writes. Throws where the browser
+ * refuses storage.
+ */
+export function moveCorrection(userId: string, customerId: string): void {
+  const plain = editDraftKey(userId, customerId, null);
+  const raw = window.localStorage.getItem(plain) ?? '';
+  let of: unknown;
+  try {
+    of = (JSON.parse(raw) as { returnedId?: unknown } | null)?.returnedId;
+  } catch {
+    return;
+  }
+  if (typeof of !== 'string' || of === '') return;
+  // Off the old key first: a full phone has no room for both, and left there the plain form
+  // would write over it.
+  window.localStorage.removeItem(plain);
+  try {
+    window.localStorage.setItem(editDraftKey(userId, customerId, of), raw);
+  } catch (e) {
+    window.localStorage.setItem(plain, raw);
+    throw e;
+  }
+}
+
+/**
+ * Which forms of this customer hold unsent work on this phone: null for the customer as it is,
+ * else the id of the change that was sent back.
+ */
+export function unsentEditForms(userId: string, customerId: string): (string | null)[] {
+  const plain = editDraftKey(userId, customerId, null);
+  return ownKeys(userId).flatMap((key) =>
+    (key === plain || key.startsWith(`${plain}:`)) && holdsUnsentWork(key)
+      ? [key.slice(plain.length + 1) || null]
+      : []
+  );
 }
 
 /** Deletes this user's form copies from this browser; returns how many went. */
@@ -195,11 +248,20 @@ export function clearCorrectionOf(returnedId: string): void {
  * then on writes nothing on that page. A page opened later starts afresh.
  */
 const SIGNING_OUT = 'nmwc:signing-out';
+let signOut = { from: '', at: 0 };
 
 /** Sign out is on its way: no form writes its copy from now on. */
 export function announceSignOut(): void {
+  signOut = { from: window.location.href, at: Date.now() };
   window.dispatchEvent(new Event(SIGNING_OUT));
 }
+
+/**
+ * Whether it still is: a page load now would cut it off (lib/navigate.ts). Not for good. Without a
+ * signal it fails, and he is still here.
+ */
+export const signingOut = (): boolean =>
+  window.location.href === signOut.from && Date.now() - signOut.at < 30_000;
 
 /** `stop` runs when Sign out is announced; returns the unsubscribe (an effect's cleanup). */
 export function onSignOut(stop: () => void): () => void {

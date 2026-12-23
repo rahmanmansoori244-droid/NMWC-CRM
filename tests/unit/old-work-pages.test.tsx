@@ -48,6 +48,7 @@ vi.mock('@/lib/auth', () => ({
   auth: async () => ({ user: { id: 'u1', role: 'SALESMAN', username: 'mct01' } }),
 }));
 vi.mock('next/navigation', () => ({
+  useSearchParams: () => null,
   redirect: (to: string) => {
     throw new Error(`REDIRECT ${to}`);
   },
@@ -167,6 +168,8 @@ import {
 import { createDraftKey, paperPagesDraftKey, signedFormDraftKey } from '@/lib/device-drafts';
 import { enrichmentBase } from '@/lib/enrichment-draft';
 import { draftBranchStates, loadedFormState, type LoadedCustomer } from '@/lib/enrichment-patch';
+import { setPageLoad } from '@/lib/page-load';
+import { savedSinceLoad } from '@/lib/saved-since-load';
 import { inTheFirstMoment } from '../support/first-moment';
 
 const DAY = 24 * 3_600_000;
@@ -282,6 +285,8 @@ const signedPages = (ids: string[]) =>
 const OTHER = 'nmwc:draft:u1:c-other';
 const OTHER_LINE = '“Corner Shop B”: Notes (last changed 9 days ago)';
 const OWN = 'nmwc:draft:u1:c1';
+/** His correction of the change of that customer that came back (sentBackChange). */
+const CORRECTION = 'nmwc:draft:u1:c1:e-back';
 const NEW = createDraftKey('u1', null);
 const put = (key: string, copy: string) => window.localStorage.setItem(key, copy);
 const keys = () => Object.keys(window.localStorage).sort();
@@ -323,6 +328,8 @@ beforeEach(() => {
   replies = [];
   window.localStorage.clear();
   window.sessionStorage.clear();
+  savedSinceLoad.clear();
+  setPageLoad(null);
   window.history.replaceState(null, '', '/customers/new');
   vi.stubGlobal('fetch', async () => {
     if (replies.length === 0) throw new TypeError('Failed to fetch');
@@ -480,6 +487,30 @@ describe('the message stays while he works', () => {
   });
 });
 
+// Back shows a draft as it was before his last save, and the page is loaded again (lib/navigate.ts).
+// It took the old copy off the phone and named it, and was gone a moment later.
+describe('a page that is about to be loaded again tells nothing, and takes nothing off the phone', () => {
+  it('the next page does', async () => {
+    h.requests.e1 = request();
+    put(OTHER, changeOf('Corner Shop B'));
+    savedSinceLoad.set('e1', 'a later save of his');
+    nav.hardReplace.mockImplementation((url: string) => setPageLoad({ url, waitsFor: null }));
+    window.history.replaceState(null, '', '/customers/new?edit=e1');
+    const before = await open(newPage('e1'));
+    expect(nav.hardReplace.mock.calls).toEqual([['/customers/new?edit=e1', 'shut']]);
+    expect(note()).toBeNull();
+    expect(keys()).toEqual([OTHER]);
+    before.unmount();
+
+    // The new document.
+    savedSinceLoad.clear();
+    setPageLoad(null);
+    await open(newPage('e1'));
+    expect(told()).toEqual([OTHER_LINE]);
+    expect(keys()).toEqual([]);
+  });
+});
+
 describe('each old copy is told once', () => {
   it('a customer’s own by his form, and not again on top; another’s on top', async () => {
     put(OWN, changeOf('Al Noor Trading'));
@@ -521,9 +552,12 @@ describe('each old copy is told once', () => {
     expect(keys()).toEqual([]);
   });
 
-  it('…and his correction, when he opens the customer as he is', async () => {
+  it.each([
+    ['under its own key', CORRECTION],
+    ['as the version before kept it', OWN],
+  ])('…and his correction, when he opens the customer as he is (%s)', async (_how, key) => {
     sentBackChange();
-    put(OWN, changeOf('Al Noor Trading', { returnedId: 'e-back', contactPerson: 'Corrected' }));
+    put(key, changeOf('Al Noor Trading', { returnedId: 'e-back', contactPerson: 'Corrected' }));
     await open(editPage());
     expect(told()).toEqual([
       '“Al Noor Trading”: your correction of a change that was sent back (last changed 9 days ago)',
@@ -698,18 +732,40 @@ describe('the page does not leave over a message he has not read', () => {
     expect(nav.hardReplace).not.toHaveBeenCalled();
     expect(told()).toEqual([OTHER_LINE]);
     expect(screen.queryAllByRole('textbox')).toEqual([]);
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Open the draft']);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Open the draft', 'Start a new customer']);
     // What he had added since that send waits under the draft, as before.
     expect(keys()).toEqual([createDraftKey('u1', 'd9')]);
     expect(underTheDraft()).toMatchObject(addedSince);
     tap('Open the draft');
-    expect(nav.hardReplace.mock.calls).toEqual([[DRAFT]]);
+    expect(nav.hardReplace.mock.calls).toEqual([[DRAFT, 'shut']]);
   });
 
-  it('nothing was removed: the draft opens at once, as before', async () => {
+  // "New customer" in the menu did nothing here: it is the page he is on.
+  it('…or goes on with the next shop: a blank page, and what he had added waits under the draft', async () => {
+    put(OTHER, changeOf('Corner Shop B'));
     await open(newPage());
-    await waitFor(() => expect(nav.hardReplace.mock.calls).toEqual([[DRAFT]]));
+    await screen.findByText(LANDED);
+    tap('Start a new customer');
+    expect(nav.hardReplace.mock.calls).toEqual([['/customers/new', 'shut']]);
+    expect(underTheDraft()).toMatchObject(addedSince);
+  });
+
+  it('it had been submitted, and came back to him since: it says so, and he opens the request', async () => {
+    replies = [answered({ editId: 'd9', state: 'NEEDS_CORRECTION', replayed: true })];
+    put(OTHER, changeOf('Corner Shop B'));
+    await open(newPage());
+    await screen.findByText('Your last send arrived after all, and it was sent back to you since.');
     expect(screen.queryByText(LANDED)).toBeNull();
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Open the request', 'Start a new customer']);
+    expect(underTheDraft()).toMatchObject(addedSince);
+    tap('Open the request');
+    expect(nav.hardReplace.mock.calls).toEqual([[DRAFT, 'shut']]);
+  });
+
+  it('nothing was removed: the draft opens at once, and until it is there he reads why', async () => {
+    await open(newPage());
+    await waitFor(() => expect(nav.hardReplace.mock.calls).toEqual([[DRAFT, 'shut']]));
+    expect(screen.getByText(LANDED)).toBeTruthy();
     expect(underTheDraft()).toMatchObject(addedSince);
   });
 
@@ -728,11 +784,31 @@ describe('the page does not leave over a message he has not read', () => {
         await waitFor(() =>
           old ? expect(page.textContent).toContain(LANDED) : expect(nav.hardReplace).toHaveBeenCalled()
         );
-        expect(nav.hardReplace.mock.calls).toEqual(old ? [] : [[DRAFT]]);
+        expect(nav.hardReplace.mock.calls).toEqual(old ? [] : [[DRAFT, 'shut']]);
         expect(underTheDraft()).toMatchObject(addedSince);
       },
       { busy: 50 }
     );
+  });
+});
+
+describe('his correction, and the customer as he is', () => {
+  // Next keeps the form on the page when only the ?returned= of the address changes.
+  it('"Open it" on a change that waits for him no more: he is told so, and has what he typed a moment before', async () => {
+    sentBackChange();
+    const correction = { returnedId: 'e-back', contactPerson: 'Corrected', savedAt: daysAgo(1) };
+    put(CORRECTION, changeOf('Al Noor Trading', correction));
+    const page = await open(editPage());
+    expect(said(/^You also began to correct what was sent back\./)).not.toBeNull();
+    expect(screen.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', '/customers/c1/edit?returned=e-back');
+    type('Notes', 'Two doors from the mosque');
+    // He had cleared it from his other phone.
+    h.sentBack = [];
+    page.rerender(await editPage('e-back'));
+    expect(said(/^Your correction was removed from this phone: the change that was sent back is not waiting for you any more\.$/)).not.toBeNull();
+    expect(said(/^You also began/)).toBeNull();
+    expect(box('Notes')).toHaveValue('Two doors from the mosque');
+    expect(keys()).toEqual([OWN]);
   });
 });
 
@@ -751,11 +827,27 @@ describe('"Nothing to send again" on a customer change', () => {
     expect(keys()).toEqual([OWN]);
   });
 
+  // The form writes half a second after he types. His correction was on the phone a moment after he
+  // had given it up, and was named to him a week later as work that he had lost.
+  it('cleared within half a second of typing: the correction that is not on the phone yet does not come there', async () => {
+    sentBackChange();
+    await open(editPage('e-back'));
+    type('Contact person *', 'Corrected');
+    tap('Nothing to send again — clear this');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Clear it' }));
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/c1/edit'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 700));
+    });
+    window.dispatchEvent(new Event('pagehide'));
+    expect(keys()).toEqual([]);
+  });
+
   it('beside its form: the correction leaves the phone, and nothing writes it back while the page goes', async () => {
     sentBackChange();
     await open(editPage('e-back'));
     type('Contact person *', 'Corrected');
-    await waitFor(() => expect(keys()).toEqual([OWN]));
+    await waitFor(() => expect(keys()).toEqual([CORRECTION]));
     type('Notes', 'Typed just before'); // its save is due in half a second
     tap('Nothing to send again — clear this');
     expect(screen.getByRole('dialog').textContent).toContain('The correction you started on this phone is removed.');

@@ -421,6 +421,22 @@ export function dropSentPapers(
   }
 }
 
+/**
+ * Whether these papers are on the phone just as they were sent. He may have opened the form again
+ * since: with nothing done there, nothing of them is unsent.
+ */
+export function keptAsSent(of: PaperCopiesOf, sent: readonly RenewedPaper[]): boolean {
+  try {
+    // In every list, whichever form he sent them from: dropSentPapers takes them out of all of them.
+    const kept = [...readLists(of).values()].flatMap((list) => list.papers);
+    return sent.every(({ kind, attachmentIds }) =>
+      kept.every((p) => p.kind !== kind || (!p.coming && p.ids.join() === attachmentIds.join()))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** A sent-back request its sender clears: the papers it still waits for, and every page that went with it. */
 export type ClearedPapers = PaperCopiesOf & {
   papers: readonly CreditDocumentKind[];

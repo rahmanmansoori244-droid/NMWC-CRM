@@ -20,7 +20,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => router }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => null, useRouter: () => router }));
 vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({
   PhotoCaptureSlot: ({ kind }: { kind: string }) => <span>{`${kind} photo`}</span>,
 }));

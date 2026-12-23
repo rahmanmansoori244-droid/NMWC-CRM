@@ -646,7 +646,7 @@ describe('a phone draft, restored', () => {
     const next = restoreBranchStates(
       prev(),
       { [B1]: { address: 'Way 9' }, ckforeignaaaaaaaaaaaaaaaa: { address: 'x' } },
-      [{ id: B1 }, { id: B2 }]
+      loaded().branches
     );
     expect(Object.keys(next).sort()).toEqual([B1, B2].sort());
     expect(next[B1]!.address).toBe('Way 9');
@@ -656,7 +656,7 @@ describe('a phone draft, restored', () => {
     const next = restoreBranchStates(
       prev(),
       { [B1]: { coolers: '7', address: null, gps: { lat: 'x' } } },
-      [{ id: B1 }]
+      loaded().branches
     );
     expect(next[B1]).toEqual(prev()[B1]);
   });
@@ -673,7 +673,7 @@ describe('a phone draft, restored', () => {
         },
       },
     };
-    expect(restoreBranchStates(prev(), saved, [{ id: B1 }])[B1]!.gps).toEqual({
+    expect(restoreBranchStates(prev(), saved, loaded().branches)[B1]!.gps).toEqual({
       lat: 23.6,
       lng: 58.4,
       accuracy: undefined,
@@ -693,7 +693,7 @@ describe('a phone draft, restored', () => {
     /** The next visit, which loads `now`: the box restored, and what a notes-only submit sends. */
     const restoreAt = (now: boolean, saved: Record<string, unknown>, opts: PatchOptions) => {
       const l = at(now);
-      const branches = restoreBranchStates(loadedFormState(l).branches, saved, [{ id: B1 }]);
+      const branches = restoreBranchStates(loadedFormState(l).branches, saved, l.branches);
       const s: FormState = { customer: { ...loadedFormState(l).customer, notes: 'x' }, branches };
       return { confirmed: branches[B1]!.confirmed, sent: build(l, s, opts).branches };
     };
@@ -723,6 +723,18 @@ describe('a phone draft, restored', () => {
 
     it('an untouched false saved before someone ticked it does not take the tick back', () => {
       expect(restoreAt(true, draftOf(false, false), MANAGER)).toEqual({ confirmed: true, sent: [] });
+    });
+
+    // A change that was sent back opens on what he had sent: the tick is in the box, and not on
+    // file. Compared with the box, the tick that he had taken off came back.
+    it('on a change that was sent back: "Counted" comes back as he left it, ticked or not', () => {
+      const asSent = { [B1]: { ...loadedFormState(at(false)).branches[B1]!, confirmed: true } };
+      const back = (saved: Record<string, unknown>, now: boolean) =>
+        restoreBranchStates(asSent, saved, at(now).branches)[B1]!.confirmed;
+      expect(back(draftOf(false, false), false)).toBe(false);
+      expect(back(draftOf(false, true), false)).toBe(true);
+      // Counted by somebody else since: the box keeps what the page shows.
+      expect(back(draftOf(false, false), true)).toBe(true);
     });
 
     it('a draft without the value it was loaded as keeps what the page loads, either way', () => {

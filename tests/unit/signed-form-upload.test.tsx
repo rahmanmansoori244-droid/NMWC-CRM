@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { startTransition, useState, type ReactNode } from 'react';
 import { CLOCK_AND_FRAMES, LATE_MS } from '../support/late-button';
 
 // Send takes no tap in its first second, and a full run is slow.
@@ -29,9 +30,12 @@ vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({
   },
 }));
 
+import { CreateCustomerForm, type CreateFormInitial } from '@/app/(app)/customers/new/CreateCustomerForm';
 import { SignedFormUpload } from '@/app/(app)/customers/new/SignedFormUpload';
 import { announceRequestClosed, announceSignOut, clearDeviceDrafts, countDeviceDrafts } from '@/lib/device-drafts';
 import { LEAVE_FORM_QUESTION, NO_PULL_REFRESH_CLASS } from '@/lib/leave-guard';
+import { setPageLoad } from '@/lib/page-load';
+import { forgetLateArrival, lateArrival, savedSinceLoad } from '@/lib/saved-since-load';
 
 const base = {
   editId: 'e1',
@@ -56,6 +60,9 @@ beforeEach(() => {
   h.slots = [];
   nav.hardReplace.mockReset();
   window.localStorage.clear();
+  savedSinceLoad.clear();
+  forgetLateArrival();
+  setPageLoad(null);
 });
 afterEach(() => {
   cleanup();
@@ -139,6 +146,144 @@ describe('SignedFormUpload', () => {
     await send();
     await waitFor(() => expect(h.post).toHaveBeenCalled());
     expect(h.post.mock.calls[0]![1]).toMatchObject({ attachmentIds: ['kept-2'] });
+  });
+});
+
+// He taps Send, and Work a moment later. Work was then loaded once more under his hands, whatever he
+// had begun there; and Back shows the page as it was first drawn, with the card open.
+describe('SignedFormUpload — an answer that comes after he has left the page', () => {
+  const PAGE = '/customers/new?edit=e1';
+  const inReview: CreateFormInitial = {
+    editId: 'e1',
+    version: 'v1',
+    state: 'SUBMITTED',
+    decisionReason: null,
+    pendingRole: 'Signed application',
+    customer: {
+      legalName: 'Blue Sea Cafe',
+      paymentTerms: 'CREDIT',
+      crNumber: '7654321',
+      channelId: '',
+      subChannelId: '',
+      primaryPhone: '+96891234567',
+      altPhone: '',
+      contactPerson: 'Said',
+      contactRole: '',
+      notes: '',
+      crPhotoAttachmentId: null,
+      email: '',
+    },
+    credit: { requestedCreditLimit: 500, requestedPaymentTermDays: 30 },
+    guaranteeAttachmentIds: [],
+    creditDocuments: { ID_CARD: [], MEMBERSHIP_CERT: [], VAT_CERT: [], TAX_CARD: [] },
+    branches: [],
+  };
+  /** The page as Next has it in memory: the card, and the request's own form below it. */
+  const open = () =>
+    render(
+      <>
+        <SignedFormUpload {...base} keptPageIds={['kept-1']} />
+        <CreateCustomerForm channels={[]} initial={inReview} sessionUserId="u1" signedFormOpen />
+      </>
+    );
+  beforeEach(() => window.history.replaceState(null, '', PAGE));
+  afterEach(() => window.history.replaceState(null, '', '/'));
+
+  /** Send, and he is in Work before the answer. */
+  const sendAndLeave = async () => {
+    let answer!: (outcome: unknown) => void;
+    h.post.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const page = open();
+    await send();
+    page.unmount();
+    window.history.pushState(null, '', '/work');
+    return (outcome: unknown) => act(async () => answer(outcome));
+  };
+
+  // React held back every page that he tapped until the answer was there, up to half a minute, and
+  // then he was on Work: not on the page he had tapped.
+  it('he can leave while it says "Sending…": the page that he taps is there at once', async () => {
+    let go!: () => void;
+    // As next/link does it: the page is drawn in a transition.
+    function Router({ card }: { card: ReactNode }) {
+      const [at, setAt] = useState('card');
+      go = () => startTransition(() => setAt('Customers'));
+      return at === 'card' ? card : <h1>{at}</h1>;
+    }
+    h.post.mockReturnValueOnce(new Promise(() => {}));
+    render(<Router card={<SignedFormUpload {...base} keptPageIds={['kept-1']} />} />);
+    await send();
+    expect(sendButton()).toHaveTextContent('Sending…');
+    act(() => go());
+    expect(screen.getByRole('heading', { name: 'Customers' })).toBeTruthy();
+  });
+
+  // The same list, whatever was in it by then, went with the first answer.
+  it('he is back on the card and has added a page: only the pages that went leave the phone', async () => {
+    const answer = await sendAndLeave();
+    window.localStorage.setItem(
+      'nmwc:create:u1:signed:e1',
+      JSON.stringify({ v: 1, savedAt: 1, token: '{"v":2}', ids: ['kept-1', 'added-since'] })
+    );
+    await answer({ kind: 'answered', result: { ok: true, data: { editId: 'e1', pages: 1, replayed: false } } });
+    expect(JSON.parse(window.localStorage.getItem('nmwc:create:u1:signed:e1')!)).toEqual({
+      v: 1,
+      savedAt: 1,
+      token: '{"v":2}',
+      ids: ['added-since'],
+    });
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+  });
+
+  it('…and they were not the ones that had arrived: he has not read it, so the list waits for the page of the request, which Back loads', async () => {
+    const answer = await sendAndLeave();
+    const list = JSON.stringify({ v: 1, savedAt: 1, token: '{"v":2}', ids: ['kept-1', 'added'] });
+    window.localStorage.setItem('nmwc:create:u1:signed:e1', list);
+    await answer({ kind: 'answered', result: { ok: false, code: 'SIGNED_FORM_ALREADY_SENT', message: 'Your pages already arrived.' } });
+    expect(window.localStorage.getItem('nmwc:create:u1:signed:e1')).toBe(list);
+    expect(lateArrival()).toBe(true);
+    window.history.pushState(null, '', PAGE);
+    open();
+    expect(nav.hardReplace.mock.calls).toEqual([[PAGE, 'shut']]);
+  });
+
+  it('while the page is about to be loaded again the card takes nothing: a photo taken now would be cut off', async () => {
+    open();
+    await waitFor(() => expect(sendButton()).toBeEnabled(), { timeout: 10_000 });
+    act(() => setPageLoad({ url: PAGE, waitsFor: 'signal' }));
+    expect(sendButton()).toBeDisabled();
+    expect(screen.getAllByTestId('slot')[0]!.closest('fieldset')).toBeDisabled();
+  });
+
+  it('the tab in which he had sent the request itself: that is no Send of these pages, and the card is open', async () => {
+    savedSinceLoad.set('e1', 'the id of his Submit');
+    render(<SignedFormUpload {...base} keptPageIds={['kept-1']} />);
+    await waitFor(() => expect(sendButton()).toBeEnabled(), { timeout: 10_000 });
+    expect(sendButton()).toHaveTextContent('Send signed application');
+  });
+
+  it('they arrived: he stays where he is, and Back does not offer to send them once more', async () => {
+    const answer = await sendAndLeave();
+    await answer({ kind: 'answered', result: { ok: true, data: { editId: 'e1', pages: 1, replayed: false } } });
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    // Work, where he is now, still asks for the signed application (components/nmwc/DrawAgain.tsx).
+    expect(lateArrival()).toBe(true);
+    window.history.pushState(null, '', PAGE);
+    open();
+    expect(nav.hardReplace.mock.calls).toEqual([[PAGE, 'shut']]);
+    // Not only in its first second, in which it never takes a tap.
+    await act(() => new Promise((r) => setTimeout(r, 1_100)));
+    expect(screen.getByRole('button', { name: 'Sent — loading…' })).toBeDisabled();
+  });
+
+  it('they were refused: Back shows the card as it was, and he can send again', async () => {
+    const answer = await sendAndLeave();
+    await answer({ kind: 'answered', result: { ok: false, code: 'FORBIDDEN', message: 'Not on your route.' } });
+    window.history.pushState(null, '', PAGE);
+    open();
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    await waitFor(() => expect(sendButton()).toBeEnabled(), { timeout: 10_000 });
+    expect(sendButton()).toHaveTextContent('Send signed application');
   });
 });
 
@@ -242,7 +387,7 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
     h.slots = [];
     render(<SignedFormUpload {...base} keptPageIds={['kept-1', 'kept-2']} />);
     expect(shown()).toEqual(['kept-2', 'p9', 'empty']);
-    expect(screen.getByText('Restored 1 page you had added on this phone (saved just now). Check them, then send.')).toBeTruthy();
+    expect(screen.getByText('Restored 1 page you had added on this phone (saved just now). Check them, then send.')).toHaveClass('bg-emerald-50');
   });
 
   it('a page only taken off comes back taken off, in other words', () => {
@@ -273,7 +418,8 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
     expect(shown()).toEqual(['kept-1', 'empty']);
     expect(
       screen.getByText('The pages you had added on this phone were not restored, because this request changed since. Take them again.')
-    ).toBeTruthy();
+    ).toHaveClass('bg-amber-50');
+    expect(screen.getByText(/^The pages you had added/)).toHaveAttribute('role', 'status');
     expect(stored()).toBeNull();
   });
 
@@ -300,8 +446,9 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
     const old = render(<SignedFormUpload {...base} />);
     expect(shown()).toEqual(['empty']);
     expect(
-      screen.getByText('Pages added on this phone 8 days ago were removed: unsent work is kept on the phone for 7 days. Take them again.')
-    ).toBeTruthy();
+      screen.getByText('Pages added on this phone 8 days ago were removed: unsent work is kept on the phone for 7 days. Take them again.'),
+      'not in the green of good news'
+    ).toHaveClass('bg-amber-50');
     expect(stored()).toBeNull();
     old.unmount();
 
@@ -389,6 +536,45 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
     expect(await screen.findByText('A page of the signed application was removed. Take it again.', {}, { timeout: 10_000 })).toBeTruthy();
     expect(stored()!.ids).toEqual(['p1']);
     expect(nav.hardReplace).not.toHaveBeenCalled();
+  });
+
+  // The server answered "it is there" with the pages of the first try, and the card said "Sent". The
+  // Finance Manager had one page of two, and nobody had told the salesman.
+  it('no answer, though it had arrived; he adds a page and sends again: he is told that this one was not sent, and the step is over', async () => {
+    render(<SignedFormUpload {...base} />);
+    addPage('p1');
+    h.post.mockResolvedValueOnce({ kind: 'unconfirmed' });
+    await send();
+    await screen.findByRole('button', { name: 'Try again' }, { timeout: 10_000 });
+    addPage('p2');
+    const REFUSED = 'Your pages already arrived at 14:40 — see Work. What you added or changed since was NOT sent.';
+    const broughtIntoView: (string | null)[] = [];
+    // jsdom has none.
+    Element.prototype.scrollIntoView = function (this: Element) {
+      broughtIntoView.push(this.textContent);
+    };
+    h.post.mockResolvedValueOnce({ kind: 'answered', result: { ok: false, code: 'SIGNED_FORM_ALREADY_SENT', message: REFUSED } });
+    await send();
+    expect((await screen.findByText(REFUSED, {}, { timeout: 10_000 })).getAttribute('role')).toBe('alert');
+    await waitFor(() => expect(broughtIntoView, 'the card is shorter now, and he looked at its end').toEqual([REFUSED]));
+    expect(h.post.mock.calls[1]![1].attachmentIds).toEqual(['p1', 'p2']);
+    // He sees which one it is, and cannot send it from here.
+    expect(shown()).toEqual(['p1', 'p2']);
+    expect(screen.queryByRole('button', { name: /Send|Sent|Try again/ })).toBeNull();
+    expect(screen.getByRole('heading').textContent).toBe('Signed credit application');
+    expect(stored()).toBeNull();
+    await waitFor(() => expect(unloadIsHeld(), 'nothing more to lose here').toBe(false));
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(lateArrival(), 'Work, where it sends him, is drawn again').toBe(true);
+  });
+
+  it('it arrived, and Work has to wait for a photo of another customer: that is said', async () => {
+    nav.hardReplace.mockImplementation((url: string) => setPageLoad({ url, waitsFor: 'photo' }));
+    h.post.mockResolvedValue({ kind: 'answered', result: { ok: true, data: { editId: 'e1', pages: 1, replayed: false } } });
+    render(<SignedFormUpload {...base} keptPageIds={['kept-1']} />);
+    await send();
+    expect(await screen.findByText('A photo is still going up. The page opens when it is in.', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(sendButton()).toHaveTextContent('Sent — loading…');
   });
 
   it('a withdrawn request and Sign out remove the list, and nothing writes it back', () => {

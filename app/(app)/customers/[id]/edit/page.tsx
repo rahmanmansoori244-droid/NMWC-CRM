@@ -177,11 +177,11 @@ export default async function EditCustomerPage({
   // asks for it — the rows on Work and Needs correction link with ?returned=, and
   // the banner offers it. Filled in on every visit, a value he was told NOT to
   // send went back with the next unrelated edit he made.
-  const [returnedId] = await openReturnedIds(prisma, session.user.id, {
-    customerId: customer.id,
-    updatesOnly: true,
-    take: 1,
-  });
+  const openIds = await openReturnedIds(prisma, session.user.id, { customerId: customer.id, updatesOnly: true });
+  // The one he asks for, while it waits for him: after a merge two can. Else the latest.
+  const returnedId = openIds.find((open) => open === asked) ?? openIds[0];
+  // Asked for, and answered or cleared since: the form says what became of his correction of it.
+  const notWaiting = typeof asked === 'string' && !openIds.includes(asked) ? asked : undefined;
   const returnedEdit = returnedId
     ? await prisma.customerEdit.findUnique({
         where: { id: returnedId },
@@ -289,7 +289,7 @@ export default async function EditCustomerPage({
 
       <EnrichmentForm
         // A new form when he switches between what he sent and the customer as it is.
-        key={returned ? `returned:${returnedId}` : 'live'}
+        key={returned ? `returned:${returnedId}` : `live:${notWaiting ?? ''}`}
         customer={customer}
         channels={channels}
         lockName={lockName}
@@ -304,6 +304,7 @@ export default async function EditCustomerPage({
         sessionUserId={session.user.id}
         gate={salesmanSubmitGate()}
         returned={returned && returnedId ? { id: returnedId, prefill: returned.state } : undefined}
+        notWaiting={notWaiting}
       />
       </OldWorkRemoved>
     </main>

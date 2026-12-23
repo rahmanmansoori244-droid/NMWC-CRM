@@ -21,12 +21,14 @@
  * removable, and sent again. A CASH request shows and sends none of these.
  */
 import { useCallback, useId, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import type { DayOfWeek, EditState, PaymentTerms } from '@prisma/client';
 import { FormSection } from '@/components/nmwc/FormSection';
 import { GpsCaptureButton, type Gps } from '@/components/nmwc/GpsCaptureButton';
 import { GPS_MAX_ACCURACY_M, isGpsTooInaccurate } from '@/lib/gps-accuracy';
 import { StepperInput } from '@/components/nmwc/StepperInput';
 import { useOldWorkShown } from '@/components/nmwc/OldWorkRemoved';
+import { PageOnItsWay } from '@/components/nmwc/PageOnItsWay';
 import { PhotoQueueStatus } from '@/components/nmwc/PhotoQueueStatus';
 import { createFormPhotoCount, photoModeFor } from '@/lib/photo-pacing';
 import { PhotoCaptureSlot } from '@/components/nmwc/PhotoCaptureSlot';
@@ -44,7 +46,10 @@ import {
   type SubmitReceipt,
 } from '@/lib/submission';
 import { SubmitNoticeBox } from '@/components/nmwc/SubmitNoticeBox';
+import { goesUp } from '@/lib/going-up';
 import { hardReplace } from '@/lib/navigate';
+import { usePageIsGoing } from '@/lib/page-load';
+import { noteLateArrival, savedSinceLoad } from '@/lib/saved-since-load';
 import { LabeledField as Field, errorTiedTo, groupNamedBy } from '@/components/nmwc/LabeledField';
 import { typedNumber } from '@/lib/digits';
 import {
@@ -61,15 +66,21 @@ import {
   createFormSummary,
   emptyCreateBranch,
   emptyCreateForm,
+  MAX_SENT,
+  MAX_UNANSWERED,
   parseCreateCopy,
+  parseSignedPagesCopy,
   serializeCreateCopy,
+  type CreateCopy,
   type CreateDraftBranch,
   type CreateDraftForm,
+  type LastSent,
 } from '@/lib/create-draft';
 import { whatItWas } from '@/lib/old-work';
 import {
   LEAVE_FORM_LOST_QUESTION,
   LEAVE_FORM_QUESTION,
+  onHisWay,
   useLeaveGuard,
   useNoPullToRefresh,
 } from '@/lib/leave-guard';
@@ -78,6 +89,7 @@ import {
   CREDIT_DOCUMENT_LABELS,
   GUARANTEE_REQUIRED_FOR_CREDIT,
   MAX_PAGES_PER_DOCUMENT,
+  MAX_SIGNED_FORM_PAGES,
   type CreditDocumentKind,
 } from '@/lib/credit-documents';
 import { CreditDocumentSlots, documentPages, type DocumentPages } from './CreditDocumentSlots';
@@ -205,6 +217,13 @@ function initialCreditDocuments(
 
 let branchKeyCounter = 1;
 
+const NEW_CUSTOMER_PATH = '/customers/new';
+/** The request that the address names: null for a new customer, undefined on another page. */
+const requestInAddress = (): string | null | undefined =>
+  window.location.pathname === NEW_CUSTOMER_PATH
+    ? new URLSearchParams(window.location.search).get('edit') || null
+    : undefined;
+
 /** A point's capture time as the copy keeps it. A time that cannot be read is given one fixed value, so the form never differs from itself. */
 function isoOf(at: Date): string {
   return Number.isNaN(at.getTime()) ? new Date(0).toISOString() : at.toISOString();
@@ -330,6 +349,72 @@ function formOfInitial(initial: CreateFormInitial): CreateDraftForm {
   };
 }
 
+/**
+ * Whether the send `id`, which has arrived, carried all that this copy holds: then nothing in it is
+ * unsent. By the form as it was sent: the server writes some of it down its own way (an e-mail in
+ * small letters, a credit limit without its zeros), and is not sent an e-mail typed before Cash.
+ */
+const carriedAll = (copy: CreateCopy, id: string | null | undefined): boolean =>
+  carriedForm(copy.lastSent, id) === comparableCreateForm(copy.form);
+
+/** The form that the send `id` carried, where the last send says it: that one, or one before it with the same form. */
+const carriedForm = (last: LastSent | null, id: string | null | undefined): string | null =>
+  id && last && (last.id === id || last.also?.includes(id)) ? last.form : null;
+
+/** What he added since a send that arrived, under the key of the request it made: grown on the version of that send. */
+function keepUnder(key: string, form: CreateDraftForm, savedAt: unknown, base: string) {
+  const at = typeof savedAt === 'number' ? savedAt : Date.now();
+  window.localStorage.setItem(key, JSON.stringify(serializeCreateCopy({ form, savedAt: at, unanswered: [], base })));
+}
+
+/**
+ * A send has arrived, and the form that sent it is not here to say so. What went leaves the phone.
+ * What he had added since waits under the request it made, for its page. Not a copy that does not
+ * name this send: it is of another shop by now.
+ */
+function settleCopy(
+  userId: string,
+  key: string,
+  landed: { editId: string; state: EditState },
+  submissionId: string
+) {
+  try {
+    const kept = parseCreateCopy(window.localStorage.getItem(key));
+    if (!kept || ![...kept.unanswered, ...kept.sent].includes(submissionId)) return;
+    // The old form's copy knows of no shops: laid over the request, it would take its photos off.
+    if (kept.version === 1) return;
+    // He has the never-saved form open again and goes on in it: it would write the copy anew
+    // beside this one. It stays, for the page of the request to take over (the restore below).
+    if (blankForms > 0 && key === createDraftKey(userId, null)) return;
+    if (!carriedAll(kept, submissionId)) {
+      // Already under its request, or there is one there, or it cannot be changed: left as it is.
+      const its = createDraftKey(userId, landed.editId);
+      const open = landed.state === 'DRAFT' || landed.state === 'NEEDS_CORRECTION';
+      if (key === its || !open || window.localStorage.getItem(its) !== null) return;
+      keepUnder(its, kept.form, kept.savedAt, submissionId);
+    }
+    window.localStorage.removeItem(key);
+  } catch {
+    /* The next new customer asks about it. */
+  }
+}
+
+/**
+ * The sends of this tab that are on their way, or have arrived. The next new-customer form can ask
+ * about one before it is there: that the server has no such send is not the last word then.
+ */
+const underway = new Set<string>();
+
+/** How many never-saved forms are on the page: they write the one slot that such a form has. */
+let blankForms = 0;
+
+/**
+ * The last send of a saved request from this tab, while it is on its way. He can leave the form,
+ * open the request again and save it once more. The server keeps what reaches it last: if the newer
+ * save did not wait, the older one could come in over it, when the phone has nothing of it any more.
+ */
+const onItsWay = new Map<string, { sent: LastSent; ended: Promise<unknown> }>();
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** What the restored-copy banner shows (code review 2026-11-10, finding 4). */
@@ -357,6 +442,7 @@ export function CreateCustomerForm({
   sessionUserId,
   startedOnOtherRoute = false,
   signedFormOpen = false,
+  signedPageIds = [],
 }: {
   channels: ChannelWithSubs[];
   initial: CreateFormInitial | null;
@@ -370,9 +456,11 @@ export function CreateCustomerForm({
   /**
    * The request waits at his signed-application step (SignedFormUpload keeps the
    * pages he has added on the phone): this form, read-only then, leaves that copy
-   * alone. At any other step a leftover of it is removed.
+   * alone. At any other step a leftover of it is removed, and he is told when it
+   * holds other pages than the request has: `signedPageIds`.
    */
   signedFormOpen?: boolean;
+  signedPageIds?: readonly string[];
 }) {
   // UAT-07: one id prefix per form instance, so the labels on the inline
   // selects can point at their controls. Branch rows append their own key.
@@ -381,8 +469,12 @@ export function CreateCustomerForm({
   // action was in flight on the page, `pending` stayed true after the answer
   // (EnrichmentForm says how; post-merge review of 30ec23a).
   const [sending, setSending] = useState(false);
+  // …and a Submit, not a Save draft: what he adds to a request that is on its way would not be in it.
+  const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [info, setInfo] = useState<string | null>(null);
+  // …and what is no good news: something left the phone, or may have been sent twice.
+  const [warning, setWarning] = useState<string | null>(null);
   const submitLockRef = useRef(false);
   const [editId, setEditId] = useState<string | null>(initial?.editId ?? null);
   // Item 22: what happened to the last submit, said beside the button; the
@@ -400,9 +492,9 @@ export function CreateCustomerForm({
   // that got no answer may have become that version, so its id counts too.
   const sentRef = useRef<string[]>([]);
   // …the draft's version as this form knows it (the page's, then each answered
-  // save's id), and the last send of a never-saved form with the form as sent.
+  // save's id), and the last send that may have landed, with the form as sent.
   const versionRef = useRef<string | null>(initial?.version ?? null);
-  const lastSentRef = useRef<{ id: string; form: string } | null>(null);
+  const lastSentRef = useRef<LastSent | null>(null);
   // Set once nothing may write the phone copy any more on this page: the
   // request was submitted, or withdrawn, or the reload check found it on the
   // server and is leaving for it — not even an autosave already due, which can
@@ -418,9 +510,16 @@ export function CreateCustomerForm({
       }),
     []
   );
-  // The reload check can outlive the form (a tap on Work while it waits);
-  // after unmount it must not remove, navigate or say anything.
+  // The reload check, and the answer to a send, can outlive the form (a tap on
+  // Work while it waits); after unmount neither removes, navigates or says anything.
   const unmountedRef = useRef(false);
+  // The address names another request than this form, and its page is being loaded (below).
+  const leavingRef = useRef(false);
+  const [leaving, setLeaving] = useState(false);
+  const left = () => unmountedRef.current || leavingRef.current;
+  const drawnWithout = initial === null;
+  // The app takes him elsewhere (Withdraw, below this form): nothing that he does here is kept.
+  const going = usePageIsGoing();
 
   // A SUBMITTED request is read-only for the salesman until it is decided; a
   // withdrawn one (launch fix: REJECTED, services/creates.ts) for good; and one
@@ -534,6 +633,8 @@ export function CreateCustomerForm({
   // not in the payload yet — its id arrives only when it is done — and the
   // document load of Work after Submit would abort it.
   const [uploading, setUploading] = useState(0);
+  const uploadingRef = useRef(0);
+  uploadingRef.current = uploading;
   // No NEW photo once a submit is on its way: it could not be in the request
   // that already left, and the /work navigation after the answer would cut
   // its upload off (item 22 review).
@@ -662,7 +763,7 @@ export function CreateCustomerForm({
   // that message with it unread: he opens it himself. By a ref: the check is the first render's.
   const oldWorkShownRef = useRef(false);
   oldWorkShownRef.current = useOldWorkShown();
-  const [landedDraft, setLandedDraft] = useState<string | null>(null);
+  const [landedDraft, setLandedDraft] = useState<{ editId: string; sentBack: boolean } | null>(null);
   // The copy as last written or restored, with its save time: its age runs
   // from the last change to it, not from the last visit.
   const stampRef = useRef<{ content: string; savedAt: number } | null>(null);
@@ -685,11 +786,12 @@ export function CreateCustomerForm({
       // just skipped — clearing every field must not leave the old text to return.
       // With such a send, a box put back as it was IS a change: the request may
       // hold what he had typed before.
-      if (
-        live.comparable === baselineRef.current &&
-        unansweredRef.current.length === 0 &&
-        sentRef.current.length === 0
-      ) {
+      const last = lastSentRef.current;
+      const unchanged = live.comparable === baselineRef.current && sentRef.current.length === 0;
+      // Or that send carried just this, and has arrived: the form it went from has heard it since.
+      const carried = last?.form === live.comparable && [...savedSinceLoad.values()].includes(last.id);
+      const inDoubt = unansweredRef.current.some((id) => !carried || !carriedForm(last, id));
+      if (!inDoubt && (unchanged || carried)) {
         stampRef.current = null;
         window.localStorage.removeItem(live.key);
         setStorageFailed(false);
@@ -743,13 +845,15 @@ export function CreateCustomerForm({
     document.addEventListener('visibilitychange', hidden);
     window.addEventListener('pagehide', writeCopy);
     unmountedRef.current = false;
+    if (drawnWithout) blankForms += 1;
     return () => {
       document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener('pagehide', writeCopy);
       unmountedRef.current = true;
+      if (drawnWithout) blankForms -= 1;
       writeCopy();
     };
-  }, [writeCopy]);
+  }, [writeCopy, drawnWithout]);
 
   /** Puts a whole form into the boxes: new shop keys and a new CR slot, so every photo slot and GPS chip shows it. */
   const applyForm = useCallback((f: CreateDraftForm) => {
@@ -773,10 +877,41 @@ export function CreateCustomerForm({
     setSlotGen((g) => g + 1);
   }, []);
 
+  // The form shows the request that the address names, as it was last saved. Two ways it did not:
+  //   - "New customer" in the side menu after Save draft. The page was drawn without the request,
+  //     so to Next it is the same page: the request stayed in the boxes, and the next shop was
+  //     saved over it;
+  //   - Back. Next draws the page as it was first drawn (lib/saved-since-load.ts): empty under the
+  //     address of a new customer he had saved, or a draft without its last save.
+  // Then what is unsent goes to the phone, the form is shut, and the page is loaded again. By the
+  // address itself: it is right before React draws the new id (nowSavedAs), and useSearchParams
+  // only after. Not on another page's address: Back changes it before this form is gone. But an
+  // older page is never his form, whatever the address says: after Back twice Next can show it as Work.
+  const search = useSearchParams();
+  const [older] = useState(
+    () => !!initial && (savedSinceLoad.get(initial.editId) ?? initial.version) !== initial.version
+  );
+  useEffect(() => {
+    const asked = requestInAddress();
+    if (asked === undefined && !older) return;
+    const wrong = drawnWithout ? asked !== editId : older;
+    if (wrong && !leavingRef.current) {
+      writeCopy();
+      hardReplace(`${window.location.pathname}${window.location.search}`, 'shut');
+    }
+    leavingRef.current = wrong;
+    setLeaving(wrong);
+  }, [search, drawnWithout, older, editId, writeCopy]);
+
   const restoredRef = useRef(false);
   useEffect(() => {
-    if (restoredRef.current) return;
+    // Nothing is read for a page that is about to go, nor written: these boxes are not his, and
+    // from blank ones the never-saved customer of the phone would be deleted.
+    if (restoredRef.current || leavingRef.current) return;
     restoredRef.current = true;
+    // A send of the never-saved form that got no answer made this request, and he opened it from
+    // Work, where that answer sends him: what he had added since belongs here.
+    if (initial?.version) settleCopy(sessionUserId, createDraftKey(sessionUserId, null), initial, initial.version);
     let raw: string | null = null;
     try {
       raw = window.localStorage.getItem(draftKey);
@@ -796,26 +931,53 @@ export function CreateCustomerForm({
       // saved, so no copy of it is kept — nor of the signed-application pages
       // once that step is not the one it waits at.
       drop();
-      // Said when he loses something by it. Not when the version on file is a send
-      // of his own from this copy. By its id, as the two can differ all the same: an
-      // e-mail he typed before he chose Cash is not sent. What he added after that send
-      // is not in it, and goes without a word (04-PENDING-WORK B10.6).
-      const arrivedSince = !!initial?.version && !!copy?.sent.includes(initial.version);
-      if (copy?.version === 2 && !arrivedSince && comparableCreateForm(copy.form) !== baselineRef.current) {
-        setInfo(
-          'What you had added to this request on this phone was removed: it cannot be changed here any more.'
+      // Said when he loses something by it. Not when the version on file is a send of his own that
+      // carried all of it. A copy from before that was kept for a saved request (no lastSent)
+      // cannot tell.
+      const arrivedWithIt =
+        !!copy &&
+        (carriedAll(copy, initial?.version) ||
+          (!copy.lastSent && !!initial?.version && copy.sent.includes(initial.version)));
+      if (copy?.version === 2 && !arrivedWithIt && comparableCreateForm(copy.form) !== baselineRef.current) {
+        setWarning(
+          'This request cannot be changed here any more. What you had added to it on this phone is not in it, and was removed.'
         );
       }
       if (editId && !signedFormOpen) {
+        const pagesKey = signedFormDraftKey(sessionUserId, editId);
         try {
-          window.localStorage.removeItem(signedFormDraftKey(sessionUserId, editId));
+          const pages = parseSignedPagesCopy(window.localStorage.getItem(pagesKey), MAX_SIGNED_FORM_PAGES)?.ids;
+          window.localStorage.removeItem(pagesKey);
+          const added = pages?.some((id) => !signedPageIds.includes(id));
+          if (added || (pages && pages.length !== signedPageIds.length)) {
+            setWarning(
+              `${
+                added
+                  ? 'Pages that you had added to the signed application on this phone were not sent, and were removed: they'
+                  : 'What you had changed in the pages of the signed application on this phone was not sent, and was removed: it'
+              } cannot be sent with this request any more.`
+            );
+          }
         } catch {
           /* ignore */
         }
       }
       return;
     }
+    // A save from the form he has left can still arrive, and be the version of this draft. Not the
+    // one that is on this page already: nothing in it is unsent any more.
+    const before = editId ? onItsWay.get(editId)?.sent : undefined;
+    if (before && before.id !== initial?.version) {
+      sentRef.current = [before.id];
+      lastSentRef.current = before;
+    }
     if (!copy) return;
+    // His last send had arrived, though no answer came, and he added nothing: not restored, and not
+    // told as old work, whatever its age.
+    if (carriedAll(copy, initial?.version)) {
+      drop();
+      return;
+    }
     const age = draftAgeText(copy.savedAt);
     const copyComparable = comparableCreateForm(copy.form);
     // Whether it holds anything the boxes do not already show.
@@ -827,7 +989,7 @@ export function CreateCustomerForm({
       // A never-saved one says which it was, and a send of it that may have arrived. Over a
       // saved request the page names it.
       if (holds || (!initial && copy.unanswered.length > 0)) {
-        setInfo(
+        setWarning(
           `An unsent copy of this form saved on this phone ${age ?? 'earlier'} was removed: unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days.${initial ? '' : whatItWas(copy)}`
         );
       }
@@ -847,7 +1009,7 @@ export function CreateCustomerForm({
       if (!grewOnThis || !holds) {
         drop();
         if (!grewOnThis && copy.version === 2 && holds) {
-          setInfo(
+          setWarning(
             'What you had added on this phone was not restored, because this draft was saved again since (from another phone or tab). The form shows what is saved now — check it and add anything that is missing.'
           );
         }
@@ -855,6 +1017,8 @@ export function CreateCustomerForm({
       }
       applyForm(copy.form);
       sentRef.current = copy.sent.filter((x) => x !== version);
+      // The send it still has to be told about, with the form as it went: the page of a request in review asks.
+      if (copy.lastSent && sentRef.current.includes(copy.lastSent.id)) lastSentRef.current = copy.lastSent;
       if (numericAge) stampRef.current = { content: copyComparable, savedAt: copy.savedAt as number };
       setBanner({ kind: 'saved', savedAt: copy.savedAt, summary: createFormSummary(copy.form) });
       return;
@@ -911,51 +1075,68 @@ export function CreateCustomerForm({
       for (const id of [...unanswered].reverse()) {
         const r = await fetchCreateReceipt(id);
         // Gone (he moved on): do nothing to the page he is on now.
-        if (unmountedRef.current) return;
-        if (r.kind === 'noAnswer') {
+        if (left()) return;
+        if (r.kind === 'noAnswer' || (!r.receipt && underway.has(id))) {
           noAnswer = true;
           continue;
         }
         checked.push(id);
         if (!r.receipt) continue;
-        // It landed: the request is on the server.
-        if (r.receipt.state === 'DRAFT') {
-          // A saved draft: open it. If the form holds more than that send
-          // carried (a photo taken after it, text typed since), that goes with
-          // him: the copy moves under the draft's own key, as grown on the
-          // version this send made, and the draft's page puts it back.
-          const live = liveRef.current;
-          const last = lastSentRef.current;
-          const addedSince = !textOnly && !(last?.id === id && last.form === live.comparable);
-          if (addedSince) {
-            try {
-              window.localStorage.setItem(
-                createDraftKey(sessionUserId, r.receipt.editId),
-                JSON.stringify(
-                  serializeCreateCopy({
-                    form: live.form,
-                    savedAt:
-                      stampRef.current?.content === live.comparable ? stampRef.current.savedAt : Date.now(),
-                    unanswered: [],
-                    base: id,
-                  })
-                )
-              );
-            } catch {
-              /* It could not be kept: the draft opens as it was saved. */
-            }
-          }
-          // Nothing writes the never-saved copy back — not even an autosave already due.
-          dropPhoneCopy();
-          setArrived(true);
-          if (oldWorkShownRef.current) setLandedDraft(r.receipt.editId);
-          else hardReplace(`/customers/new?edit=${r.receipt.editId}`);
-          return;
+        const { receipt } = r;
+        // It landed: the request is on the server. A photo on its way is his too: what follows
+        // would cut it off, or not count it.
+        if (uploadingRef.current > 0) setInfo(`Your last send arrived after all. ${PHOTO_UPLOADING_MESSAGE}`);
+        while (uploadingRef.current > 0) {
+          await new Promise((again) => setTimeout(again, 250));
+          if (left()) return;
         }
+        // Whether the form holds more than that send carried (a photo taken after it, text typed since).
+        const live = liveRef.current;
+        const addedSince = !textOnly && carriedForm(lastSentRef.current, id) !== live.comparable;
+        const savedAt = stampRef.current?.content === live.comparable ? stampRef.current.savedAt : Date.now();
+        // Nothing writes the never-saved copy back — not even an autosave already due. And it goes
+        // before another one is written: a full phone has no room for both.
         dropPhoneCopy();
         setArrived(true);
         setBanner(null);
-        setInfo(`Your last send arrived after all. ${alreadyReceivedMessage(r.receipt)}`);
+        setInfo(null);
+        const sentBack = receipt.state === 'NEEDS_CORRECTION';
+        let kept = true;
+        if (receipt.state === 'DRAFT' || sentBack) {
+          // A saved draft, or sent back to him since: open it. What he added goes with
+          // him: the copy moves under the request's own key, as grown on the
+          // version this send made, and the request's page puts it back.
+          try {
+            if (addedSince) keepUnder(createDraftKey(sessionUserId, receipt.editId), live.form, savedAt, id);
+          } catch {
+            kept = false;
+          }
+          if (kept) {
+            // Nor is it opened over the page that he has tapped, or gone Back to, and that is not
+            // drawn yet. Where that one does not come, or this one takes long, he can go on here.
+            const heOpensIt =
+              oldWorkShownRef.current || onHisWay() === 'link' || requestInAddress() === undefined;
+            if (heOpensIt) noteLateArrival();
+            else hardReplace(`/customers/new?edit=${receipt.editId}`, 'shut');
+            setLandedDraft({ editId: receipt.editId, sentBack });
+            return;
+          }
+        }
+        // Beside the button: he may have gone on since, and be far down the form.
+        const got = alreadyReceivedMessage(receipt);
+        setNotice(
+          addedSince
+            ? {
+                tone: 'failed',
+                text: `Your last send arrived after all. What you added after it is not in the request, and this phone does not keep it: write it down now.${
+                  receipt.state === 'SUBMITTED' || receipt.state === 'APPROVED' ? '' : ` ${got}`
+                }`,
+                retry: false,
+              }
+            : receipt.state === 'REJECTED'
+              ? { tone: 'failed', text: `Your last send arrived after all. ${got}`, retry: false }
+              : { tone: 'received', text: `Your last send arrived after all. ${got}` }
+        );
         checkDone();
         return;
       }
@@ -965,7 +1146,8 @@ export function CreateCustomerForm({
       writeCopy();
       checkDone();
       if (noAnswer) {
-        setInfo(
+        setInfo(null);
+        setWarning(
           textOnly
             ? 'Restored the details you typed on this phone. Your last send got no answer and may have arrived — when you have signal, check Work before adding photos again.'
             : 'Your last send got no answer and may have arrived — when you have signal, check Work before you send this form again.'
@@ -975,12 +1157,15 @@ export function CreateCustomerForm({
       // None landed: the form is all there is.
       setInfo(textOnly ? RESTORED_TEXT_ONLY : null);
     };
-    // Once, on mount (the ref above): the props it reads are this mount's.
+    // Once (the ref above), as it opens: the props it reads are this mount's. That is later where
+    // the address was wrong for it at first, and came right while its page was on its way.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [leaving]);
   // The form opens whichever way the restore above ended, on a request that cannot be changed
-  // too: he can still tap "Try again" of a photo that did not load.
-  useEffect(() => setHydrated(true), []);
+  // too: he can still tap "Try again" of a photo that did not load. Not where the page is loaded again.
+  useEffect(() => {
+    if (!leavingRef.current) setHydrated(true);
+  }, [leaving]);
   // It asks once the restored boxes are drawn: answered before that, it took the blank
   // form for what he had added since, and laid it over the draft that had landed.
   useEffect(() => {
@@ -1018,7 +1203,7 @@ export function CreateCustomerForm({
   // Finding 4: leaving with unsent work asks first, and a pull down at the top
   // of the page does not reload it (lib/leave-guard.ts).
   useLeaveGuard(
-    !readOnly && !arrived && (dirty || uploading > 0),
+    !readOnly && !arrived && !leaving && !going && (dirty || uploading > 0),
     storageFailed ? LEAVE_FORM_LOST_QUESTION : LEAVE_FORM_QUESTION
   );
   useNoPullToRefresh(!readOnly);
@@ -1072,7 +1257,8 @@ export function CreateCustomerForm({
       const inDoubt = unansweredRef.current.length > 0;
       unansweredRef.current = [];
       lastSentRef.current = null;
-      setInfo(inDoubt ? DISCARDED_SEND_IN_DOUBT : null);
+      setInfo(null);
+      setWarning(inDoubt ? DISCARDED_SEND_IN_DOUBT : null);
       // The discarded form's own notice ("No answer ... Tap Try again") goes
       // with it: its Try again would send the new form (review of the hunt fixes).
       setNotice(null);
@@ -1112,9 +1298,11 @@ export function CreateCustomerForm({
     setEditId(id);
     setBanner(null);
     setConfirmingReset(false);
-    // Pin the URL to this request so a refresh resumes it (no reload).
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', `/customers/new?edit=${id}`);
+    // Pin the URL to this request so a refresh resumes it (no reload). Not when he has gone Back:
+    // the address is another page's by then, or another request's. Nor where it names this request
+    // already: Next would give up the page that he has tapped meanwhile.
+    if (id !== editId && requestInAddress() === editId) {
+      window.history.replaceState(null, '', `${NEW_CUSTOMER_PATH}?edit=${id}`);
     }
     writeCopy();
   }
@@ -1128,8 +1316,10 @@ export function CreateCustomerForm({
     if (submitLockRef.current) return;
     submitLockRef.current = true;
     setSending(true);
+    setSubmitting(!isDraft);
     setErrors({});
     setInfo(null);
+    setWarning(null);
     // The notice stays while this try is in flight — its Try again reads
     // "Trying…" under the thumb — and each outcome below replaces it.
     lastWasDraftRef.current = isDraft;
@@ -1203,21 +1393,47 @@ export function CreateCustomerForm({
     // outcome settles it.
     const neverSaved = !editId;
     const triedBefore = idsRef.current.doubt === 'this';
-    const withThis = (ids: string[]) => [...ids.filter((x) => x !== submissionId), submissionId].slice(-3);
     const withoutThis = (ids: string[]) => ids.filter((x) => x !== submissionId);
-    if (neverSaved) {
-      unansweredRef.current = withThis(unansweredRef.current);
-      lastSentRef.current = { id: submissionId, form: sentForm };
-    } else {
-      sentRef.current = withThis(sentRef.current);
-    }
+    const withThis = (ids: string[], max: number) => [...withoutThis(ids), submissionId].slice(-max);
+    if (neverSaved) unansweredRef.current = withThis(unansweredRef.current, MAX_UNANSWERED);
+    else sentRef.current = withThis(sentRef.current, MAX_SENT);
+    const lastBefore = lastSentRef.current;
+    // The one before it can have arrived too. With the same form in it, the two are one for him.
+    const also = lastBefore?.form === sentForm ? withoutThis([...(lastBefore.also ?? []), lastBefore.id]) : [];
+    const thisSend: LastSent = { id: submissionId, form: sentForm, ...(also.length > 0 ? { also } : {}) };
+    lastSentRef.current = thisSend;
+    const key = liveRef.current.key;
     writeCopy();
+    underway.add(submissionId);
 
     try {
       // Item 22: over fetch, not the server action (lib/submit-client.ts).
-      const outcome = await postForm<SubmitReceipt>('customer-create', { ...payload, submissionId });
+      const send = () => postForm<SubmitReceipt>('customer-create', { ...payload, submissionId });
+      const older = editId ? onItsWay.get(editId) : undefined;
+      // On the list while it waits, too: Work has itself loaded again when the older one has arrived,
+      // and that load would cut this one off.
+      const sending = older ? goesUp('send', older.ended.then(send)) : send();
+      if (editId) onItsWay.set(editId, { sent: thisSend, ended: sending });
+      const outcome = await sending;
+      if (editId && onItsWay.get(editId)?.sent === thisSend) onItsWay.delete(editId);
       const ids = idsRef.current!;
       ids.settle(outcome);
+      const landed = outcome.kind === 'answered' && outcome.result.ok ? outcome.result.data : null;
+      if (!landed) underway.delete(submissionId);
+      // Not over the note of a later save: the first one of a request can be answered last.
+      else if (!neverSaved || !savedSinceLoad.has(landed.editId)) savedSinceLoad.set(landed.editId, submissionId);
+      if (unmountedRef.current) {
+        // He has left this form: no page and no address of his moves any more, and nothing is
+        // written over what he may have gone on with. A copy that names this send is settled: what
+        // arrived leaves the phone, and what he had added since waits for him under the request.
+        // Anything else is asked about by the next form that opens, as after a reload.
+        if (landed) {
+          settleCopy(sessionUserId, key, landed, submissionId);
+          // Where he is now can list the request as it was before, or not at all.
+          noteLateArrival();
+        }
+        return;
+      }
       // null for a first-time success; every other outcome is said beside
       // the button. The sends kept on the phone count as a doubt too: after
       // a reload they are not in this form's SubmissionIds, and an offline
@@ -1235,12 +1451,16 @@ export function CreateCustomerForm({
         if (refused || (unread && !triedBefore)) {
           if (neverSaved) unansweredRef.current = withoutThis(unansweredRef.current);
           else sentRef.current = withoutThis(sentRef.current);
+          // The one before it can have landed, with the same form in it.
+          lastSentRef.current = lastBefore;
           writeCopy();
         }
       }
       if (outcome.kind !== 'answered') return;
       const result = outcome.result;
       if (!result.ok) {
+        // An earlier send of his had arrived, "see Work": Work can still be as it was before.
+        if (result.code === 'REQUEST_ALREADY_SENT') noteLateArrival();
         if (result.fields) {
           // Any key without a rendered slot must still surface somewhere —
           // otherwise the submit appears to silently do nothing.
@@ -1264,7 +1484,7 @@ export function CreateCustomerForm({
           nowSavedAs(res.editId, submissionId, sentForm);
         } else {
           dropPhoneCopy();
-          if (res.state === 'SUBMITTED' || res.state === 'APPROVED') setArrived(true);
+          setArrived(true);
         }
         return;
       }
@@ -1279,17 +1499,33 @@ export function CreateCustomerForm({
         // draft, forward or on Back.
         setArrived(true);
         setNotice({ tone: 'received', text: '✓ Submitted for approval. It arrived — nothing more to do.' });
-        hardReplace('/work');
+        // Not over the page that he has asked for since ("New customer" in the side menu).
+        if (!leavingRef.current) hardReplace('/work');
       }
     } finally {
       submitLockRef.current = false;
       setSending(false);
+      setSubmitting(false);
     }
   }
 
   const bannerAge = banner ? draftAgeText(banner.savedAt) : null;
+  // His last save of it was a Submit then.
+  const wasSentBack = initial?.state === 'NEEDS_CORRECTION';
   // A never-saved form waits for the check of its unanswered send (H2).
   const resetBusy = sending || uploading > 0 || (!editId && checkingSend);
+
+  // At the top of the form. What left the phone, or may have been sent already, is no good news.
+  const said = (warning ?? info) && (
+    <div
+      role="status"
+      className={`rounded-md px-3 py-2 text-base font-medium ring-1 ${
+        warning ? 'bg-amber-50 text-amber-900 ring-amber-300' : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+      }`}
+    >
+      {warning ?? info}
+    </div>
+  );
 
   if (landedDraft) {
     // No boxes: nothing typed here would be kept.
@@ -1299,15 +1535,29 @@ export function CreateCustomerForm({
           role="status"
           className="rounded-md bg-emerald-50 px-3 py-2 text-base font-medium text-emerald-700 ring-1 ring-emerald-200"
         >
-          Your last send arrived after all: it is saved as a draft.
+          {landedDraft.sentBack
+            ? 'Your last send arrived after all, and it was sent back to you since.'
+            : 'Your last send arrived after all: it is saved as a draft.'}
         </p>
-        <button
-          type="button"
-          onClick={() => hardReplace(`/customers/new?edit=${landedDraft}`)}
-          className="min-h-11 rounded-md bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700"
-        >
-          Open the draft
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={going}
+            onClick={() => hardReplace(`${NEW_CUSTOMER_PATH}?edit=${landedDraft.editId}`, 'shut')}
+            className="min-h-11 rounded-md bg-brand-600 px-3 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+          >
+            {landedDraft.sentBack ? 'Open the request' : 'Open the draft'}
+          </button>
+          <button
+            type="button"
+            disabled={going}
+            onClick={() => hardReplace(NEW_CUSTOMER_PATH, 'shut')}
+            className="min-h-11 rounded-md border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          >
+            Start a new customer
+          </button>
+        </div>
+        {going && <PageOnItsWay next />}
       </div>
     );
   }
@@ -1318,11 +1568,7 @@ export function CreateCustomerForm({
     const heldName = held.name ? `“${held.name}”` : 'the unsaved form';
     return (
       <div className="space-y-4 p-4 sm:p-6">
-        {info && (
-          <div className="rounded-md bg-emerald-50 px-3 py-2 text-base font-medium text-emerald-700 ring-1 ring-emerald-200">
-            {info}
-          </div>
-        )}
+        {said}
         <section
           role="alert"
           aria-labelledby={`${uid}-held-title`}
@@ -1391,12 +1637,14 @@ export function CreateCustomerForm({
     );
   }
 
+  const shut = !hydrated || leaving || (going && !arrived);
   return (
-    // Not while a save is on its way: what he types meanwhile is kept (nowSavedAs).
+    <>
+    {/* Not while a Save draft is on its way: what he types meanwhile is kept (nowSavedAs). */}
     <fieldset
-      disabled={!hydrated}
-      aria-busy={!hydrated || undefined}
-      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${hydrated ? '' : ' form-opening'}`}
+      disabled={shut || submitting || arrived}
+      aria-busy={shut || undefined}
+      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${shut ? ' form-opening' : ''}`}
     >
       {/* Launch fix (review): a sent-back request saved as a draft since is a
           DRAFT that still carries the reason (only a submit clears it), and the
@@ -1419,11 +1667,7 @@ export function CreateCustomerForm({
           when it is decided.
         </div>
       )}
-      {info && (
-        <div className="rounded-md bg-emerald-50 px-3 py-2 text-base font-medium text-emerald-700 ring-1 ring-emerald-200">
-          {info}
-        </div>
-      )}
+      {said}
       {/* Finding 4: what the phone copy put back, how old it is, and the way out.
           Amber, not the green of a success: it is a reminder to check what
           came back (review of finding 4).
@@ -1441,7 +1685,9 @@ export function CreateCustomerForm({
           <p className="text-base font-medium">
             {banner.kind === 'new'
               ? 'Restored the details you typed on this phone — shops, GPS points and photos included.'
-              : 'Restored what you added on this phone after your last Save draft.'}
+              : wasSentBack
+                ? 'Restored what you added on this phone after you sent this request.'
+                : 'Restored what you added on this phone after your last Save draft.'}
           </p>
           <p className="mt-1 text-sm [overflow-wrap:anywhere]">
             {banner.kind === 'new'
@@ -1453,7 +1699,7 @@ export function CreateCustomerForm({
               <p className="text-sm font-medium">
                 {banner.kind === 'new'
                   ? 'Discard this unsent form? Its photos will have to be taken again.'
-                  : 'Go back to the draft as it was last saved? What you added since will be lost.'}
+                  : `Go back to the ${wasSentBack ? 'request as you sent it' : 'draft as it was last saved'}? What you added since will be lost.`}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <LateButton
@@ -1833,7 +2079,8 @@ export function CreateCustomerForm({
                 // judged at submit (finding 19), after a reload too.
                 saved={null}
                 onCapture={(g) => !readOnly && setBranch(s.key, { gps: g })}
-                disabled={readOnly}
+                // A point that comes while a Submit is on its way: "Location not updated — capture again".
+                disabled={readOnly || submitting || arrived || going}
                 required
               />
             </div>
@@ -2098,5 +2345,7 @@ export function CreateCustomerForm({
         </>
       )}
     </fieldset>
+    {(leaving || (going && !arrived)) && <PageOnItsWay />}
+    </>
   );
 }

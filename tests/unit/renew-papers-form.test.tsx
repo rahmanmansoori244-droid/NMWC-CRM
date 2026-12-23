@@ -82,7 +82,9 @@ import {
   LEAVE_FORM_QUESTION,
   NO_PULL_REFRESH_CLASS,
 } from '@/lib/leave-guard';
+import { setPageLoad } from '@/lib/page-load';
 import type { SentPaperRequest } from '@/lib/paper-copies';
+import { forgetLateArrival, lateArrival, savedSinceLoad } from '@/lib/saved-since-load';
 import { FIX_FIELDS_MESSAGE, PHOTO_UPLOADING_MESSAGE, UNCONFIRMED_MESSAGE } from '@/lib/submission';
 
 const SLOW = { timeout: 10_000 };
@@ -120,6 +122,8 @@ const props = (over: Partial<Props> = {}): Props => ({
   ...over,
 });
 const open = (over: Partial<Props> = {}) => render(<RenewPapersForm {...props(over)} />);
+/** It arrived, and the customer's page has loaded (hardReplace is mocked): what is opened next is of a new document. */
+const pageLoaded = () => savedSinceLoad.clear();
 /**
  * A request he has sent for this customer: its pages, and the papers of it that wait for him.
  * One that waits for none is with the approvers, or approved.
@@ -174,6 +178,9 @@ beforeEach(() => {
   nav.hardReplace.mockReset();
   window.localStorage.clear();
   window.sessionStorage.clear();
+  savedSinceLoad.clear();
+  forgetLateArrival();
+  setPageLoad(null);
 });
 afterEach(() => {
   cleanup();
@@ -1048,6 +1055,7 @@ describe('the pages on the phone', () => {
     await waitFor(() => expect(nav.hardReplace).toHaveBeenCalled(), SLOW);
     expect(bodies()[0]!.papers).toEqual([{ kind: 'TAX_CARD', attachmentIds: ['t1'] }]);
     first.unmount();
+    pageLoaded();
 
     // The request waits for the ID card still, and the page he took again is there: the
     // one that was refused does not stand in its place with Submit open.
@@ -1416,6 +1424,8 @@ describe('the pages on the phone', () => {
     expect(note()).toBe(
       "Photos of Owner's ID card and VAT registration certificate taken on this phone 8 days ago were removed: unsent work is kept on the phone for 7 days. If you still need them, take them again."
     );
+    expect(screen.getByText(/^Photos of/), 'not in the green of good news').toHaveClass('bg-amber-50');
+    expect(screen.getByText(/^Photos of/)).toHaveAttribute('role', 'status');
     expect(box(VAT).checked).toBe(false);
     expect(Object.keys(window.localStorage)).toEqual([OTHERS]);
     first.unmount();
@@ -1463,6 +1473,7 @@ describe('the pages on the phone', () => {
     await waitFor(() => expect(submitButton().textContent).toBe('Sent ✓'), SLOW);
     expect(stored(NEW)!.papers).toEqual(taken);
     first.unmount();
+    pageLoaded();
     const again = open();
     expect(pagesOf(TAX)).toEqual(['t1', 't2', 'empty']);
     expect(screen.queryByText(SAID)).toBeNull();
@@ -1481,6 +1492,165 @@ describe('the pages on the phone', () => {
     full.unmount();
     open({ returned, requests: [waiting] });
     expect(pagesOf(TAX)).toEqual(['t1', 't9', 'empty']);
+  });
+
+  // He taps Submit and goes on to the next customer. The answer then loaded this customer's page
+  // wherever he was, and cut off a photo that was going up there.
+  describe('an answer that comes after he has left the form', () => {
+    const PAGE = '/customers/c1/renew-papers';
+    beforeEach(() => window.history.replaceState(null, '', PAGE));
+    afterEach(() => window.history.replaceState(null, '', '/'));
+    /** A page of his tax card on its way, and he has left the form. */
+    const sendAndLeave = async () => {
+      let answer!: (outcome: unknown) => void;
+      h.post.mockReturnValueOnce(new Promise((r) => (answer = r)));
+      const form = open();
+      choose(TAX);
+      take('TAX_CARD', 't1');
+      fireEvent.click(submitButton());
+      await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1), SLOW);
+      form.unmount();
+      expect(stored(NEW)).not.toBeNull();
+      return (outcome: unknown) => act(async () => answer(outcome));
+    };
+    const shut = () => screen.getByRole('checkbox', { name: `Renew ${TAX}` }).closest('fieldset')!;
+
+    it('it arrived: he stays with the next customer, it is off the phone, and Back loads the page again', async () => {
+      const answer = await sendAndLeave();
+      const next = open({ customerId: 'c2' });
+      choose(VAT);
+      take('VAT_CERT', 'v1');
+      await answer(landed());
+      expect(nav.hardReplace).not.toHaveBeenCalled();
+      expect(Object.keys(window.localStorage)).toEqual(['nmwc:create:u1:papers:c2:new']);
+      // Work and Today, where he goes next, list what was before it (components/nmwc/DrawAgain.tsx).
+      expect(lateArrival()).toBe(true);
+      next.unmount();
+
+      // As it was first drawn: open, over a request that is on its way.
+      open();
+      expect(nav.hardReplace.mock.calls).toEqual([[PAGE, 'shut']]);
+      expect(shut()).toBeDisabled();
+      expect(shut()).toHaveClass('form-opening');
+    });
+
+    // It stayed because another form of these papers was the last one: at Sign out he read "1 unsent
+    // form is saved on this device".
+    it('it arrived, and he had opened the form again and done nothing there: it is off the phone too', async () => {
+      const answer = await sendAndLeave();
+      const again = open();
+      expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+      again.unmount();
+      await answer(landed());
+      expect(stored(NEW)).toBeNull();
+      expect(countDeviceDrafts('u1')).toBe(0);
+    });
+
+    it('…nor when a photo was on its way there when he left it again: that one is his', async () => {
+      const answer = await sendAndLeave();
+      const again = open();
+      act(() => emptySlot('TAX_CARD').onBusyChange!(true));
+      again.unmount();
+      await answer(landed());
+      expect(stored(NEW)!.papers).toMatchObject([{ kind: 'TAX_CARD', ids: ['t1'], coming: true }]);
+    });
+
+    it('while the form is shut for its page it says why, outside it', () => {
+      savedSinceLoad.set('papers:c1', 'his last send');
+      open();
+      act(() => setPageLoad({ url: PAGE, waitsFor: 'signal' }));
+      const line = screen.getByText('No signal. The page opens when there is signal again.');
+      expect(line.closest('fieldset')).toBeNull();
+      expect(line.closest('[role=status]')).toHaveClass('sticky');
+    });
+
+    it('it arrived, and he had opened the form again and taken one more page: that page stays on the phone, and the next form tells him', async () => {
+      const answer = await sendAndLeave();
+      const again = open();
+      expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+      take('TAX_CARD', 't2');
+      again.unmount();
+      await answer(landed());
+      expect(stored(NEW)!.papers).toMatchObject([{ kind: 'TAX_CARD', ids: ['t1', 't2'] }]);
+      pageLoaded();
+      open({ requests: [went('e-new', { TAX_CARD: ['t1'] })] });
+      expect(leftNote()).toMatch(/^Not sent, and not in the form: 1 page of Tax card\. The paper was sent or cleared without it\./);
+      expect(stored(NEW)).toBeNull();
+    });
+
+    // Its answer took the paper out of every list on the phone, and looked at one of them only.
+    it.each([
+      ['sent from the form of the request that came back, one more page taken on the empty form', true, 'i3'],
+      ['sent from the empty form, one more page taken on the form of the request that came back', false, 'n1'],
+    ])('%s: that page is not taken off the phone without a word', async (_how, fromReturned, sentPage) => {
+      const back = { id: 'e-back', papers: [{ kind: 'ID_CARD' as const, attachmentIds: ['i1', 'i2'] }] };
+      const its = went('e-back', { ID_CARD: ['i1', 'i2'] }, ['ID_CARD']);
+      const [first, second] = [{ returned: back, requests: [its] }, { requests: [its] }];
+      let answer!: (outcome: unknown) => void;
+      h.post.mockReturnValueOnce(new Promise((r) => (answer = r)));
+      const form = open(fromReturned ? first : second);
+      if (!fromReturned) {
+        choose(ID);
+        take('ID_CARD', sentPage);
+      }
+      fireEvent.click(submitButton());
+      await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1), SLOW);
+      form.unmount();
+      const other = open(fromReturned ? second : first);
+      if (fromReturned) choose(ID);
+      take('ID_CARD', 'late');
+      other.unmount();
+      await act(async () => answer(landed()));
+      expect(JSON.stringify({ ...window.localStorage })).toContain('late');
+
+      pageLoaded();
+      const sentPages = fromReturned ? ['i1', 'i2'] : [sentPage];
+      open({ requests: [went('e-back', { ID_CARD: ['i1', 'i2'] }), went('e-new', { ID_CARD: sentPages })] });
+      expect(leftNote()).toMatch(/^Not sent, and not in the form: 1 page of Owner's ID card\./);
+    });
+
+    it('it was refused: his pages are still there when he opens the form again', async () => {
+      const answer = await sendAndLeave();
+      await answer(refused('This customer is not on your route.'));
+      expect(nav.hardReplace).not.toHaveBeenCalled();
+      expect(lateArrival()).toBe(false);
+      open();
+      expect(pagesOf(TAX)).toEqual(['t1', 'empty']);
+      expect(shut()).toBeEnabled();
+    });
+
+    it('"Already received", then another page and Back: the page is loaded again', async () => {
+      h.post.mockResolvedValue(landed({ replayed: true }));
+      const form = open();
+      choose(TAX);
+      take('TAX_CARD', 't1');
+      fireEvent.click(submitButton());
+      await waitFor(() => expect(submitButton().textContent).toBe('Sent ✓'), SLOW);
+      form.unmount();
+      open();
+      expect(nav.hardReplace.mock.calls).toEqual([[PAGE, 'shut']]);
+    });
+
+    // Told here, it would be gone again with the page a moment later.
+    it('a page that is loaded again leaves the phone’s lists alone: old photos are told by the page that comes', () => {
+      put(NEW, [{ kind: 'TAX_CARD', chosen: true, ids: ['t1'] }], Date.now() - 8 * 24 * HOUR);
+      savedSinceLoad.set('papers:c1', 'his last send');
+      const old = open();
+      expect(nav.hardReplace).toHaveBeenCalledTimes(1);
+      expect(note()).toBeNull();
+      old.unmount();
+      expect(stored(NEW)).not.toBeNull();
+      pageLoaded();
+      open();
+      expect(note()).toMatch(/^Photos of Tax card taken on this phone 8 days ago were removed/);
+    });
+
+    it('a change of the customer’s details that arrived is no paper: the form opens', () => {
+      savedSinceLoad.set('c1', 'his last send');
+      open();
+      expect(nav.hardReplace).not.toHaveBeenCalled();
+      expect(shut()).toBeEnabled();
+    });
   });
 
   it('no answer: it stays, and after a reload the same pages can be sent', async () => {
@@ -1584,6 +1754,19 @@ describe('the pages on the phone', () => {
     ]);
     expect(pagesOf(VAT)).toEqual(['v1', 'v2', 'empty']);
     expect(submitButton().disabled).toBe(false);
+  });
+
+  // The page after it can wait for a photo of another customer (lib/navigate.ts).
+  it('cleared, and the next page is not there yet: the button does not ask to be tapped again, it says why, and the form takes nothing more', async () => {
+    h.clear.mockResolvedValue({ ok: true, data: { editId: 'e-back' } });
+    nav.hardReplace.mockImplementation((url: string) => setPageLoad({ url, waitsFor: 'photo' }));
+    withClear();
+    clearIt();
+    confirmClear();
+    expect(await screen.findByRole('button', { name: 'Cleared' }, SLOW)).toBeDisabled();
+    // Once, though the button and the form both have a line for it.
+    expect(screen.getByText('A photo is still going up. The page opens when it is in.').closest('[role=status]')).toHaveClass('sticky');
+    expect(box(VAT).closest('fieldset')).toBeDisabled();
   });
 
   it('Clear waits for a photo that is going up or was not uploaded: the page it leaves would lose it', () => {

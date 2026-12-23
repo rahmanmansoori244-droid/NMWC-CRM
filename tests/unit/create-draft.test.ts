@@ -207,6 +207,13 @@ describe('a damaged or tampered copy is read defensively', () => {
     expect(copy.unanswered.every((x) => /^[0-9a-f-]{36}$/.test(x))).toBe(true);
   });
 
+  // Each save on a weak link leaves one. With three of them the fourth save in a row pushed out the
+  // first, and that one was the one that had arrived: his draft was "somebody else's" for him.
+  it('ten saves of a draft are named, the last ones: they are only compared, not asked about', () => {
+    const saves = Array.from({ length: 13 }, (_, i) => `3f1c1d2e-7a4b-4c5d-9e8f-0a1b2c3d4e${i + 10}`);
+    expect(parseCreateCopy(stored({ sent: saves }))!.sent).toEqual(saves.slice(3));
+  });
+
   it('a point needs both coordinates and a readable capture time, or it is no point', () => {
     const point = (gps: unknown) =>
       parseCreateCopy(stored({ branches: [{ ...full().branches[0]!, gps }] }))!.form.branches[0]!.gps;
@@ -274,6 +281,9 @@ describe('a damaged or tampered copy is read defensively', () => {
     expect(parseCreateCopy(stored({ sent: [SID, 'junk', 3] }))!.sent).toEqual([SID]);
     expect(parseCreateCopy(stored({ lastSent: { id: 'junk', form: 'x' } }))!.lastSent).toBeNull();
     expect(parseCreateCopy(stored({ lastSent: { id: SID, form: 9 } }))!.lastSent).toBeNull();
+    expect(parseCreateCopy(stored({ lastSent: { id: SID, form: 'x' } }))!.lastSent).toEqual({ id: SID, form: 'x' });
+    expect(parseCreateCopy(stored({ lastSent: { id: SID, form: 'x', also: [SID2, 'junk', 3] } }))!.lastSent).toEqual({ id: SID, form: 'x', also: [SID2] });
+    expect(parseCreateCopy(stored({ lastSent: { id: SID, form: 'x', also: 'junk' } }))!.lastSent).toEqual({ id: SID, form: 'x', also: [] });
     expect(parseCreateCopy(stored({ lastSent: 'x' }))!.lastSent).toBeNull();
   });
 });

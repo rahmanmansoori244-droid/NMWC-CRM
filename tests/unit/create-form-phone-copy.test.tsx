@@ -21,12 +21,29 @@
  *     request's own key, and puts it back only over the version it was added to;
  *   - never on open; never another salesman's or another request's; gone after a
  *     submit, a withdraw and Sign out; kept seven days;
- *   - leaving with unsent work asks first.
+ *   - leaving with unsent work asks first;
+ *   - the form shows the request that the address names, as it was last saved: Next draws
+ *     a page again as it was first drawn, on Back and from the side menu;
+ *   - an answer that comes after he has left the form moves no page, and what went with a
+ *     send that nobody heard of is told apart from what he added after it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { CLOCK_AND_FRAMES, LATE_MS } from '../support/late-button';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+
+/** Next's useSearchParams: it changes when the router's state is drawn, after the address itself. */
+const router = vi.hoisted(() => ({ drawn: '', tell: new Set<() => void>() }));
+vi.mock('next/navigation', () => ({
+  useSearchParams: () =>
+    useSyncExternalStore(
+      (changed) => {
+        router.tell.add(changed);
+        return () => router.tell.delete(changed);
+      },
+      () => router.drawn
+    ),
+}));
 
 type SlotProps = {
   kind: string;
@@ -92,8 +109,11 @@ import {
   countDeviceDrafts,
   signedFormDraftKey,
 } from '@/lib/device-drafts';
+import { whenClear } from '@/lib/going-up';
 import { LEAVE_FORM_LOST_QUESTION, LEAVE_FORM_QUESTION, NO_PULL_REFRESH_CLASS } from '@/lib/leave-guard';
-import { UNCONFIRMED_MESSAGE } from '@/lib/submission';
+import { OFFLINE_MESSAGE, PHOTO_UPLOADING_MESSAGE, UNCONFIRMED_MESSAGE } from '@/lib/submission';
+import { setPageLoad } from '@/lib/page-load';
+import { forgetLateArrival, lateArrival, onLateArrival, savedSinceLoad } from '@/lib/saved-since-load';
 import * as photoQueue from '@/components/nmwc/photo-queue';
 
 const NOW = new Date('2026-11-10T08:00:00.000Z').getTime();
@@ -114,6 +134,18 @@ const saved = (editId: string, state = 'DRAFT', replayed = false) =>
   answer({ ok: true, data: { editId, state, submittedAt: null, replayed } });
 const refused = () =>
   answer({ ok: false, code: 'VALIDATION_FAILED', message: 'x', fields: { 'customer.primaryPhone': 'Enter a valid Oman number.' } });
+/** A reply that arrives only when the test lets it. */
+let held: Array<() => void> = [];
+const later = (reply: () => Promise<Response>) => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  held.push(release);
+  replies.push(async () => {
+    await gate;
+    return reply();
+  });
+  return () => act(async () => release());
+};
 
 const channels = [{ id: 'ch1', key: 'retail', label: 'Retail', subChannels: [{ id: 'sc1', key: 'grocery', label: 'Grocery' }] }];
 
@@ -122,11 +154,16 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   sent = [];
   replies = [];
+  held = [];
   h.slots.clear();
   h.points.clear();
   nav.hardReplace.mockReset();
   window.localStorage.clear();
+  savedSinceLoad.clear();
+  forgetLateArrival();
+  setPageLoad(null);
   window.history.replaceState(null, '', '/customers/new');
+  router.drawn = '';
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     sent.push({ url, method: init.method ?? 'GET', body: init.body ? JSON.parse(String(init.body)) : {} });
     const next = replies.shift();
@@ -134,8 +171,11 @@ beforeEach(() => {
     return next();
   });
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // A save without its answer holds back the next one of that request, in the next test too.
+  held.forEach((release) => release());
+  for (let i = 0; i < 10; i += 1) await vi.advanceTimersByTimeAsync(0);
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -194,6 +234,16 @@ const createKeys = () => Object.keys(window.localStorage).filter((k) => k.starts
 
 const renderNew = (user = 'u1') => render(<CreateCustomerForm channels={channels} initial={null} sessionUserId={user} />);
 const saveDraft = () => fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Submit for approval ▶' }));
+const untilSaved = () => settleUntil(() => screen.queryByText('✓ Draft saved. Finish and submit when ready.') !== null);
+const untilNoAnswer = () => settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
+/** The browser would ask before this page goes. */
+const unloadIsHeld = () => {
+  const e = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(e);
+  return e.defaultPrevented;
+};
+const NEVER_SAVED = 'You have a new customer on this phone that was never saved';
 /**
  * A never-saved copy that comes back holds the form until he says it is this
  * shop (review of finding 4): "Continue …" lets him on with it.
@@ -237,6 +287,22 @@ const payload = (s: Sent) => {
   const { submissionId: _id, ...rest } = s.body;
   return rest;
 };
+
+/** A cash request with everything in it: Submit is on offer. */
+function fillCash() {
+  type('Legal name *', 'Blue Sea Cafe');
+  type('CR number *', '7654321');
+  type('Primary phone *', '9123 4567');
+  type('Contact person *', 'Said');
+  fireEvent.change(box('Channel *'), { target: { value: 'ch1' } });
+  fireEvent.change(box('Sub-channel *'), { target: { value: 'sc1' } });
+  take(slots('CR')[0]!, 'att-cr');
+  type('Address *', 'Way 1, Ruwi');
+  capture(0, { lat: 23.5881, lng: 58.3829, accuracy: 9 });
+  fireEvent.change(screen.getAllByLabelText('Day of visit *')[0]!, { target: { value: 'SUN' } });
+  take(slots('SHOP')[0]!, 'att-shop');
+  take(slots('SIGNBOARD')[0]!, 'att-sign');
+}
 
 /** A credit request for two shops: every kind of thing the form holds. */
 async function fillACreditRequest() {
@@ -316,8 +382,28 @@ const draftOnFile = (over: Partial<CreateFormInitial> = {}): CreateFormInitial =
   ],
   ...over,
 });
-const renderSaved = (initial: CreateFormInitial = draftOnFile(), props: { signedFormOpen?: boolean } = {}) =>
-  render(<CreateCustomerForm channels={channels} initial={initial} sessionUserId="u1" {...props} />);
+/** Its page as the server draws it now, in a new document. */
+const renderSaved = (initial: CreateFormInitial = draftOnFile(), props: { signedFormOpen?: boolean } = {}) => {
+  savedSinceLoad.clear();
+  return render(<CreateCustomerForm channels={channels} initial={initial} sessionUserId="u1" {...props} />);
+};
+/** Complete: Submit is on offer. */
+const completeDraft = (over: Partial<CreateFormInitial> = {}) =>
+  draftOnFile({ branches: [{ ...draftOnFile().branches[0]!, signboardPhotoAttachmentId: 'att-sign' }], ...over });
+
+/** Next draws the address as it is now. */
+const drawRouter = () =>
+  act(() => {
+    router.drawn = window.location.search;
+    router.tell.forEach((changed) => changed());
+  });
+/** The page at an address as Next shows it from memory: as it was first drawn, in the same document. */
+const renderFromMemory = (at: string, initial: CreateFormInitial | null) => {
+  window.history.pushState(null, '', at);
+  router.drawn = window.location.search;
+  return render(<CreateCustomerForm channels={channels} initial={initial} sessionUserId="u1" />);
+};
+const address = () => window.location.pathname + window.location.search;
 
 /* ─────────────────────────────────────────────────────────────────────────── */
 
@@ -597,6 +683,17 @@ describe('4(b): after Save draft the form goes on keeping what is added', () => 
     expect(createKeys()).toEqual([]);
   });
 
+  it('on a request that was sent back to him his last save was a Submit, and it says so', async () => {
+    const back = draftOnFile({ state: 'NEEDS_CORRECTION' });
+    const page = renderSaved(back);
+    type('Notes', 'Closed Fridays');
+    page.unmount();
+    renderSaved(back);
+    expect(screen.getByText('Restored what you added on this phone after you sent this request.')).toBeTruthy();
+    await tapLate('Discard these changes');
+    expect(screen.getByText('Go back to the request as you sent it? What you added since will be lost.')).toBeTruthy();
+  });
+
   it('a draft saved again since, from another phone or tab, is the truth: the copy is dropped, and said', async () => {
     const first = renderNew();
     await saveAsD7();
@@ -632,6 +729,25 @@ describe('4(b): after Save draft the form goes on keeping what is added', () => 
     renderSaved(d7OnFile(lost, { branches: [{ ...d7OnFile('x').branches[0]!, shopPhotoAttachmentId: 'att-shop' }] }));
     expect(shows('SIGNBOARD')).toEqual(['att-sign']);
     expect(restoredBanner()).not.toBeNull();
+  });
+
+  // Three of his sends were remembered. He read that the draft had been saved "from another phone
+  // or tab", and what he had added since was gone.
+  it('four Save drafts without an answer, and the first had landed: it is still his own save, and all he added since comes back', async () => {
+    const page = renderSaved();
+    for (const [i, note] of ['one', 'two', 'three', 'four'].entries()) {
+      type('Notes', note);
+      replies.push(noAnswer);
+      saveDraft();
+      await settleUntil(() => sent.length === i + 1);
+      await untilNoAnswer();
+      await tick();
+    }
+    page.unmount();
+    const landed = sent[0]!.body.submissionId as string;
+    renderSaved(draftOnFile({ version: landed, customer: { ...draftOnFile().customer, notes: 'one' } }));
+    expect(screen.queryByText(/was not restored/)).toBeNull();
+    expect(box('Notes')).toHaveValue('four');
   });
 
   it('…and one that did not land: the draft is still at the version before it', async () => {
@@ -670,6 +786,7 @@ describe('4(b): after Save draft the form goes on keeping what is added', () => 
     expect(box('Notes')).toBeEnabled();
     expect(box('Notes').closest('fieldset')).not.toHaveClass('form-opening');
     expect(box('Notes').closest('fieldset')).not.toHaveAttribute('aria-busy');
+    expect(gps()[0]!.props.disabled).toBe(false);
     type('Notes', 'Typed while saving'); // arms the half-second write
     await act(async () => {
       reply(await saved('d7')());
@@ -1170,11 +1287,38 @@ describe('4(e): the copy is cleared on a submit, a withdraw and Sign out — and
     await settleUntil(() => nav.hardReplace.mock.calls.length > 0);
     expect(nav.hardReplace).toHaveBeenCalledWith('/work');
     expect(createKeys()).toEqual([]);
-    // The form is still on screen until Work loads: nothing it does brings the copy back.
+    // The form is still on screen until Work loads: its boxes are off, and nothing brings the copy back.
+    expect(box('Notes')).toBeDisabled();
     type('Notes', 'Typed while Work loads');
     window.dispatchEvent(new Event('pagehide'));
     await tick(5_000);
     expect(createKeys()).toEqual([]);
+  });
+
+  it('while Work is on its way after a withdraw the form takes nothing more: it would be kept nowhere', () => {
+    renderSaved();
+    act(() => {
+      announceRequestClosed('d7');
+      setPageLoad({ url: '/work', waitsFor: 'photo' });
+    });
+    expect(box('Notes')).toBeDisabled();
+    expect(gps()[0]!.props.disabled).toBe(true);
+    expect(document.querySelector('fieldset')).toHaveClass('form-opening');
+    // "Withdrawn", and why Work is not there yet, went with the answer that drew the page anew.
+    expect(screen.getByText('A photo is still going up. The page opens when it is in.').closest('[role=status]')).toHaveClass('sticky');
+    act(() => setPageLoad({ url: '/work', waitsFor: null }));
+    expect(screen.getByText('Opening the next page…')).toBeTruthy();
+  });
+
+  it('…and a link does not ask whether to leave: that what he entered comes back would not be true', () => {
+    renderSaved();
+    type('Notes', 'Closed Fridays');
+    expect(unloadIsHeld()).toBe(true);
+    act(() => {
+      announceRequestClosed('d7');
+      setPageLoad({ url: '/work', waitsFor: 'photo' });
+    });
+    expect(unloadIsHeld()).toBe(false);
   });
 
   it('a withdraw of this request (WithdrawRequest, beside the form)', async () => {
@@ -1225,8 +1369,38 @@ describe('4(e): the copy is cleared on a submit, a withdraw and Sign out — and
     expect(createKeys()).toEqual([signedKey]);
   });
 
+  // He sends the signed application, does not wait, comes back to the card and adds a page. Or it
+  // got no answer, and he adds one. The page of the request took them off the phone without a word.
+  describe('past the signed-application step it says what it takes off the phone of those pages', () => {
+    const ADDED =
+      'Pages that you had added to the signed application on this phone were not sent, and were removed: they cannot be sent with this request any more.';
+    const CHANGED =
+      'What you had changed in the pages of the signed application on this phone was not sent, and was removed: it cannot be sent with this request any more.';
+    it.each([
+      ['a page that is not on the request', ['p1', 'p2'], ['p1'], ADDED],
+      ['one in the place of another', ['p2'], ['p1'], ADDED],
+      ['one that he took off, and that had gone', ['p1'], ['p1', 'p2'], CHANGED],
+      ['just the pages that are on it: they arrived, though the answer never came', ['p1', 'p2'], ['p1', 'p2'], null],
+      ['none', null, ['p1'], null],
+    ])('%s', (_what, onThePhone, onTheRequest, words) => {
+      const key = signedFormDraftKey('u1', 'd7');
+      if (onThePhone) window.localStorage.setItem(key, JSON.stringify({ v: 1, savedAt: NOW, token: 't', ids: onThePhone }));
+      render(
+        <CreateCustomerForm
+          channels={channels}
+          initial={draftOnFile({ state: 'SUBMITTED', pendingRole: 'Finance Manager' })}
+          sessionUserId="u1"
+          signedPageIds={onTheRequest}
+        />
+      );
+      expect(screen.queryByText(/signed application on this phone/)?.textContent ?? null).toBe(words);
+      expect(window.localStorage.getItem(key)).toBeNull();
+    });
+  });
+
   describe('a request that cannot be changed any more says what it takes off the phone', () => {
-    const REMOVED = 'What you had added to this request on this phone was removed: it cannot be changed here any more.';
+    const REMOVED =
+      'This request cannot be changed here any more. What you had added to it on this phone is not in it, and was removed.';
     /** He adds a photo to his draft and leaves: the phone keeps it. Then the request opens as `initial`. */
     const addThenOpen = (initial: CreateFormInitial, props: { startedOnOtherRoute?: boolean } = {}) => {
       const draft = renderSaved();
@@ -1242,7 +1416,9 @@ describe('4(e): the copy is cleared on a submit, a withdraw and Sign out — and
       ['on a route he has left', { state: 'NEEDS_CORRECTION' }, { startedOnOtherRoute: true }],
     ] as const)('%s', (_why, over, props) => {
       addThenOpen(draftOnFile(over), props).open();
-      expect(screen.getByText(REMOVED)).toBeTruthy();
+      const said = screen.getByText(REMOVED);
+      expect(said.getAttribute('role'), 'a screen reader says it').toBe('status');
+      expect(said, 'no good news').toHaveClass('bg-amber-50');
       expect(createKeys()).toEqual([]);
     });
 
@@ -1276,6 +1452,82 @@ describe('4(e): the copy is cleared on a submit, a withdraw and Sign out — and
       });
       expect(screen.queryByText(REMOVED)).toBeNull();
       expect(createKeys()).toEqual([]);
+    });
+
+    describe('his own Submit had arrived, though the answer never came', () => {
+      const complete = completeDraft();
+      /** He submits his draft and sees no answer: that form, and the id of the send. */
+      const submitUnanswered = async (fill: () => void = () => type('Notes', 'Sent with it')) => {
+        const draft = renderSaved(complete);
+        fill();
+        replies.push(noAnswer);
+        submit();
+        await untilNoAnswer();
+        return { draft, id: sent.at(-1)!.body.submissionId as string };
+      };
+      const inReview = (version: string, notes = 'Sent with it') =>
+        renderSaved({ ...complete, state: 'SUBMITTED', version, customer: { ...complete.customer, notes } });
+      const said = () => screen.queryByText(REMOVED) !== null;
+
+      it('what he added after it is not in the request: he is told', async () => {
+        const { draft, id } = await submitUnanswered();
+        type('Contact role', 'Owner');
+        await tick();
+        draft.unmount();
+        inReview(id);
+        expect(said()).toBe(true);
+        expect(createKeys()).toEqual([]);
+      });
+
+      it('…also when he had opened the form once more before it arrived', async () => {
+        const { draft, id } = await submitUnanswered();
+        type('Contact role', 'Owner');
+        await tick();
+        draft.unmount();
+        const again = renderSaved(complete);
+        type('Contact role', 'Owner, and his brother');
+        await tick();
+        again.unmount();
+        expect(stored(keyOf('d7'))).toMatchObject({ sent: [id], lastSent: { id } });
+        inReview(id);
+        expect(said()).toBe(true);
+      });
+
+      it('nothing is said when he added nothing; nor when a Save draft after it was refused, which carried nothing new', async () => {
+        const first = await submitUnanswered();
+        first.draft.unmount();
+        const quiet = inReview(first.id);
+        expect(said()).toBe(false);
+        expect(createKeys()).toEqual([]);
+        quiet.unmount();
+
+        // This copy differs from the page: an e-mail he typed before he chose Cash is not sent.
+        const second = await submitUnanswered(() => {
+          fireEvent.click(screen.getByRole('radio', { name: 'Credit' }));
+          type('E-mail *', 'accounts@bluesea.om');
+          fireEvent.click(screen.getByRole('radio', { name: 'Cash' }));
+        });
+        const LOCKED = 'This request is already submitted and in review.';
+        replies.push(answer({ ok: false, code: 'EDIT_LOCKED', message: LOCKED }));
+        saveDraft();
+        await settleUntil(() => screen.queryByText(LOCKED) !== null);
+        second.draft.unmount();
+        inReview(second.id, '');
+        expect(said()).toBe(false);
+        expect(createKeys()).toEqual([]);
+      });
+
+      it('nor of a copy from the version before, which did not keep the form as it was sent: it could be untrue', async () => {
+        const { draft, id } = await submitUnanswered();
+        type('Contact role', 'Owner');
+        await tick();
+        draft.unmount();
+        const { lastSent: _none, ...older } = stored(keyOf('d7'))!;
+        window.localStorage.setItem(keyOf('d7'), JSON.stringify(older));
+        inReview(id);
+        expect(said()).toBe(false);
+        expect(createKeys()).toEqual([]);
+      });
     });
 
     it('nor of a copy that holds what the page shows, of one that cannot be read, or of none', () => {
@@ -1466,7 +1718,7 @@ describe('a send that got no answer, then a reload (item 22), with the whole for
     expect(screen.getByText('Your last send got no answer — checking whether it arrived…')).toBeTruthy();
     await settleUntil(() => nav.hardReplace.mock.calls.length > 0);
     expect(sent[1]!.url).toBe(`/api/forms/customer-create?submissionId=${id}`);
-    expect(nav.hardReplace).toHaveBeenCalledWith('/customers/new?edit=d9');
+    expect(nav.hardReplace).toHaveBeenCalledWith('/customers/new?edit=d9', 'shut');
     expect(createKeys(), 'the draft on the server holds everything').toEqual([]);
     await tick(5_000);
     expect(createKeys()).toEqual([]);
@@ -1481,7 +1733,7 @@ describe('a send that got no answer, then a reload (item 22), with the whole for
     replies.push(receipt({ editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true }));
     const reloaded = renderNew();
     await settleUntil(() => nav.hardReplace.mock.calls.length > 0);
-    expect(nav.hardReplace).toHaveBeenCalledWith('/customers/new?edit=d9');
+    expect(nav.hardReplace).toHaveBeenCalledWith('/customers/new?edit=d9', 'shut');
     expect(createKeys()).toEqual([keyOf('d9')]);
     expect(stored(keyOf('d9'))).toMatchObject({ legalName: 'Blue Sea Cafe', base: id, unanswered: [] });
     await tick(5_000);
@@ -1546,6 +1798,340 @@ describe('a send that got no answer, then a reload (item 22), with the whole for
     expect(screen.getByRole('button', { name: 'Sent ✓' })).toBeTruthy();
   });
 
+  /** What he reads beside the button, and whether it is the red box. */
+  const besideTheButton = () => {
+    const bar = screen.getByRole('button', { name: 'Sent ✓' }).closest<HTMLElement>('.sticky')!;
+    const red = within(bar).getByRole('alert').textContent;
+    return { red: red || null, green: within(bar).getByRole('status').textContent || null };
+  };
+  const NOT_IN_IT =
+    'Your last send arrived after all. What you added after it is not in the request, and this phone does not keep it: write it down now.';
+  const submitted = { editId: 'e1', state: 'SUBMITTED', submittedAt: null, replayed: true };
+
+  // The boxes are off: this page is the last place that shows him what he has to enter again. And he
+  // was far down the form by then: at the top nobody read it, while the button said "Sent ✓".
+  it('it had been submitted, and he had added a photo since: he is told that it is not in it, in red beside the button', async () => {
+    const first = renderNew();
+    await sendUnanswered();
+    take(slots('SIGNBOARD')[0]!, 'att-sign');
+    first.unmount();
+    replies.push(receipt(submitted));
+    renderNew();
+    await settleUntil(() => screen.queryByText(NOT_IN_IT) !== null);
+    expect(besideTheButton()).toEqual({ red: NOT_IN_IT, green: null });
+    expect(screen.queryByText(/checking whether/)).toBeNull();
+    expect(shows('SIGNBOARD')).toEqual(['att-sign']);
+    expect(box('Legal name *')).toHaveValue('Blue Sea Cafe');
+    expect(box('Legal name *')).toBeDisabled();
+    expect(createKeys()).toEqual([]);
+  });
+
+  it('…and with nothing added it is the good news, there too', async () => {
+    const first = renderNew();
+    await sendUnanswered();
+    first.unmount();
+    replies.push(receipt(submitted));
+    renderNew();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Sent ✓' }) !== null);
+    expect(besideTheButton()).toEqual({
+      red: null,
+      green: 'Your last send arrived after all. ✓ Already received — it is waiting for approval. Nothing more to do.',
+    });
+  });
+
+  it('…he had withdrawn it since: that is no good news either', async () => {
+    const first = renderNew();
+    await sendUnanswered();
+    first.unmount();
+    replies.push(receipt({ ...submitted, state: 'REJECTED' }));
+    renderNew();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Sent ✓' }) !== null);
+    expect(besideTheButton()).toEqual({
+      red: 'Your last send arrived after all. Already received, and rejected since — it was not applied.',
+      green: null,
+    });
+  });
+
+  describe('he goes on with the form while the app still asks about that send', () => {
+    /** "Continue", and he works on. The answer comes when the test lets it. */
+    const goOnMeanwhile = async (data: unknown) => {
+      const first = renderNew();
+      await sendUnanswered();
+      first.unmount();
+      const says = later(receipt(data));
+      renderNew();
+      await settleUntil(() => sent.length === 2);
+      chooseContinue();
+      return says;
+    };
+    const goingUp = (slot: { props: SlotProps }, up: boolean) => act(() => slot.props.onBusyChange?.(up));
+    const isIn = (kind: string, id: string) =>
+      act(() => {
+        slots(kind)[0]!.props.onChange?.({ attachmentId: id });
+        slots(kind)[0]!.props.onBusyChange?.(false);
+      });
+
+    it('it had been submitted, and a photo is going up when he hears it: he is told when the photo is in, and that it is not in the request', async () => {
+      const says = await goOnMeanwhile(submitted);
+      goingUp(slots('SIGNBOARD')[0]!, true);
+      await says();
+      await tick(5_000);
+      expect(screen.queryByRole('button', { name: 'Sent ✓' }), 'not yet').toBeNull();
+      expect(screen.getByText(`Your last send arrived after all. ${PHOTO_UPLOADING_MESSAGE}`)).toBeTruthy();
+      isIn('SIGNBOARD', 'att-sign');
+      await tick(300);
+      expect(besideTheButton()).toEqual({ red: NOT_IN_IT, green: null });
+    });
+
+    it('it is a draft, and a photo is going up: its page comes when that is in, and has it', async () => {
+      const says = await goOnMeanwhile({ editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true });
+      goingUp(slots('SIGNBOARD')[0]!, true);
+      await says();
+      await tick(5_000);
+      expect(nav.hardReplace, 'it would cut the photo off').not.toHaveBeenCalled();
+      isIn('SIGNBOARD', 'att-sign');
+      await tick(300);
+      expect(nav.hardReplace.mock.calls).toEqual([['/customers/new?edit=d9', 'shut']]);
+      expect(stored(keyOf('d9'))).toMatchObject({ branches: [{ signboardPhotoId: 'att-sign' }] });
+      expect(stored(NEW_KEY)).toBeNull();
+    });
+
+    // On another page by then, the draft would come over what he does there.
+    it('it is a draft, and he leaves the form while that photo is going up: nothing is opened, and all of it waits for the next form', async () => {
+      const says = await goOnMeanwhile({ editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true });
+      const photo = slots('SIGNBOARD')[0]!;
+      goingUp(photo, true);
+      await says();
+      await tick(1_000);
+      cleanup();
+      const kept = stored(NEW_KEY);
+      expect(kept).not.toBeNull();
+      act(() => photo.props.onBusyChange?.(false));
+      await tick(5_000);
+      expect(nav.hardReplace).not.toHaveBeenCalled();
+      expect(stored(NEW_KEY)).toEqual(kept);
+      expect(stored(keyOf('d9'))).toBeNull();
+    });
+
+    it('…nor when he leaves it just as the photo is in', async () => {
+      const says = await goOnMeanwhile({ editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true });
+      goingUp(slots('SIGNBOARD')[0]!, true);
+      await says();
+      await tick(1_000);
+      isIn('SIGNBOARD', 'att-sign');
+      cleanup();
+      await tick(5_000);
+      expect(nav.hardReplace).not.toHaveBeenCalled();
+      expect(stored(NEW_KEY)).toMatchObject({ branches: [{ signboardPhotoId: 'att-sign' }] });
+    });
+
+    // hardReplace waits by itself (lib/navigate.ts): a photo of another customer, no signal.
+    it('it is a draft, and its page has to wait: he reads what became of his send, and why he is still here', async () => {
+      nav.hardReplace.mockImplementation((url: string) => setPageLoad({ url, waitsFor: 'signal' }));
+      const says = await goOnMeanwhile({ editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true });
+      await says();
+      await settleUntil(() => screen.queryByText('Your last send arrived after all: it is saved as a draft.') !== null);
+      expect(screen.getByText('No signal. The page opens when there is signal again.')).toBeTruthy();
+      expect(screen.queryAllByRole('textbox'), 'nothing typed here would be kept').toEqual([]);
+      expect(screen.getAllByRole('button').map((b) => (b as HTMLButtonElement).disabled)).toEqual([true, true]);
+      // He tapped a link meanwhile and is still here: he can open it himself.
+      act(() => setPageLoad(null));
+      fireEvent.click(screen.getByRole('button', { name: 'Open the draft' }));
+      expect(nav.hardReplace.mock.calls).toEqual([['/customers/new?edit=d9', 'shut'], ['/customers/new?edit=d9', 'shut']]);
+    });
+  });
+
+  // Submit, no answer; "Save draft" to be safe, none again. The first had arrived, and the second is
+  // the same form: he was told that what he had added was not in the request.
+  it.each([
+    ['it had been submitted', 'SUBMITTED'],
+    ['it is a draft', 'DRAFT'],
+  ])('two sends without an answer and nothing added between them are one for him: %s', async (_what, state) => {
+    const first = renderNew();
+    fillCash();
+    const [one, two] = state === 'SUBMITTED' ? [submit, saveDraft] : [saveDraft, submit];
+    for (const send of [one, two]) {
+      replies.push(noAnswer);
+      send();
+      await untilNoAnswer();
+      await tick();
+    }
+    expect(sent.map((x) => x.body.submissionId)).toHaveLength(new Set(sent.map((x) => x.body.submissionId)).size);
+    first.unmount();
+    replies.push(receipt(null), receipt({ editId: 'd9', state, submittedAt: null, replayed: true }));
+    renderNew();
+    await settleUntil(() => nav.hardReplace.mock.calls.length + screen.queryAllByRole('button', { name: 'Sent ✓' }).length > 0);
+    if (state === 'SUBMITTED') expect(besideTheButton().red).toBeNull();
+    expect(createKeys(), 'nothing of his is left over').toEqual([]);
+  });
+
+  it('…but what he added between them is his: it went with the one that did not arrive, and he is told', async () => {
+    const first = renderNew();
+    fillCash();
+    replies.push(noAnswer);
+    submit();
+    await untilNoAnswer();
+    type('Notes', 'The bell is at the back');
+    replies.push(noAnswer);
+    submit();
+    await settleUntil(() => sent.length === 2);
+    await untilNoAnswer();
+    await tick();
+    first.unmount();
+    replies.push(receipt(null), receipt(submitted));
+    renderNew();
+    await settleUntil(() => screen.queryByText(NOT_IN_IT) !== null);
+  });
+
+  it.each([
+    ['with nothing changed', null],
+    ['with a note, which he takes out again when he reads that', 'Ask for the brother'],
+  ])('…nor is he told of anything when the second (%s) was refused, because the first had arrived', async (_what, note) => {
+    const first = renderNew();
+    fillCash();
+    replies.push(noAnswer);
+    submit();
+    await untilNoAnswer();
+    if (note) type('Notes', note);
+    const REFUSED = 'This request already arrived at 10:42 — see Work. Anything you changed since was not sent.';
+    replies.push(answer({ ok: false, code: 'REQUEST_ALREADY_SENT', message: REFUSED }));
+    saveDraft();
+    await settleUntil(() => screen.queryByText(REFUSED) !== null);
+    expect(lateArrival(), 'Work, where it sends him, is drawn again').toBe(true);
+    if (note) type('Notes', '');
+    await tick();
+    first.unmount();
+    replies.push(receipt(submitted));
+    renderNew();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Sent ✓' }) !== null);
+    expect(besideTheButton().red).toBeNull();
+  });
+
+  // The new copy was written before the old one went: it did not fit, and nobody said so.
+  describe('on a phone with no room left', () => {
+    /** It takes so many letters more, and no more. */
+    const roomFor = (more: number) => {
+      const used = () => Object.keys(window.localStorage).reduce((n, k) => n + k.length + (window.localStorage.getItem(k)?.length ?? 0), 0);
+      const limit = used() + more;
+      const real = Storage.prototype.setItem;
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+        if (used() - (this.getItem(k)?.length ?? -k.length) + v.length > limit) throw new DOMException('full', 'QuotaExceededError');
+        real.call(this, k, v);
+      });
+    };
+    const landsWithNoRoom = async (more: number) => {
+      const first = renderNew();
+      await sendUnanswered();
+      take(slots('SIGNBOARD')[0]!, 'att-sign');
+      first.unmount();
+      roomFor(more);
+      replies.push(receipt({ editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true }));
+      renderNew();
+    };
+
+    it('what he added after a save that had arrived takes the place of the old copy', async () => {
+      await landsWithNoRoom(60);
+      await settleUntil(() => nav.hardReplace.mock.calls.length > 0);
+      expect(createKeys()).toEqual([keyOf('d9')]);
+      expect(stored(keyOf('d9'))).toMatchObject({ branches: [{ signboardPhotoId: 'att-sign' }] });
+    });
+
+    it('…and where it does not even fit then, he is told, and the page does not leave with it', async () => {
+      await landsWithNoRoom(-5_000);
+      await settleUntil(() => screen.queryByRole('button', { name: 'Sent ✓' }) !== null);
+      expect(besideTheButton().red).toBe(`${NOT_IN_IT} ✓ Already saved. It is still a draft — submit it when ready.`);
+      await tick();
+      expect(nav.hardReplace).not.toHaveBeenCalled();
+    });
+  });
+
+  it('it had been submitted, and was sent back to him since: what he added goes with him to that request', async () => {
+    const first = renderNew();
+    const id = await sendUnanswered();
+    take(slots('SIGNBOARD')[0]!, 'att-sign');
+    first.unmount();
+    replies.push(receipt({ editId: 'd9', state: 'NEEDS_CORRECTION', submittedAt: null, replayed: true }));
+    renderNew();
+    await settleUntil(() => nav.hardReplace.mock.calls.length > 0);
+    expect(nav.hardReplace.mock.calls).toEqual([['/customers/new?edit=d9', 'shut']]);
+    expect(createKeys()).toEqual([keyOf('d9')]);
+    expect(stored(keyOf('d9'))).toMatchObject({ base: id, branches: [{ shopPhotoId: 'att-shop', signboardPhotoId: 'att-sign' }] });
+  });
+
+  // "When you have signal, check Work": the draft is there, without what he added after that send.
+  describe('he looks in Work, as he is told to, and opens it from there', () => {
+    const asSent = (version: string, over: Partial<CreateFormInitial> = {}) => draftOnFile({ editId: 'd9', version, ...over });
+
+    it('what he added since is in it, and the next new customer is blank and asks nothing', async () => {
+      const first = renderNew();
+      const id = await sendUnanswered();
+      take(slots('SIGNBOARD')[0]!, 'att-sign');
+      first.unmount();
+      const draft = renderSaved(asSent(id));
+      expect(shows('SIGNBOARD')).toEqual(['att-sign']);
+      expect(restoredBanner()).not.toBeNull();
+      expect(createKeys()).toEqual([keyOf('d9')]);
+      draft.unmount();
+      renderNew();
+      expect(screen.queryByText(NEVER_SAVED)).toBeNull();
+      expect(box('Legal name *')).toHaveValue('');
+      expect(sent).toHaveLength(1);
+    });
+
+    it('with nothing added it leaves the phone; another shop that was never saved does not', async () => {
+      const first = renderNew();
+      const id = await sendUnanswered();
+      first.unmount();
+      const draft = renderSaved(asSent(id));
+      expect(restoredBanner()).toBeNull();
+      expect(createKeys()).toEqual([]);
+      draft.unmount();
+      const next = renderNew();
+      type('Legal name *', 'Next Shop');
+      next.unmount();
+      renderSaved(asSent(id));
+      expect(stored(NEW_KEY)).toMatchObject({ legalName: 'Next Shop' });
+    });
+
+    it('it was sent back to him since: what he added is in it there as well', async () => {
+      const first = renderNew();
+      const id = await sendUnanswered();
+      take(slots('SIGNBOARD')[0]!, 'att-sign');
+      first.unmount();
+      renderSaved(asSent(id, { state: 'NEEDS_CORRECTION' }));
+      expect(shows('SIGNBOARD')).toEqual(['att-sign']);
+      expect(createKeys()).toEqual([keyOf('d9')]);
+    });
+
+    // One of each: he had the two open in two tabs.
+    it('…but not over what waits there already: he opened it before, and added to it', async () => {
+      const first = renderNew();
+      const id = await sendUnanswered();
+      take(slots('SIGNBOARD')[0]!, 'att-sign');
+      const other = window.localStorage.getItem(NEW_KEY)!;
+      first.unmount();
+      const draft = renderSaved(asSent(id));
+      type('Notes', 'Added in Work');
+      draft.unmount();
+      window.localStorage.setItem(NEW_KEY, other);
+      renderSaved(asSent(id));
+      expect(box('Notes')).toHaveValue('Added in Work');
+      expect(window.localStorage.getItem(NEW_KEY)).toBe(other);
+    });
+
+    // Nothing can be put into it there. The new-customer form asks about that send, and tells him.
+    it('it is in review by now: what he added stays on the phone, for the next new customer to tell him', async () => {
+      const first = renderNew();
+      const id = await sendUnanswered();
+      take(slots('SIGNBOARD')[0]!, 'att-sign');
+      first.unmount();
+      const copy = window.localStorage.getItem(NEW_KEY);
+      renderSaved(asSent(id, { state: 'SUBMITTED' }));
+      expect(window.localStorage.getItem(NEW_KEY)).toBe(copy);
+      expect(createKeys()).toEqual([NEW_KEY]);
+    });
+  });
+
   // H2 (bug hunt round 1, finding 3) changed this: the send was kept, on the
   // phone too, and the next reload asked about it with the NEXT shop's form on
   // screen (tests below). A discard now forgets it, and says it may have arrived.
@@ -1608,16 +2194,6 @@ describe('H2: "Start a new customer" while a send of the old one is in doubt', (
     return sent[0]!.body.submissionId as string;
   };
   const receipt = (data: unknown) => answer({ ok: true, data });
-  /** A reply that arrives only when the test lets it. */
-  const later = (reply: () => Promise<Response>) => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
-    replies.push(async () => {
-      await gate;
-      return reply();
-    });
-    return () => act(async () => release());
-  };
 
   it('the hold waits for the check: "Start a new customer" is off until it answers, and the landed draft opens as sent', async () => {
     const first = renderNew();
@@ -1636,7 +2212,7 @@ describe('H2: "Start a new customer" while a send of the old one is in doubt', (
 
     await release();
     await settleUntil(() => nav.hardReplace.mock.calls.length > 0);
-    expect(nav.hardReplace).toHaveBeenCalledWith('/customers/new?edit=d9');
+    expect(nav.hardReplace).toHaveBeenCalledWith('/customers/new?edit=d9', 'shut');
     // Shop A as it was sent: nothing of another shop goes under its draft.
     expect(createKeys()).toEqual([]);
   });
@@ -1706,6 +2282,714 @@ describe('H2: "Start a new customer" while a send of the old one is in doubt', (
   });
 });
 
+// The server writes an e-mail in small letters and a credit limit without its zeros. Of a copy that
+// differed from the page in that alone he read "Restored what you added on this phone", and a week
+// later "Removed from this phone", though he had added nothing.
+describe('a copy that holds exactly what arrived is nothing he added', () => {
+  const credit = { requestedCreditLimit: null, requestedPaymentTermDays: null };
+  const onFile = draftOnFile({ customer: { ...draftOnFile().customer, paymentTerms: 'CREDIT' }, credit });
+  /** Save draft got no answer, and had arrived: the page as the server has written it down. */
+  const saveUnanswered = async (after: () => void = () => {}): Promise<CreateFormInitial> => {
+    const draft = renderSaved(onFile);
+    type('E-mail *', 'Accounts@BlueSea.om');
+    type('Requested credit limit (OMR) *', '500.000');
+    replies.push(noAnswer);
+    saveDraft();
+    await untilNoAnswer();
+    after();
+    await tick();
+    draft.unmount();
+    expect(createKeys()).toEqual([keyOf('d7')]);
+    return {
+      ...onFile,
+      version: sent.at(-1)!.body.submissionId as string,
+      customer: { ...onFile.customer, email: 'accounts@bluesea.om' },
+      credit: { ...credit, requestedCreditLimit: 500 },
+    };
+  };
+  const saysNothing = () => {
+    expect(restoredBanner()).toBeNull();
+    expect(screen.queryByText(/on (this|the) phone/)).toBeNull();
+    expect(createKeys()).toEqual([]);
+  };
+
+  it('he opens the request again: nothing is restored, and the page shows what is saved', async () => {
+    renderSaved(await saveUnanswered());
+    saysNothing();
+    expect(box('E-mail *')).toHaveValue('accounts@bluesea.om');
+    expect(box('Requested credit limit (OMR) *')).toHaveValue('500');
+    expect(box('Notes')).toBeEnabled();
+  });
+
+  it('nor is he told anything when he opens it after its seven days', async () => {
+    const arrived = await saveUnanswered();
+    age(9 * DAY, keyOf('d7'));
+    renderSaved(arrived);
+    saysNothing();
+  });
+
+  it('what he added after that send is his: it comes back, and past its seven days he is told', async () => {
+    const arrived = await saveUnanswered(() => type('Notes', 'Closed Fridays'));
+    const again = renderSaved(arrived);
+    expect(restoredBanner()).not.toBeNull();
+    expect(box('Notes')).toHaveValue('Closed Fridays');
+    again.unmount();
+    age(9 * DAY, keyOf('d7'));
+    renderSaved(arrived);
+    expect(screen.getByText(/^An unsent copy of this form saved on this phone 9 days ago was removed/)).toBeTruthy();
+  });
+
+  it('it had not arrived: all of it comes back', async () => {
+    await saveUnanswered();
+    renderSaved(onFile);
+    expect(restoredBanner()).not.toBeNull();
+    expect(box('E-mail *')).toHaveValue('Accounts@BlueSea.om');
+  });
+});
+
+// Next draws a page again as it was first drawn. After Save draft the address of a new customer
+// names a request that its page was drawn without, and a draft saved again is newer than its page.
+describe('the form shows the request that the address names, as it was last saved', () => {
+  const NEW_PAGE = '/customers/new';
+  const D7_PAGE = '/customers/new?edit=d7';
+  const saveNewAsD7 = async () => {
+    renderNew();
+    type('Legal name *', 'Blue Sea Cafe');
+    replies.push(saved('d7'));
+    saveDraft();
+    await untilSaved();
+    expect(address()).toBe(D7_PAGE);
+  };
+
+  // Next tells of the new address only when it draws: until then its hook has the old one.
+  it.each([
+    ['later', 300],
+    ['at once', 0],
+  ])('Save draft gives no false alarm when Next draws the new address %s: he types on', async (_when, ms) => {
+    await saveNewAsD7();
+    await tick(ms);
+    drawRouter();
+    await tick(5_000);
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    type('Notes', 'Closed Fridays');
+    expect(box('Notes')).toBeEnabled();
+    await tick();
+    expect(stored(keyOf('d7'))).toMatchObject({ notes: 'Closed Fridays' });
+  });
+
+  it('"New customer" in the side menu after Save draft: what is unsent waits under that request, and a blank page is loaded; if he goes Back before it is there, the form is his again', async () => {
+    await saveNewAsD7();
+    drawRouter();
+    type('Notes', 'Closed Fridays');
+    expect(unloadIsHeld()).toBe(true);
+    window.history.pushState(null, '', NEW_PAGE);
+    drawRouter();
+    expect(nav.hardReplace.mock.calls).toEqual([[NEW_PAGE, 'shut']]);
+    expect(stored(keyOf('d7'))).toMatchObject({ notes: 'Closed Fridays' });
+    expect(stored(NEW_KEY)).toBeNull();
+    // The next shop is not typed over this one, and he is not asked a second time.
+    expect(box('Legal name *')).toBeDisabled();
+    expect(unloadIsHeld()).toBe(false);
+
+    window.history.pushState(null, '', D7_PAGE);
+    drawRouter();
+    expect(box('Legal name *')).toBeEnabled();
+    expect(box('Notes')).toHaveValue('Closed Fridays');
+    expect(unloadIsHeld()).toBe(true);
+    expect(nav.hardReplace).toHaveBeenCalledTimes(1);
+  });
+
+  // Back twice while the page loads: Next filed this form under /work, and Work was the form of the
+  // draft, open, as it had been before his last save. The next save took off what he had added.
+  it('a draft of before his last save is never his form, whatever the address says: the page of that address is loaded', () => {
+    savedSinceLoad.set('d7', 'his last save');
+    renderFromMemory('/work', completeDraft());
+    expect(nav.hardReplace.mock.calls).toEqual([['/work', 'shut']]);
+    expect(box('Notes')).toBeDisabled();
+  });
+
+  it('Back to a new customer he had saved: not the empty form he began with, its page is loaded; the next shop, never saved, stays on the phone', async () => {
+    const next = renderNew();
+    type('Legal name *', 'Next Shop');
+    next.unmount();
+    const copy = window.localStorage.getItem(NEW_KEY);
+    const back = renderFromMemory(D7_PAGE, null);
+    expect(nav.hardReplace.mock.calls).toEqual([[D7_PAGE, 'shut']]);
+    expect(box('Legal name *')).toBeDisabled();
+    expect(document.querySelector('fieldset')).toHaveClass('form-opening');
+    expect(screen.queryByText(NEVER_SAVED)).toBeNull();
+    await tick(5_000);
+    window.dispatchEvent(new Event('pagehide'));
+    back.unmount();
+    expect(window.localStorage.getItem(NEW_KEY)).toBe(copy);
+  });
+
+  // From 768 px, where the side menu has "New customer". It was shut from its first drawing and
+  // read the phone once, then: it stayed shut for good.
+  it('…and "New customer" in the side menu before that page is there: the blank form is right after all, and opens', async () => {
+    const next = renderNew();
+    type('Legal name *', 'Next Shop');
+    next.unmount();
+    renderFromMemory(D7_PAGE, null);
+    expect(box('Legal name *')).toBeDisabled();
+    window.history.pushState(null, '', NEW_PAGE);
+    drawRouter();
+    await tick();
+    expect(screen.getByText(NEVER_SAVED)).toBeTruthy();
+    chooseContinue();
+    expect(box('Legal name *')).toBeEnabled();
+    expect(box('Legal name *')).toHaveValue('Next Shop');
+    type('Notes', 'Closed Fridays');
+    await tick();
+    expect(stored()).toMatchObject({ legalName: 'Next Shop', notes: 'Closed Fridays' });
+  });
+
+  it('…with nothing on the phone it is simply open', async () => {
+    renderFromMemory(D7_PAGE, null);
+    window.history.pushState(null, '', NEW_PAGE);
+    drawRouter();
+    expect(box('Legal name *')).toBeEnabled();
+    expect(document.querySelector('fieldset')).not.toHaveClass('form-opening');
+  });
+
+  it('while it is shut for its page it says why, outside the form that is drawn pale', () => {
+    renderFromMemory(D7_PAGE, null);
+    act(() => setPageLoad({ url: D7_PAGE, waitsFor: 'photo' }));
+    const line = screen.getByText('A photo is still going up. The page opens when it is in.');
+    expect(line.closest('fieldset')).toBeNull();
+    expect(line.closest('[role=status]')).toHaveClass('sticky');
+  });
+
+  // The page that he asked for waits until that answer is there (lib/navigate.ts), so he hears it.
+  it('a Submit arrives while "New customer" is on its way: he is told, Work does not come over it, and Back shows it as sent', async () => {
+    renderNew();
+    fillCash();
+    replies.push(saved('d7'));
+    saveDraft();
+    await untilSaved();
+    drawRouter();
+    const release = later(saved('d7', 'SUBMITTED'));
+    submit();
+    await settleUntil(() => sent.length === 2);
+    window.history.pushState(null, '', NEW_PAGE);
+    drawRouter();
+    expect(nav.hardReplace.mock.calls).toEqual([[NEW_PAGE, 'shut']]);
+    await release();
+    await settleUntil(() => screen.queryByText('✓ Submitted for approval. It arrived — nothing more to do.') !== null);
+    await tick();
+    expect(nav.hardReplace.mock.calls).toEqual([[NEW_PAGE, 'shut']]);
+    expect(createKeys()).toEqual([]);
+    window.history.pushState(null, '', D7_PAGE);
+    drawRouter();
+    expect(screen.getByRole('button', { name: 'Sent ✓' })).toBeTruthy();
+    expect(box('Legal name *')).toBeDisabled();
+  });
+
+  // The older page has no photo of the last save: the next save from it took them off the request.
+  it('Back to a draft he had saved again: its page is loaded, and what he added after that save stays on the phone without a word', async () => {
+    const page = renderFromMemory(D7_PAGE, draftOnFile());
+    take(slots('SIGNBOARD')[0]!, 'att-sign');
+    replies.push(saved('d7'));
+    saveDraft();
+    await untilSaved();
+    const version = sent[0]!.body.submissionId as string;
+    take(slots('FREE')[0]!, 'att-extra');
+    page.unmount();
+    const copy = window.localStorage.getItem(keyOf('d7'));
+    expect(stored(keyOf('d7'))).toMatchObject({ base: version });
+
+    const back = renderFromMemory(D7_PAGE, draftOnFile());
+    expect(nav.hardReplace.mock.calls).toEqual([[D7_PAGE, 'shut']]);
+    expect(box('Notes')).toBeDisabled();
+    expect(screen.queryByText(/was not restored/)).toBeNull();
+    await tick(5_000);
+    back.unmount();
+    expect(window.localStorage.getItem(keyOf('d7'))).toBe(copy);
+
+    // The page that comes has the photo of the last save, and the one he took after it.
+    nav.hardReplace.mockReset();
+    renderSaved(completeDraft({ version }));
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(shows('SIGNBOARD')).toEqual(['att-sign']);
+    expect(shows('FREE')).toEqual(['att-extra', 'empty']);
+  });
+
+  // Back changes the address first; the form goes when Next has drawn the other page.
+  it('he goes Back while it says "Saving…", and the answer comes before this form is gone: no page and no address moves', async () => {
+    renderNew();
+    type('Legal name *', 'Blue Sea Cafe');
+    const release = later(saved('d7'));
+    saveDraft();
+    await settleUntil(() => sent.length === 1);
+    window.history.pushState(null, '', '/work');
+    await release();
+    await untilSaved();
+    expect(address()).toBe('/work');
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+  });
+
+  it('…Back to another request of his: that one keeps its address, and it is its page that loads', async () => {
+    renderNew();
+    type('Legal name *', 'Blue Sea Cafe');
+    const release = later(saved('d7'));
+    saveDraft();
+    await settleUntil(() => sent.length === 1);
+    window.history.pushState(null, '', '/customers/new?edit=d5');
+    await release();
+    await settleUntil(() => nav.hardReplace.mock.calls.length > 0);
+    expect(address()).toBe('/customers/new?edit=d5');
+    expect(nav.hardReplace.mock.calls).toEqual([['/customers/new?edit=d5', 'shut']]);
+    expect(createKeys(), 'all of it is saved').toEqual([]);
+  });
+});
+
+describe('while a Submit is on its way nothing can be added to the request', () => {
+  it('the boxes and the GPS button are off; a refusal opens them with everything in them, and so does no answer', async () => {
+    renderSaved(completeDraft());
+    type('Notes', 'Closed Fridays');
+    const release = later(refused());
+    submit();
+    await settleUntil(() => sent.length === 1);
+    expect(box('Notes')).toBeDisabled();
+    expect(gps()[0]!.props.disabled).toBe(true);
+    // It looks as it did: only a form that is still opening fades.
+    expect(document.querySelector('fieldset')).not.toHaveClass('form-opening');
+    await release();
+    await settleUntil(() => screen.queryByText('Enter a valid Oman number.') !== null);
+    expect(box('Notes')).toBeEnabled();
+    expect(box('Notes')).toHaveValue('Closed Fridays');
+    expect(gps()[0]!.props.disabled).toBe(false);
+    replies.push(noAnswer);
+    submit();
+    await untilNoAnswer();
+    expect(box('Notes')).toBeEnabled();
+  });
+
+  // It is not for him to change here any more, and nothing typed there was kept.
+  it.each(['SUBMITTED', 'NEEDS_CORRECTION', 'REJECTED'])('Try again finds that it had arrived (%s): the boxes stay off', async (state) => {
+    renderSaved(completeDraft());
+    replies.push(noAnswer);
+    submit();
+    await untilNoAnswer();
+    replies.push(saved('d7', state, true));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    // At its start: "No answer…" has these words too, and stands there until this one is answered.
+    await settleUntil(() => screen.queryByText(/^(✓ )?Already received/) !== null);
+    expect(box('Notes')).toBeDisabled();
+    expect(gps()[0]!.props.disabled).toBe(true);
+    expect(createKeys()).toEqual([]);
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+  });
+});
+
+// He taps Work while it says "Saving…". The answer then wrote the form of before over what he had
+// gone on with, took the next shop off the phone, or loaded a page under his hands.
+describe('an answer that comes after he has left the form', () => {
+  const D7_PAGE = '/customers/new?edit=d7';
+  const toWork = (page: { unmount: () => void }) => {
+    page.unmount();
+    window.history.pushState(null, '', '/work');
+  };
+  /** Shop A on its way as a draft, and he in Work. */
+  const leaveShopA = async (reply: () => Promise<Response>, meanwhile: () => void = () => {}) => {
+    const page = renderNew();
+    type('Legal name *', 'Shop A');
+    const release = later(reply);
+    saveDraft();
+    await settleUntil(() => sent.length === 1);
+    meanwhile();
+    toWork(page);
+    return release;
+  };
+  const nothingMoved = () => {
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(address()).toBe('/work');
+  };
+
+  it('a refusal: what he has gone on with since is not written over', async () => {
+    const release = await leaveShopA(refused());
+    replies.push(noAnswer); // The next form asks about that send.
+    window.history.pushState(null, '', '/customers/new');
+    const again = renderNew();
+    await tick();
+    chooseContinue();
+    type('Notes', 'Closed Fridays');
+    toWork(again);
+    await release();
+    await tick();
+    expect(stored()).toMatchObject({ legalName: 'Shop A', notes: 'Closed Fridays' });
+    nothingMoved();
+  });
+
+  it.each(['DRAFT', 'SUBMITTED'])('a new customer arrived (%s): it leaves the phone, and he stays where he is', async (state) => {
+    const release = await leaveShopA(saved('d7', state));
+    expect(stored()).toMatchObject({ legalName: 'Shop A' });
+    await release();
+    await tick();
+    expect(createKeys()).toEqual([]);
+    nothingMoved();
+    // Work and Today, where he is now, list what was before it (components/nmwc/DrawAgain.tsx).
+    expect(lateArrival()).toBe(true);
+  });
+
+  it('a refusal has changed nothing on Work; and a save that he waited for is told to nobody', async () => {
+    const release = await leaveShopA(refused());
+    await release();
+    await tick();
+    expect(lateArrival()).toBe(false);
+    window.localStorage.clear();
+    window.history.pushState(null, '', '/customers/new');
+    renderNew();
+    type('Legal name *', 'Shop B');
+    replies.push(saved('d8'));
+    saveDraft();
+    await untilSaved();
+    expect(lateArrival()).toBe(false);
+  });
+
+  it('what he typed while it said "Saving…" waits under the draft, and the next new customer opens blank', async () => {
+    const release = await leaveShopA(saved('d7'), () => type('Notes', 'Typed while saving'));
+    const id = sent[0]!.body.submissionId as string;
+    await release();
+    await tick();
+    expect(createKeys()).toEqual([keyOf('d7')]);
+    expect(stored(keyOf('d7'))).toMatchObject({ base: id, legalName: 'Shop A', notes: 'Typed while saving' });
+    nothingMoved();
+    window.history.pushState(null, '', '/customers/new');
+    const next = renderNew();
+    expect(screen.queryByText(NEVER_SAVED)).toBeNull();
+    next.unmount();
+    renderSaved(draftOnFile({ version: id, customer: { ...draftOnFile().customer, legalName: 'Shop A' } }));
+    expect(box('Notes')).toHaveValue('Typed while saving');
+  });
+
+  it('it arrived, but the next shop is on the phone by now: that one stays', async () => {
+    const release = await leaveShopA(saved('d7'));
+    window.localStorage.removeItem(NEW_KEY);
+    window.history.pushState(null, '', '/customers/new');
+    const next = renderNew();
+    type('Legal name *', 'Shop B');
+    toWork(next);
+    const copy = window.localStorage.getItem(NEW_KEY);
+    await release();
+    await tick();
+    expect(window.localStorage.getItem(NEW_KEY)).toBe(copy);
+    expect(createKeys()).toEqual([NEW_KEY]);
+    nothingMoved();
+  });
+
+  // The new form asks about that send. Asked before it got there, the server knows of none: taken at
+  // its word, the shop was "never saved" from then on, with its photos on a draft in Work.
+  it.each([
+    ['before the save has arrived', false],
+    ['just after, by an answer that was given before', true],
+  ])('he opens a new customer while the last one is still on its way, and hears that the server has it not, %s: it is not called never saved for good', async (_when, late) => {
+    const release = await leaveShopA(saved('d7'));
+    const id = sent[0]!.body.submissionId as string;
+    const toldThatItHasNone = later(answer({ ok: true, data: null }));
+    window.history.pushState(null, '', '/customers/new');
+    const next = renderNew();
+    await settleUntil(() => sent.length === 2);
+    if (late) await release();
+    await toldThatItHasNone();
+    await settleUntil(
+      () => screen.queryByText('Your last send got no answer and may have arrived — when you have signal, check Work before you send this form again.') !== null
+    );
+    toWork(next);
+    if (!late) {
+      expect(stored()).toMatchObject({ legalName: 'Shop A', unanswered: [id] });
+      await release();
+      await tick();
+    }
+    expect(createKeys(), 'it arrived, and he has added nothing').toEqual([]);
+    nothingMoved();
+    // It is a draft in Work. The next new customer is another shop, and nothing is asked about this one.
+    renderNew();
+    await tick();
+    expect(box('Legal name *')).toHaveValue('');
+    expect(screen.queryByText(NEVER_SAVED)).toBeNull();
+    expect(sent).toHaveLength(2);
+  });
+
+  // The answer moved the copy under the draft while the form that wrote it was open: two copies of one
+  // shop, and the next "New customer" laid the older one over what he had added to the draft.
+  it('it arrives while he has that form open again and goes on in it: all of it is in the draft, and what he adds there stays', async () => {
+    const release = await leaveShopA(saved('d7'));
+    const id = sent[0]!.body.submissionId as string;
+    window.history.pushState(null, '', '/customers/new');
+    replies.push(answer({ ok: true, data: null })); // Asked before it got there.
+    const again = renderNew();
+    await settleUntil(() => screen.queryByText(/may have arrived/) !== null);
+    chooseContinue();
+    type('Notes', 'Typed before it had arrived');
+    await tick();
+    await release();
+    await tick();
+    expect(createKeys()).toEqual([NEW_KEY]);
+    type('Notes', 'Typed after it had arrived');
+    await tick();
+    toWork(again);
+    expect(createKeys(), 'one copy, still where that form keeps it').toEqual([NEW_KEY]);
+
+    const asSaved = draftOnFile({ version: id, customer: { ...draftOnFile().customer, legalName: 'Shop A', crNumber: '' } });
+    const draft = renderSaved(asSaved);
+    expect(box('Notes')).toHaveValue('Typed after it had arrived');
+    type('CR number *', '5550001');
+    take(slots('SIGNBOARD')[0]!, 'att-sign');
+    toWork(draft);
+    expect(createKeys()).toEqual([keyOf('d7')]);
+
+    window.history.pushState(null, '', '/customers/new');
+    renderNew().unmount();
+    expect(sent, 'the next new customer has nothing to ask').toHaveLength(2);
+    expect(stored(keyOf('d7'))).toMatchObject({
+      crNumber: '5550001',
+      notes: 'Typed after it had arrived',
+      branches: [{ signboardPhotoId: 'att-sign' }],
+    });
+  });
+
+  it('…and when he adds nothing there, nothing of it is unsent: no copy is left', async () => {
+    const release = await leaveShopA(saved('d7'));
+    window.history.pushState(null, '', '/customers/new');
+    replies.push(answer({ ok: true, data: null })); // Asked before it got there.
+    const again = renderNew();
+    await settleUntil(() => screen.queryByText(/may have arrived/) !== null);
+    chooseContinue();
+    await release();
+    await tick();
+    toWork(again);
+    expect(createKeys()).toEqual([]);
+    expect(countDeviceDrafts('u1')).toBe(0);
+  });
+
+  // Sign out counted it as unsent, and a week later he read that a send of it had got no answer.
+  it.each([
+    ['the page has that save in it already', true],
+    ['the page was drawn before it', false],
+  ])('he opens the draft again before the answer, and adds nothing (%s): no copy of it is left', async (_what, inIt) => {
+    const page = renderFromMemory(D7_PAGE, draftOnFile());
+    type('Notes', 'Closed Fridays');
+    const release = later(saved('d7'));
+    saveDraft();
+    await settleUntil(() => sent.length === 1);
+    toWork(page);
+    const version = sent[0]!.body.submissionId as string;
+    const again = renderFromMemory(
+      D7_PAGE,
+      inIt ? draftOnFile({ version, customer: { ...draftOnFile().customer, notes: 'Closed Fridays' } }) : draftOnFile()
+    );
+    await tick();
+    expect(box('Notes')).toHaveValue('Closed Fridays');
+    await release();
+    await tick();
+    toWork(again);
+    expect(createKeys()).toEqual([]);
+    expect(countDeviceDrafts('u1')).toBe(0);
+  });
+
+  it('…also when he leaves it before the answer, and none ever comes', async () => {
+    const page = renderFromMemory(D7_PAGE, draftOnFile());
+    type('Notes', 'Closed Fridays');
+    later(saved('d7'));
+    saveDraft();
+    await settleUntil(() => sent.length === 1);
+    toWork(page);
+    const version = sent[0]!.body.submissionId as string;
+    // The server has it: the page was drawn with it.
+    toWork(renderFromMemory(D7_PAGE, draftOnFile({ version, customer: { ...draftOnFile().customer, notes: 'Closed Fridays' } })));
+    expect(createKeys()).toEqual([]);
+  });
+
+  it.each([
+    ['nothing since: it leaves the phone', null],
+    ['and he had gone on with it: that stays', 'Closed Fridays and Saturdays'],
+  ])('a draft saved again arrived, %s; Back loads its page', async (_what, more) => {
+    const page = renderFromMemory(D7_PAGE, draftOnFile());
+    type('Notes', 'Closed Fridays');
+    const release = later(saved('d7'));
+    saveDraft();
+    await settleUntil(() => sent.length === 1);
+    toWork(page);
+    if (more) {
+      const again = renderFromMemory(D7_PAGE, draftOnFile());
+      type('Notes', more);
+      toWork(again);
+    }
+    await release();
+    await tick();
+    expect(stored(keyOf('d7'))?.notes ?? null).toBe(more);
+    nothingMoved();
+    const copy = window.localStorage.getItem(keyOf('d7'));
+    renderFromMemory(D7_PAGE, draftOnFile());
+    expect(nav.hardReplace.mock.calls).toEqual([[D7_PAGE, 'shut']]);
+    expect(window.localStorage.getItem(keyOf('d7'))).toBe(copy);
+  });
+
+  // "After": the first save was on the server and only its answer was slow. He had opened the draft
+  // from Work meanwhile.
+  it.each([
+    ['before', false],
+    ['after', true],
+  ])('the first save of a new customer is answered %s the second: Back loads the page again, and does not show the draft as it was before that one', async (_when, late) => {
+    const release = await leaveShopA(saved('d7'));
+    if (!late) await release();
+    const asFirstSaved = draftOnFile({
+      version: sent[0]!.body.submissionId as string,
+      customer: { ...draftOnFile().customer, legalName: 'Shop A' },
+    });
+    const page = renderFromMemory(D7_PAGE, asFirstSaved);
+    type('Notes', 'Closed Fridays');
+    replies.push(saved('d7'));
+    saveDraft();
+    await untilSaved();
+    toWork(page);
+    if (late) await release();
+    await tick();
+    nothingMoved();
+    renderFromMemory(D7_PAGE, asFirstSaved);
+    expect(nav.hardReplace.mock.calls).toEqual([[D7_PAGE, 'shut']]);
+    expect(box('Notes')).toBeDisabled();
+  });
+
+  // Next gives up the page that he has tapped meanwhile when a page writes its own address anew.
+  it('a save of a draft that has its address already does not write it again', async () => {
+    renderFromMemory(D7_PAGE, draftOnFile());
+    const wrote = vi.spyOn(window.history, 'replaceState');
+    replies.push(saved('d7'));
+    saveDraft();
+    await untilSaved();
+    expect(wrote).not.toHaveBeenCalled();
+  });
+
+  describe('he opens the draft again while a save of it is still on its way', () => {
+    /** That save carried nothing new, so there is no copy that names it. He types on in the draft as it was. */
+    const openAgain = async (reply: () => Promise<Response>) => {
+      const page = renderFromMemory(D7_PAGE, draftOnFile());
+      const release = later(reply);
+      saveDraft();
+      await settleUntil(() => sent.length === 1);
+      toWork(page);
+      const again = renderFromMemory(D7_PAGE, draftOnFile());
+      type('Notes', 'Closed Fridays');
+      return { release, again, id: sent[0]!.body.submissionId as string };
+    };
+
+    // The server keeps what reaches it last. The older save came in over the newer one, which had
+    // left the phone by then.
+    it.each([
+      ['its answer', saved('d7')],
+      ['no answer', noAnswer],
+    ])('he saves it once more: that one goes after the older has %s, and is the last to arrive', async (_what, reply) => {
+      const { release } = await openAgain(reply);
+      replies.push(saved('d7'));
+      saveDraft();
+      await tick(5_000);
+      expect(sent).toHaveLength(1);
+      expect(stored(keyOf('d7'))).toMatchObject({ notes: 'Closed Fridays' });
+      await release();
+      await untilSaved();
+      expect(sent).toHaveLength(2);
+      expect(sent[1]!.body).toMatchObject({ editId: 'd7', customer: { notes: 'Closed Fridays' } });
+      expect(createKeys()).toEqual([]);
+    });
+
+    // Work has itself loaded again in the moment in which the older one arrives (DrawAgain), and cut
+    // off the one that had waited for it.
+    it('while it waits it counts as on its way: that page load comes after both', async () => {
+      const { release } = await openAgain(saved('d7'));
+      const second = later(saved('d7'));
+      saveDraft();
+      await tick();
+      const loads = vi.fn();
+      const asks = vi.fn(() => void whenClear(loads));
+      const off = onLateArrival(asks);
+      await release();
+      await settleUntil(() => sent.length === 2);
+      await tick();
+      expect(asks).toHaveBeenCalledTimes(1);
+      expect(loads).not.toHaveBeenCalled();
+      off();
+      await second();
+      await untilSaved();
+      expect(loads).toHaveBeenCalledTimes(1);
+    });
+
+    it('…and a third time: each goes after the one before it, also when he has left the form', async () => {
+      const { release: first, again, id } = await openAgain(saved('d7'));
+      const second = later(saved('d7'));
+      saveDraft();
+      await tick();
+      toWork(again);
+      await first();
+      await settleUntil(() => sent.length === 2);
+      renderFromMemory(D7_PAGE, draftOnFile({ version: id }));
+      expect(box('Notes')).toHaveValue('Closed Fridays');
+      type('Notes', 'Closed Fridays and Saturdays');
+      replies.push(saved('d7'));
+      saveDraft();
+      await tick(5_000);
+      expect(sent).toHaveLength(2);
+      await second();
+      await untilSaved();
+      expect(sent.map((s) => (s.body.customer as { notes?: string }).notes ?? null)).toEqual([
+        null,
+        'Closed Fridays',
+        'Closed Fridays and Saturdays',
+      ]);
+      expect(createKeys()).toEqual([]);
+    });
+
+    // It was called a save "from another phone or tab", and what he had typed was dropped.
+    it('he leaves what he added unsaved: it comes back when that save has arrived', async () => {
+      const { release, again, id } = await openAgain(saved('d7'));
+      toWork(again);
+      await release();
+      await tick();
+      expect(stored(keyOf('d7'))).toMatchObject({ notes: 'Closed Fridays' });
+      renderSaved(draftOnFile({ version: id }));
+      expect(box('Notes')).toHaveValue('Closed Fridays');
+      expect(screen.queryByText(/was not restored/)).toBeNull();
+    });
+
+    it('it was refused, and he opens the draft once more: without signal he reads that nothing was sent, and no word of an earlier try', async () => {
+      const page = renderFromMemory(D7_PAGE, draftOnFile());
+      const release = later(refused());
+      saveDraft();
+      await settleUntil(() => sent.length === 1);
+      toWork(page);
+      await release();
+      await tick();
+      renderFromMemory(D7_PAGE, draftOnFile());
+      vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+      replies.push(noAnswer);
+      saveDraft();
+      await untilNoAnswer();
+      expect(screen.getByText(OFFLINE_MESSAGE)).toBeTruthy();
+    });
+
+    it('it was a Submit that was on its way: he is told that what he added is not in the request', async () => {
+      const page = renderFromMemory(D7_PAGE, completeDraft());
+      const release = later(saved('d7', 'SUBMITTED'));
+      submit();
+      await settleUntil(() => sent.length === 1);
+      toWork(page);
+      const again = renderFromMemory(D7_PAGE, completeDraft());
+      type('Notes', 'Closed Fridays');
+      toWork(again);
+      await release();
+      await tick();
+      renderSaved(completeDraft({ version: sent[0]!.body.submissionId as string, state: 'SUBMITTED' }));
+      expect(
+        screen.getByText(
+          'This request cannot be changed here any more. What you had added to it on this phone is not in it, and was removed.'
+        )
+      ).toBeTruthy();
+      expect(createKeys()).toEqual([]);
+    });
+  });
+});
+
 describe('a copy the old form wrote (typed text only) still comes back, in the words it always had', () => {
   it('its text is restored; it becomes a whole-form copy with the next change, keeping its age until then', async () => {
     window.localStorage.setItem(NEW_KEY, JSON.stringify({ legalName: 'Blue Sea Cafe', crNumber: '7654321', savedAt: NOW - DAY, unanswered: [] }));
@@ -1723,6 +3007,18 @@ describe('a copy the old form wrote (typed text only) still comes back, in the w
     expect((stored()!.branches as Array<{ shopPhotoId: string }>)[0]!.shopPhotoId).toBe('att-shop');
     expect(stored()!.savedAt).toBeGreaterThan(NOW - DAY);
   });
+
+  // It has the typed text and no shops: put over the draft, its photos and GPS points were gone.
+  it('it is not laid over the draft that its send had made', () => {
+    const SEND = '3f1c1d2e-7a4b-4c5d-9e8f-0a1b2c3d4e5f';
+    const copy = JSON.stringify({ legalName: 'Blue Sea Cafe', notes: 'Typed since', savedAt: NOW - DAY, unanswered: [SEND] });
+    window.localStorage.setItem(NEW_KEY, copy);
+    renderSaved(draftOnFile({ version: SEND }));
+    expect(shows('SHOP')).toEqual(['att-shop']);
+    expect(gps()[0]!.shows).toBe('23.5, 58.3');
+    expect(window.localStorage.getItem(NEW_KEY), 'the new-customer form asks about it').toBe(copy);
+    expect(createKeys()).toEqual([NEW_KEY]);
+  });
 });
 
 describe('4(d): leaving with unsent work asks first', () => {
@@ -1737,11 +3033,6 @@ describe('4(d): leaving with unsent work asks first', () => {
         {form}
       </>
     );
-  const unloadIsHeld = () => {
-    const e = new Event('beforeunload', { cancelable: true });
-    window.dispatchEvent(e);
-    return e.defaultPrevented;
-  };
   const tapToday = () => fireEvent.click(screen.getByRole('link', { name: 'Today' }));
 
   it('a blank form, and a saved draft with nothing added, are left without a question', () => {

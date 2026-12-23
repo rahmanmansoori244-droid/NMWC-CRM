@@ -19,16 +19,35 @@
  *   - a copy is kept for seven days from its last change;
  *   - one line above Submit names what is being changed, from the real diff;
  *   - a copy that changes nothing (what the old form left on every phone) is
- *     removed without a word, stale or not.
+ *     removed without a word, stale or not;
+ *   - the customer as it is and a change of him that was sent back are two forms with
+ *     a copy each: with one key for both, opening the one deleted the other's work;
+ *   - it is written when the page is hidden, goes or is left, not only after the pause;
+ *   - an answer that comes after he has left the form moves no page, and a page from
+ *     before his change arrived is loaded again.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { CLOCK_AND_FRAMES, LATE_MS } from '../support/late-button';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import type { Role } from '@prisma/client';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }));
-vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({ PhotoCaptureSlot: () => <button>Photo fixture</button> }));
+type SlotProps = { kind: string; initial?: { attachmentId: string } | null; onChange?: (p: { attachmentId: string } | null, sure?: false) => void };
+/** By kind, the slot that was drawn last. A photo gets on through it, also when its form is gone. */
+const slots = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({
+  PhotoCaptureSlot: (p: SlotProps) => {
+    // As the real one: it reads its photo when it is drawn first.
+    const [shows] = useState(p.initial?.attachmentId ?? 'empty');
+    slots.set(p.kind, p);
+    return (
+      <button data-testid={`slot-${p.kind}`} data-shows={shows}>
+        Photo fixture
+      </button>
+    );
+  },
+}));
 const nav = vi.hoisted(() => ({ hardReplace: vi.fn() }));
 vi.mock('@/lib/navigate', () => nav);
 
@@ -39,6 +58,8 @@ import { enrichmentBase } from '@/lib/enrichment-draft';
 import { draftBranchStates, loadedFormState } from '@/lib/enrichment-patch';
 import { countDeviceDrafts } from '@/lib/device-drafts';
 import { GPS_LISTEN_MS } from '@/lib/gps-listen';
+import { setPageLoad } from '@/lib/page-load';
+import { forgetLateArrival, lateArrival, savedSinceLoad } from '@/lib/saved-since-load';
 import { gpsAccuracyAdvice } from '@/lib/gps-accuracy';
 
 type Customer = ComponentProps<typeof EnrichmentForm>['customer'];
@@ -47,6 +68,8 @@ const NOW = new Date('2026-11-10T08:00:00.000Z').getTime();
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const KEY = 'nmwc:draft:u1:c1';
+/** The form of a change of his that was sent back keeps its own. */
+const OWN = 'nmwc:draft:u1:c1:e9';
 
 const branch = (id: string, over: Partial<Customer['branches'][number]> = {}): Customer['branches'][number] => ({
   id,
@@ -95,27 +118,29 @@ let gps: Asked[];
 let sent: Array<Record<string, unknown>>;
 let reply: unknown;
 
-function form(role: Role = 'SALESMAN', c: Customer = customer, extra: Partial<ComponentProps<typeof EnrichmentForm>> = {}) {
-  return render(
-    <EnrichmentForm
-      customer={c}
-      channels={channels}
-      lockName={role === 'SALESMAN'}
-      lockCr={false}
-      userRole={role}
-      canSubmit
-      sessionUserId="u1"
-      gate="CORE"
-      {...extra}
-    />
-  );
-}
+type Extra = Partial<ComponentProps<typeof EnrichmentForm>>;
+/** As its page draws it: what he sent, the customer as it is, and a request that is over are a form each. */
+const formOf = (role: Role = 'SALESMAN', c: Customer = customer, extra: Extra = {}) => (
+  <EnrichmentForm
+    key={extra.returned ? `returned:${extra.returned.id}` : `live:${extra.notWaiting ?? ''}`}
+    customer={c}
+    channels={channels}
+    lockName={role === 'SALESMAN'}
+    lockCr={false}
+    userRole={role}
+    canSubmit
+    sessionUserId="u1"
+    gate="CORE"
+    {...extra}
+  />
+);
+const form = (role: Role = 'SALESMAN', c: Customer = customer, extra: Extra = {}) => render(formOf(role, c, extra));
 const tick = (ms = 600) =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
-const stored = () => {
-  const raw = window.localStorage.getItem(KEY);
+const stored = (key = KEY) => {
+  const raw = window.localStorage.getItem(key);
   return raw === null ? null : (JSON.parse(raw) as Record<string, unknown> & { savedAt: number });
 };
 /** The copy on the phone, as if it had last changed `ms` ago. */
@@ -138,6 +163,11 @@ const mirrorCopy = (c: Customer, role: Role, savedAt: number) => {
 const notes = () => screen.getByLabelText('Notes');
 const phone = () => screen.getByLabelText('Primary phone *');
 const contact = () => screen.getByLabelText('Contact person *');
+const contactRole = () => screen.getByLabelText('Contact role');
+const visitDay = () => screen.getByLabelText(/^Day of visit/);
+const write = (box: HTMLElement, value: string) => fireEvent.change(box, { target: { value } });
+const keys = () => Object.keys(window.localStorage).sort();
+const says = (text: string | RegExp) => screen.queryByText(text) !== null;
 const changingLine = () => screen.queryByText(/^You are changing:/)?.textContent ?? null;
 const banner = () => screen.queryByText('Restored a local draft from your last visit.')?.parentElement ?? null;
 const submitBtn = () => screen.getByRole('button', { name: 'Submit for approval ▶' });
@@ -152,10 +182,41 @@ const discard = async () => {
   await tapLate('Yes, discard');
 };
 
+/** What he sent, and what came back. */
+const sentBack = [
+  { field: 'customer.contactRole', before: null, after: 'Partner' },
+  { field: 'branch.b1.dayOfVisit', before: 'SUN', after: 'MON' },
+];
+const returned = (c: Customer = customer, changes: unknown = sentBack) => ({
+  returned: { id: 'e9', prefill: returnedPrefill(c, changes, { lockName: true, lockCr: false }).state },
+});
+/** His correction of it, begun yesterday: another contact role. */
+const beginToCorrect = (key = OWN, over: Record<string, unknown> = {}) =>
+  window.localStorage.setItem(
+    key,
+    JSON.stringify({ ...mirrorCopy(customer, 'SALESMAN', NOW - DAY), contactRole: 'Manager', returnedId: 'e9', ...over })
+  );
+const receipt = (state: string, replayed = false) => ({ ok: true, data: { editId: 'e1', state, submittedAt: null, replayed } });
+/** The next send gets its answer when the test gives it one. */
+const holdTheAnswer = () => {
+  let answer!: (r: Response) => void;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)))
+  );
+  return (body: unknown) =>
+    act(async () => {
+      answer(new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
+    });
+};
+
 beforeEach(() => {
   vi.useFakeTimers(CLOCK_AND_FRAMES);
   vi.setSystemTime(NOW);
   window.localStorage.clear();
+  savedSinceLoad.clear();
+  forgetLateArrival();
+  setPageLoad(null);
   nav.hardReplace.mockReset();
   gps = [];
   sent = [];
@@ -593,11 +654,12 @@ describe('5(e): no false "Restored", no false "older than the server", no inflat
     age(2 * 60 * MINUTE);
     expect(countDeviceDrafts('u1')).toBe(1);
     form('SALESMAN', { ...customer, contactPerson: 'Omar' });
-    expect(
-      screen.getByText(
-        'Your offline draft is older than the latest server changes. The form has been refreshed — re-enter anything you still need. It was saved 2 hours ago and had changed: Notes, Day of visit.'
-      )
-    ).toBeTruthy();
+    const told = screen.getByText(
+      'Your offline draft is older than the latest server changes. The form has been refreshed — re-enter anything you still need. It was saved 2 hours ago and had changed: Notes, Day of visit.'
+    );
+    // A loss: not in the green of good news, and a screen reader reads it out.
+    expect(told).toHaveAttribute('role', 'status');
+    expect(told).toHaveClass('bg-amber-50');
     expect(notes()).toHaveValue('');
     expect(stored()).toBeNull();
   });
@@ -617,20 +679,12 @@ describe('5(e): no false "Restored", no false "older than the server", no inflat
 });
 
 describe('opened on a sent-back update (what he sent, filled in)', () => {
-  const sentBack = [
-    { field: 'customer.contactRole', before: null, after: 'Partner' },
-    { field: 'branch.b1.dayOfVisit', before: 'SUN', after: 'MON' },
-  ];
-  const returned = (c: Customer = customer) => ({
-    returned: { id: 'e9', prefill: returnedPrefill(c, sentBack, { lockName: true, lockCr: false }).state },
-  });
-
   it('what he sent is no work on the phone, and no restore each time he opens it; only what he added is', async () => {
     const first = form('SALESMAN', customer, returned());
     await tick();
     // What he sent differs from the customer, but the page fills it in every time: a copy of
     // it alone would be told a week later as work he had lost, and counted at Sign out.
-    expect(stored()).toBeNull();
+    expect(stored(OWN)).toBeNull();
     expect(countDeviceDrafts('u1')).toBe(0);
     first.unmount();
 
@@ -641,7 +695,7 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     fireEvent.change(notes(), { target: { value: 'Asked for by the supervisor' } });
     await tick();
     // Kept with all of it, and tagged.
-    expect(stored()).toMatchObject({
+    expect(stored(OWN)).toMatchObject({
       returnedId: 'e9',
       contactRole: 'Partner',
       notes: 'Asked for by the supervisor',
@@ -657,20 +711,20 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     expect(screen.getByLabelText('Contact role')).toHaveValue('Partner');
     expect(changingLine()).toBe('You are changing: Contact role, Day of visit.');
     await tick();
-    expect(stored()).toBeNull();
+    expect(stored(OWN)).toBeNull();
   });
 
   it('an addition taken back again leaves nothing on the phone; what he sent taken back is his work', async () => {
     form('SALESMAN', customer, returned());
     fireEvent.change(notes(), { target: { value: 'Asked for by the supervisor' } });
     await tick();
-    expect(stored()).not.toBeNull();
+    expect(stored(OWN)).not.toBeNull();
     fireEvent.change(notes(), { target: { value: '' } });
     await tick();
-    expect(stored()).toBeNull();
+    expect(stored(OWN)).toBeNull();
     fireEvent.change(screen.getByLabelText('Contact role'), { target: { value: '' } });
     await tick();
-    expect(stored()).toMatchObject({ returnedId: 'e9', contactRole: '' });
+    expect(stored(OWN)).toMatchObject({ returnedId: 'e9', contactRole: '' });
   });
 
   // The page fills in only what still stands against the customer as he is. After "Keep mine"
@@ -688,9 +742,10 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     await tick(0);
     await tapLate('Keep mine');
     await tick();
-    expect(stored()).toMatchObject({ returnedId: 'e9', contactRole: 'Partner', kept: { customer: ['contactRole'] } });
+    expect(stored(OWN)).toMatchObject({ returnedId: 'e9', contactRole: 'Partner', kept: { customer: ['contactRole'] } });
     visit.unmount();
 
+    savedSinceLoad.clear(); // The new document.
     const now = { ...customer, contactRole: 'Manager' };
     form('SALESMAN', now, returned(now));
     expect(screen.getByLabelText('Contact role')).toHaveValue('Partner');
@@ -745,15 +800,17 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     await tick(0);
     await tapLate('Keep mine');
     await tick();
-    expect(stored()).toMatchObject({ returnedId: 'e9', kept: { branches: { b1: ['dayOfVisit'] } } });
+    expect(stored(OWN)).toMatchObject({ returnedId: 'e9', kept: { branches: { b1: ['dayOfVisit'] } } });
     visit.unmount();
 
+    savedSinceLoad.clear(); // The new document.
     const now = { ...customer, branches: [branch('b1', { dayOfVisit: 'TUE' })] };
     form('SALESMAN', now, returned(now));
     expect(screen.getByLabelText(/^Day of visit/)).toHaveValue('MON');
   });
 
-  // The version before this one wrote such a copy half a second after he opened the form.
+  // The version before this one wrote such a copy half a second after he opened the form, under the
+  // one key of the customer.
   it('a copy of only what he sent leaves the phone at once, without a word', () => {
     const { prefill } = returned().returned;
     window.localStorage.setItem(
@@ -766,15 +823,15 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
       })
     );
     form('SALESMAN', customer, returned());
-    expect(stored()).toBeNull();
+    expect(window.localStorage.length).toBe(0);
     expect(banner()).toBeNull();
     expect(screen.queryByText(/was removed/)).toBeNull();
   });
 
   it.each([
-    ['on what he sent', returned()],
-    ['on the customer as it is', {}],
-  ])('Save draft says how long the phone keeps it, and says nothing of the phone when it keeps nothing: %s', async (_which, extra) => {
+    ['on what he sent', returned(), OWN],
+    ['on the customer as it is', {}, KEY],
+  ])('Save draft says how long the phone keeps it, and says nothing of the phone when it keeps nothing: %s', async (_which, extra, key) => {
     reply = { ok: true, data: { editId: 'd1', state: 'DRAFT', submittedAt: null, replayed: false } };
     form('SALESMAN', customer, extra);
     const said = () => screen.queryByText(/^✓ Draft saved/)?.textContent ?? null;
@@ -784,16 +841,646 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
       return said();
     };
     expect(await save()).toBe('✓ Draft saved.');
-    expect(stored()).toBeNull();
+    expect(stored(key)).toBeNull();
     fireEvent.change(notes(), { target: { value: 'Asked for by the supervisor' } });
     expect(said(), 'it goes when he types on').toBeNull();
-    expect(await save()).toBe('✓ Draft saved. It stays on this phone for 7 days after your last change, or until you submit.');
-    expect(stored()).toMatchObject({ notes: 'Asked for by the supervisor' });
+    expect(await save()).toBe('✓ Draft saved. It stays on this phone for 7 days, or until you submit.');
+    expect(stored(key)).toMatchObject({ notes: 'Asked for by the supervisor' });
     // Taken back again, it is on the phone no more.
     fireEvent.change(notes(), { target: { value: '' } });
     await tick();
     expect(await save()).toBe('✓ Draft saved.');
+    expect(stored(key)).toBeNull();
+  });
+});
+
+// The value he was told not to send, put back to what is on file, is what he was asked to do. It
+// changes nothing on the customer, so the phone kept no copy, and the page filled the refused
+// value in again.
+describe('refused values that he puts back to what is on file are his correction', () => {
+  const putBack = async () => {
+    const visit = form('SALESMAN', customer, returned());
+    write(contactRole(), '');
+    write(visitDay(), 'SUN');
+    await tick();
+    expect(changingLine(), 'nothing differs from the customer').toBeNull();
+    visit.unmount();
+  };
+
+  it('kept, there again when he opens it, with its line of what it changes, and counted at Sign out', async () => {
+    await putBack();
+    expect(stored(OWN)).toMatchObject({ returnedId: 'e9', contactRole: '' });
+    expect(countDeviceDrafts('u1')).toBe(1);
+    form('SALESMAN', customer, returned());
+    expect(contactRole()).toHaveValue('');
+    expect(visitDay()).toHaveValue('SUN');
+    expect(within(banner()!).getByText('Saved on this phone just now. It changes: Contact role, Day of visit.')).toBeTruthy();
+    // The line goes when nothing in the boxes is his any more.
+    write(contactRole(), 'Partner');
+    write(visitDay(), 'MON');
+    expect(banner()).toBeNull();
+  });
+
+  it('the customer changed on file since: he is told, though there is no field of his to name', async () => {
+    await putBack();
+    form('SALESMAN', { ...customer, notes: 'By a Manager' }, returned());
+    expect(
+      says(
+        'Your offline draft is older than the latest server changes. The form has been refreshed — re-enter anything you still need.'
+      )
+    ).toBe(true);
+    expect(keys()).toEqual([]);
+  });
+
+  it('"Counted" that he un-ticks stays un-ticked', async () => {
+    const notCounted = { ...customer, branches: [branch('b1', { equipmentConfirmed: false })] };
+    const counted = returned(notCounted, [{ field: 'branch.b1.equipmentConfirmed', before: false, after: true }]);
+    const box = () => screen.getByRole('checkbox', { name: /^Counted at the shop/ });
+    const visit = form('SALESMAN', notCounted, counted);
+    expect(box()).toBeChecked();
+    fireEvent.click(box());
+    await tick();
+    visit.unmount();
+    form('SALESMAN', notCounted, counted);
+    expect(box()).not.toBeChecked();
+    expect(within(banner()!).getByText('Saved on this phone just now. It changes: Equipment counted.')).toBeTruthy();
+  });
+});
+
+describe('the customer as it is, and what he had sent: two forms, a copy each', () => {
+  const CHANGES_TOO = 'This phone also keeps changes that you made starting from the customer as it is.';
+  const CORRECTION_TOO =
+    'You also began to correct what was sent back. Your correction is not in this form. If you submit this form, your correction is removed from this phone.';
+  const NOT_WAITING =
+    'Your correction was removed from this phone: the change that was sent back is not waiting for you any more.';
+
+  it('he types on the customer as it is and taps "Fill in what I sent" a moment later: both stay, and each form names the other', async () => {
+    const page = form();
+    expect(says(CORRECTION_TOO)).toBe(false);
+    write(notes(), 'Closed Fridays');
+    page.rerender(formOf('SALESMAN', customer, returned())); // within the half second
+    expect(stored()).toMatchObject({ notes: 'Closed Fridays' });
+    expect(contactRole()).toHaveValue('Partner');
+    expect(notes()).toHaveValue('');
+    expect(says(CHANGES_TOO)).toBe(true);
+    expect(screen.getByRole('link', { name: 'Open them' })).toHaveAttribute('href', '/customers/c1/edit');
+    await tick();
+    expect(keys()).toEqual([KEY]);
+
+    // He corrects, and goes back the same way.
+    write(contactRole(), 'Manager');
+    page.rerender(formOf());
+    expect(stored(OWN)).toMatchObject({ returnedId: 'e9', contactRole: 'Manager' });
+    expect(contactRole()).toHaveValue('');
+    expect(notes()).toHaveValue('Closed Fridays');
+    expect(says(CORRECTION_TOO)).toBe(true);
+    expect(screen.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', '/customers/c1/edit?returned=e9');
+    expect(screen.getByRole('link', { name: 'Open it' }).closest('[role=status]')).not.toBeNull();
+    await tick(5_000);
+    expect(keys()).toEqual([KEY, OWN]);
+    expect(countDeviceDrafts('u1')).toBe(2);
+  });
+
+  // The server counts the change that came back as answered by it: it cannot be sent any more.
+  it.each([
+    ['at the first try', false],
+    ['a try before had got no answer', true],
+  ])('the customer as it is arrives (%s): his correction goes with it, as the form had said', async (_how, replayed) => {
+    beginToCorrect();
+    const page = form();
+    write(notes(), 'Closed Fridays');
+    await tick();
+    expect(keys()).toEqual([KEY, OWN]);
+    write(notes(), 'Closed Fridays and Saturdays'); // its save is due in half a second
+    reply = receipt('SUBMITTED', replayed);
+    fireEvent.click(submitBtn());
+    await tick(0);
+    expect(keys()).toEqual([]);
+    expect(says(CORRECTION_TOO)).toBe(false);
+    // Nothing writes one back, neither as the page goes nor as he leaves it.
+    window.dispatchEvent(new Event('pagehide'));
+    page.unmount();
+    await tick(5_000);
+    expect(keys()).toEqual([]);
+  });
+
+  it.each([
+    ['a refusal', { ok: false, code: 'FORBIDDEN', message: 'Not on your route.' }, 'Submit for approval ▶'],
+    ['no answer', null, 'Submit for approval ▶'],
+    ['Save draft', receipt('DRAFT'), 'Save draft'],
+  ])('%s of the customer as it is leaves his correction where it is', async (_what, answer, button) => {
+    beginToCorrect();
+    form();
+    write(notes(), 'Closed Fridays');
+    reply = answer;
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await tick();
+    expect(sent).toHaveLength(1);
+    expect(keys()).toEqual([KEY, OWN]);
+  });
+
+  it('nor does one go that this form does not know of (begun in another tab): he is told when he opens it', async () => {
+    form();
+    beginToCorrect();
+    write(notes(), 'Closed Fridays');
+    fireEvent.click(submitBtn());
+    await tick(0);
+    expect(keys()).toEqual([OWN]);
+  });
+
+  it('his correction arrives: what he typed on the customer as it is stays', async () => {
+    const plain = form();
+    write(notes(), 'Closed Fridays');
+    await tick();
+    plain.unmount();
+    form('SALESMAN', customer, returned());
+    write(contactRole(), 'Manager');
+    await tick();
+    expect(keys()).toEqual([KEY, OWN]);
+    fireEvent.click(submitBtn());
+    await tick(0);
+    expect(keys()).toEqual([KEY]);
+  });
+
+  it.each([
+    ['on what he had sent', true],
+    ['on the customer as it is', false],
+  ])('a correction that the version before kept under the one key of the customer is still his: opened %s', async (_which, fill) => {
+    beginToCorrect(KEY);
+    form('SALESMAN', customer, fill ? returned() : {});
+    expect(contactRole()).toHaveValue(fill ? 'Manager' : '');
+    expect(says(CORRECTION_TOO)).toBe(!fill);
+    await tick(5_000);
+    expect(keys()).toEqual([OWN]);
+    expect(stored(OWN)!.savedAt, 'as old as it was').toBe(NOW - DAY);
+  });
+
+  it('he asks for a change that waits for him no more: his correction goes, and he is told; what he typed on the customer as it is stays', async () => {
+    const plain = form();
+    write(notes(), 'Closed Fridays');
+    await tick();
+    plain.unmount();
+    beginToCorrect();
+    const page = form('SALESMAN', customer, { notWaiting: 'e9' });
+    expect(says(NOT_WAITING)).toBe(true);
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(notes()).toHaveValue('Closed Fridays');
+    expect(keys()).toEqual([KEY]);
+    page.unmount();
+    // There is nothing to say where there was no correction.
+    form('SALESMAN', customer, { notWaiting: 'e9' });
+    expect(says(NOT_WAITING)).toBe(false);
+  });
+
+  it('…past its seven days it is told once, as old work on top of the page', () => {
+    beginToCorrect(OWN, { savedAt: NOW - 9 * DAY });
+    render(<OldWorkRemoved userId="u1">{formOf('SALESMAN', customer, { notWaiting: 'e9' })}</OldWorkRemoved>);
+    expect(says(NOT_WAITING)).toBe(false);
+    expect(says('“Al Noor Trading”: your correction of a change that was sent back (last changed 9 days ago)')).toBe(true);
+    expect(keys()).toEqual([]);
+  });
+
+  // Next shows a page again as it was first drawn. That one knows of no change that came back.
+  it('a page that he comes Back to removes no correction: only one he asks for by name goes', async () => {
+    beginToCorrect();
+    beginToCorrect(`${KEY}:e8`, { returnedId: 'e8' });
+    const page = form('SALESMAN', customer, { notWaiting: 'e8' });
+    expect(keys()).toEqual([OWN]);
+    page.unmount();
+    form();
+    await tick(5_000);
+    expect(keys()).toEqual([OWN]);
+  });
+});
+
+// The half second after the last letter may never end: he opens the camera, or taps a link.
+describe('the copy is written when the page goes, not half a second too late', () => {
+  it('the page is hidden, goes, or he leaves it: what he typed just before is on the phone', () => {
+    const page = form();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    write(notes(), 'one');
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
     expect(stored()).toBeNull();
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(stored()).toMatchObject({ notes: 'one' });
+    write(notes(), 'two');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(stored()).toMatchObject({ notes: 'two' });
+    write(notes(), 'three');
+    page.unmount();
+    expect(stored()).toMatchObject({ notes: 'three' });
+  });
+
+  it('nothing is written when nothing is due: a form merely opened, one that is written already, and one he has emptied again', async () => {
+    const goes = () => window.dispatchEvent(new Event('pagehide'));
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const opened = form();
+    goes();
+    opened.unmount();
+    expect(setItem).not.toHaveBeenCalled();
+
+    const typed = form();
+    write(notes(), 'Closed Fridays');
+    await tick();
+    // The same customer in another tab, or another form of him since: this one has nothing new to say.
+    window.localStorage.setItem(KEY, 'written since');
+    goes();
+    typed.unmount();
+    expect(window.localStorage.getItem(KEY)).toBe('written since');
+    window.localStorage.clear();
+
+    const emptied = form();
+    write(notes(), 'Closed Fridays');
+    write(notes(), '');
+    emptied.unmount();
+    expect(keys()).toEqual([]);
+  });
+});
+
+describe('an answer that comes after he has left the form', () => {
+  const PATH = '/customers/c1/edit';
+  beforeEach(() => window.history.replaceState(null, '', PATH));
+  afterEach(() => window.history.replaceState(null, '', '/'));
+  /** He types a note, taps Submit, and is on another page before the answer. */
+  const leaveWhileItSends = () => {
+    const answer = holdTheAnswer();
+    const page = form();
+    write(notes(), 'Closed Fridays');
+    fireEvent.click(submitBtn());
+    page.unmount();
+    return answer;
+  };
+
+  // The page of the customer was loaded under his hands, wherever he was by then.
+  it('it arrived: he stays where he is and it leaves the phone; Back loads the page again, and that one says so', async () => {
+    const answer = leaveWhileItSends();
+    expect(stored()).toMatchObject({ notes: 'Closed Fridays' });
+    await answer(receipt('SUBMITTED'));
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(keys()).toEqual([]);
+    // Work and Today, where he is now, list what was before it (components/nmwc/DrawAgain.tsx).
+    expect(lateArrival()).toBe(true);
+
+    // As it was first drawn, without his change and without "Your changes … arrived".
+    const back = form();
+    expect(nav.hardReplace.mock.calls).toEqual([[PATH, 'shut']]);
+    expect(notes()).toBeDisabled();
+    await tick(5_000);
+    back.unmount();
+    nav.hardReplace.mockReset();
+    // The page as it is now holds Submit: the change waits for approval.
+    form('SALESMAN', customer, { canSubmit: false });
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(notes()).toBeEnabled();
+  });
+
+  it('it arrived, and he had opened the form again and gone on: what is on the phone is his work, and stays', async () => {
+    const answer = leaveWhileItSends();
+    const again = form();
+    write(notes(), 'Closed Fridays and Saturdays');
+    await tick();
+    again.unmount();
+    await answer(receipt('SUBMITTED'));
+    expect(stored()).toMatchObject({ notes: 'Closed Fridays and Saturdays' });
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+  });
+
+  // The form writes half a second after it has opened, too. Sign out counted that copy as unsent, and
+  // a week later it was named as lost.
+  it('it arrived a moment after he had gone Back: what the phone had put into the boxes does not come back to the phone', async () => {
+    const answer = leaveWhileItSends();
+    const again = form();
+    expect(notes()).toHaveValue('Closed Fridays');
+    await answer(receipt('SUBMITTED'));
+    await tick(5_000);
+    again.unmount();
+    expect(keys()).toEqual([]);
+  });
+
+  it('it was refused: the phone keeps it, and no page moves', async () => {
+    const answer = leaveWhileItSends();
+    const copy = window.localStorage.getItem(KEY);
+    await answer({ ok: false, code: 'FORBIDDEN', message: 'Not on your route.' });
+    expect(window.localStorage.getItem(KEY)).toBe(copy);
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(lateArrival()).toBe(false);
+    form();
+    expect(nav.hardReplace, 'nothing has arrived').not.toHaveBeenCalled();
+    expect(notes()).toHaveValue('Closed Fridays');
+  });
+
+  it('his correction arrived: it goes, and what he typed on the customer as it is stays', async () => {
+    const plain = form();
+    write(notes(), 'Closed Fridays');
+    await tick();
+    plain.unmount();
+    const answer = holdTheAnswer();
+    const page = form('SALESMAN', customer, returned());
+    write(contactRole(), 'Manager');
+    await tick();
+    fireEvent.click(submitBtn());
+    page.unmount();
+    await answer(receipt('SUBMITTED'));
+    expect(keys()).toEqual([KEY]);
+  });
+
+  // Here he is still on the form when he hears it, and goes by himself: no page was loaded since.
+  it('"Already received", then another page and Back: the page is loaded again, not shown as it was before', async () => {
+    const page = form();
+    write(notes(), 'Closed Fridays');
+    reply = receipt('SUBMITTED', true);
+    fireEvent.click(submitBtn());
+    await tick(0);
+    expect(says(/^✓ Already received/)).toBe(true);
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    page.unmount();
+    form();
+    expect(nav.hardReplace.mock.calls).toEqual([[PATH, 'shut']]);
+  });
+
+  // Told here, it would be gone again with the page a moment later, and the copy with it.
+  it('a page that is loaded again takes nothing off the phone: what goes is told by the page that comes', async () => {
+    window.localStorage.setItem(KEY, JSON.stringify({ ...mirrorCopy(customer, 'SALESMAN', NOW - DAY), notes: 'Closed Fridays' }));
+    beginToCorrect();
+    const since: Customer = { ...customer, contactPerson: 'Omar' };
+    savedSinceLoad.set('c1', 'his last send');
+    const before = { ...window.localStorage };
+    const old = form('SALESMAN', since, { notWaiting: 'e9' });
+    expect(nav.hardReplace).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('pagehide'));
+    await tick(5_000);
+    old.unmount();
+    expect({ ...window.localStorage }).toEqual(before);
+
+    savedSinceLoad.clear(); // The new document.
+    form('SALESMAN', since, { notWaiting: 'e9' });
+    expect(says(/^Your correction was removed from this phone/)).toBe(true);
+    expect(says(/^Your offline draft is older than the latest server changes\..* had changed: Notes\.$/)).toBe(true);
+    expect(keys()).toEqual([]);
+  });
+
+  it('…nor the old work of another customer: he could not read whose it was', () => {
+    const other = 'nmwc:draft:u1:c5';
+    window.localStorage.setItem(
+      other,
+      JSON.stringify({ ...mirrorCopy({ ...customer, id: 'c5', legalName: 'Corner Shop' }, 'SALESMAN', NOW - 8 * DAY), notes: 'Two doors from the mosque' })
+    );
+    savedSinceLoad.set('c1', 'his last send');
+    nav.hardReplace.mockImplementation((url: string) => setPageLoad({ url, waitsFor: null }));
+    const old = render(<OldWorkRemoved userId="u1">{formOf()}</OldWorkRemoved>);
+    expect(nav.hardReplace).toHaveBeenCalledTimes(1);
+    expect(says('Removed from this phone')).toBe(false);
+    expect(keys()).toEqual([other]);
+    old.unmount();
+
+    savedSinceLoad.clear(); // The new document.
+    setPageLoad(null);
+    render(<OldWorkRemoved userId="u1">{formOf()}</OldWorkRemoved>);
+    expect(screen.getByRole('listitem').textContent).toBe('“Corner Shop”: Notes (last changed 8 days ago)');
+    expect(keys()).toEqual([]);
+  });
+
+  it('while it is shut for its page it says why, outside the form that is drawn pale', async () => {
+    savedSinceLoad.set('c1', 'his last send');
+    form();
+    act(() => setPageLoad({ url: PATH, waitsFor: 'send' }));
+    const line = screen.getByText('What you sent is still on its way. The page opens when it has its answer.');
+    expect(line.closest('fieldset')).toBeNull();
+    expect(line.closest('[role=status]')).toHaveClass('sticky');
+    expect(document.querySelector('fieldset')).toHaveClass('form-opening');
+  });
+
+  // "Nothing to send again", above this form. The page after it can wait for a photo of another
+  // customer, and what he typed meanwhile was kept nowhere.
+  it('while the app takes him to another page the form takes nothing more', async () => {
+    form('SALESMAN', customer, returned());
+    expect(notes()).toBeEnabled();
+    act(() => setPageLoad({ url: '/customers/c1/edit', waitsFor: 'photo' }));
+    expect(notes()).toBeDisabled();
+    expect(document.querySelector('fieldset')).toHaveClass('form-opening');
+    // The button that did it is gone with the answer: the form says why it is shut.
+    expect(screen.getByText('A photo is still going up. The page opens when it is in.').closest('[role=status]')).toHaveClass('sticky');
+    act(() => setPageLoad(null));
+    expect(notes(), 'given up: it is open, and silent').toBeEnabled();
+    expect(says(/^A photo is still going up/)).toBe(false);
+  });
+
+  it('…nor a GPS point that was being measured: it would be lost', async () => {
+    form('SALESMAN', customer, returned());
+    fireEvent.click(screen.getByRole('button', { name: 'Recapture GPS' }));
+    act(() => setPageLoad({ url: '/customers/c1/edit', waitsFor: 'photo' }));
+    await act(async () => {
+      gps[0]!.ok({ coords: { latitude: 24, longitude: 59, accuracy: 3 } } as GeolocationPosition);
+    });
+    expect(screen.queryByText('24.000000, 59.000000')).toBeNull();
+    expect(screen.getByText('23.500000, 58.300000')).toBeTruthy();
+  });
+
+  it('when his Submit has arrived it is said beside that, and not a second time', async () => {
+    reply = receipt('SUBMITTED');
+    nav.hardReplace.mockImplementation((url: string) => setPageLoad({ url, waitsFor: 'photo' }));
+    form();
+    write(notes(), 'Closed Fridays');
+    fireEvent.click(submitBtn());
+    await tick(0);
+    expect(says('✓ Submitted for approval. It arrived — nothing more to do.')).toBe(true);
+    expect(screen.getAllByText('A photo is still going up. The page opens when it is in.')).toHaveLength(1);
+  });
+
+  it('renewed papers of this customer that arrived are no change of his details: the form opens', () => {
+    savedSinceLoad.set('papers:c1', 'his last send');
+    form();
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(notes()).toBeEnabled();
+  });
+});
+
+// Back shows this page with the value of before, and the copy starts from the one he had answered to:
+// "older than the latest server changes", and his change was gone.
+describe('a value was changed on file while he worked, and he has gone to another page since', () => {
+  const refusedAsStale = async () => {
+    const page = form();
+    write(contact(), 'Omar');
+    reply = {
+      ok: false,
+      code: 'STALE_FIELDS',
+      message: 'Some details changed after you opened this form.',
+      fields: { 'customer.contactPerson': 'Changed after you opened this form.' },
+      current: { 'customer.contactPerson': 'By a Manager' },
+    };
+    fireEvent.click(submitBtn());
+    await tick(0);
+    return page;
+  };
+
+  it('"Keep mine", then Back: the page is loaded again, and his change is in it', async () => {
+    const page = await refusedAsStale();
+    await tapLate('Keep mine');
+    await tick();
+    page.unmount();
+    form().unmount();
+    expect(nav.hardReplace).toHaveBeenCalledTimes(1);
+    expect(stored()).toMatchObject({ contactPerson: 'Omar' });
+    savedSinceLoad.clear(); // The new document.
+    form('SALESMAN', { ...customer, contactPerson: 'By a Manager' });
+    expect(contact()).toHaveValue('Omar');
+    expect(says(/^Your offline draft is older/)).toBe(false);
+  });
+
+  it('…with the question still open, Back shows his change as it was: the page needs no loading', async () => {
+    (await refusedAsStale()).unmount();
+    form();
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(contact()).toHaveValue('Omar');
+  });
+});
+
+// Back shows the page as it was first drawn, and a photo goes straight on the customer: its box was
+// empty, the photo "missing" and Submit shut. He took it again.
+describe('the photos that he took on this form are in their boxes after Back', () => {
+  const bare: Customer = { ...customer, crPhotoId: null, branches: [branch('b1', { shopPhotoId: null, signboardPhotoId: null })] };
+  const shows = (kind: string) => screen.getByTestId(`slot-${kind}`).getAttribute('data-shows');
+  const slot = (kind: string) => slots.get(kind) as SlotProps;
+  const gets = (kind: string, id: string | null) => act(() => slot(kind).onChange!(id === null ? null : { attachmentId: id }));
+  const open = (c = bare) => {
+    const view = form('SALESMAN', c, { gate: 'FULL' });
+    write(notes(), 'Closed Fridays');
+    write(screen.getByLabelText('Address *'), 'Way 2, Ruwi');
+    return view;
+  };
+  const missing = () => screen.queryByText(/^Cannot submit yet/)?.parentElement?.textContent ?? '';
+
+  it('each in its own, nothing is missing that is there, and no page is loaded', () => {
+    const page = open();
+    expect(missing()).toMatch(/CR document photo.*Branch 1 shop photo.*Branch 1 signboard photo/);
+    gets('CR', 'att-cr');
+    gets('SHOP', 'att-shop');
+    gets('SIGNBOARD', 'att-sign');
+    page.unmount();
+    open();
+    expect(['CR', 'SHOP', 'SIGNBOARD'].map(shows)).toEqual(['att-cr', 'att-shop', 'att-sign']);
+    expect(missing()).not.toMatch(/photo/);
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+  });
+
+  it('one that got on after he had left the form', () => {
+    const c = { ...bare, id: 'c2', branches: [{ ...bare.branches[0]!, id: 'b2' }] };
+    const page = open(c);
+    const left = slot('SHOP');
+    page.unmount();
+    act(() => left.onChange!({ attachmentId: 'att-late' }));
+    open(c);
+    expect(shows('SHOP')).toBe('att-late');
+    expect(missing()).not.toMatch(/shop photo/);
+  });
+
+  // The two pictures of a shop side by side: one noted under the place of the other showed the wrong one.
+  it('the signboard has a place of its own: taken alone, the shop front is still missing after Back', () => {
+    const c = { ...bare, id: 'c5', branches: [{ ...bare.branches[0]!, id: 'b5' }] };
+    const page = open(c);
+    gets('SIGNBOARD', 'att-sign');
+    page.unmount();
+    open(c);
+    expect(['SHOP', 'SIGNBOARD'].map(shows)).toEqual(['empty', 'att-sign']);
+    expect(missing()).toMatch(/shop photo/);
+    expect(missing()).not.toMatch(/signboard/);
+  });
+
+  // It was called missing in this tab from then on, though the customer still had it.
+  it('one that he took off without an answer: the next page shows what the server has', () => {
+    const KINDS = ['CR', 'SHOP', 'SIGNBOARD'];
+    const shop = { ...bare.branches[0]!, id: 'b4', shopPhotoId: 'att-old', signboardPhotoId: 'att-sign' };
+    const c = { ...bare, id: 'c4', crPhotoId: 'att-cr', branches: [shop] };
+    const page = open(c);
+    for (const kind of KINDS) act(() => slot(kind).onChange!(null, false));
+    page.unmount();
+    const again = open(c);
+    expect(KINDS.map(shows), 'it was not removed').toEqual(['att-cr', 'att-old', 'att-sign']);
+    again.unmount();
+    open({ ...c, crPhotoId: null, branches: [{ ...shop, shopPhotoId: null, signboardPhotoId: null }] });
+    expect(KINDS.map(shows), 'it was').toEqual(['empty', 'empty', 'empty']);
+  });
+
+  it('one that he took off is not there again; and one that somebody else has put there since is what the page shows', () => {
+    const c = { ...bare, id: 'c3', branches: [{ ...bare.branches[0]!, id: 'b3', shopPhotoId: 'att-old' }] };
+    const page = open(c);
+    gets('SHOP', null);
+    page.unmount();
+    const again = open(c);
+    expect(shows('SHOP')).toBe('empty');
+    expect(missing()).toMatch(/shop photo/);
+    again.unmount();
+    open({ ...c, branches: [{ ...c.branches[0]!, shopPhotoId: 'att-of-a-manager' }] });
+    expect(shows('SHOP')).toBe('att-of-a-manager');
+  });
+});
+
+// He types on day 0 and taps Save draft on day 6. No page shows him the server's draft, and on
+// day 8 the phone's copy, his only way back to it, was gone.
+describe('Save draft begins the seven days anew', () => {
+  const typeOnDay0 = async () => {
+    const visit = form();
+    write(notes(), 'Closed Fridays');
+    await tick();
+    visit.unmount();
+  };
+  const onDay = (n: number) => vi.setSystemTime(NOW + n * DAY);
+  const saveDraft = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await tick(0);
+  };
+
+  it('saved on day 6: it is there on day 12, and told and removed on day 14', async () => {
+    await typeOnDay0();
+    onDay(6);
+    reply = receipt('DRAFT');
+    const saved = form();
+    await saveDraft();
+    expect(says('✓ Draft saved. It stays on this phone for 7 days, or until you submit.')).toBe(true);
+    saved.unmount();
+    onDay(12);
+    const later = form();
+    expect(notes()).toHaveValue('Closed Fridays');
+    expect(within(banner()!).getByText('Saved on this phone 6 days ago. It changes: Notes.')).toBeTruthy();
+    // Opening it does not make it younger.
+    await tick(5_000);
+    later.unmount();
+    onDay(14);
+    form();
+    expect(says(/^An unsent draft saved on this phone 8 days ago was removed: drafts are kept for 7 days\./)).toBe(true);
+    expect(keys()).toEqual([]);
+  });
+
+  it('the answer comes after he has left the form: the same', async () => {
+    await typeOnDay0();
+    onDay(6);
+    const answer = holdTheAnswer();
+    const saved = form();
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    saved.unmount();
+    expect(stored()!.savedAt).toBeLessThan(NOW + DAY);
+    await answer(receipt('DRAFT'));
+    expect(stored()!.savedAt).toBeGreaterThanOrEqual(NOW + 6 * DAY);
+    expect(stored()).toMatchObject({ notes: 'Closed Fridays' });
+    expect(nav.hardReplace).not.toHaveBeenCalled();
+    expect(lateArrival(), 'no page shows such a draft').toBe(false);
+    // Nothing arrived that the page of before would not show: Back opens the form.
+    form();
+    expect(notes()).toBeEnabled();
+  });
+
+  it('no answer: it is as old as his last change', async () => {
+    await typeOnDay0();
+    const { savedAt } = stored()!;
+    onDay(6);
+    reply = null;
+    const visit = form();
+    await saveDraft();
+    expect(says(/^No answer/)).toBe(true);
+    visit.unmount();
+    expect(stored()!.savedAt).toBe(savedAt);
   });
 });
 

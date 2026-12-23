@@ -10,7 +10,7 @@
  *     withdrawn request opens read-only, saying it is closed.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 const h = vi.hoisted(() => ({
@@ -35,6 +35,7 @@ vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({ PhotoCaptureSlot: () => <
 
 import { CreateCustomerForm, type CreateFormInitial } from '@/app/(app)/customers/new/CreateCustomerForm';
 import { WithdrawRequest } from '@/app/(app)/customers/new/WithdrawRequest';
+import { setPageLoad } from '@/lib/page-load';
 import { onRequestClosed } from '@/lib/device-drafts';
 
 const initial = (state: CreateFormInitial['state']): CreateFormInitial => ({
@@ -189,6 +190,18 @@ describe('Withdraw', () => {
     expect(screen.getByRole('dialog').textContent).toContain('The customer will not sign? The request is closed for good');
     confirm();
     await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/work'));
+  });
+
+  // Work can wait for a photo of another customer (lib/navigate.ts). The button said "Withdraw this
+  // request" again by then, and asked for a second tap.
+  it('withdrawn, and Work is not there yet: the button says so, and why it takes time', async () => {
+    nav.hardReplace.mockImplementation((url: string) => setPageLoad({ url, waitsFor: 'photo' }));
+    render(<WithdrawRequest editId="e1" isDraft={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw this request' }));
+    confirm();
+    expect(await screen.findByRole('button', { name: 'Withdrawn' })).toBeDisabled();
+    expect(screen.getByRole('status').textContent).toBe('A photo is still going up. The page opens when it is in.');
+    act(() => setPageLoad(null));
   });
 
   it('a draft reads "Discard"; a refusal is shown and nothing moves', async () => {
@@ -692,6 +705,8 @@ describe('owner decisions 2026-10-11: his credit request at the signed-applicati
     expect(init.customer.email).toBe('accounts@alnoor.om');
     expect(init.guaranteeAttachmentIds).toEqual(['g1']);
     expect(init.creditDocuments).toEqual({ ID_CARD: ['id-1', 'id-2'], MEMBERSHIP_CERT: [], VAT_CERT: [], TAX_CARD: ['tax-1'] });
+    // Past his step the form compares them with the pages that this phone still has (2026-12-23).
+    expect(h.formProps[0]).toMatchObject({ signedFormOpen: false, signedPageIds: ['form-1'] });
   });
 
   it('a reason is shown only when the latest decision of this round is the Finance Manager’s send-back', async () => {

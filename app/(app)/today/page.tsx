@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Search, UserPlus } from 'lucide-react';
 import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { DrawAgain } from '@/components/nmwc/DrawAgain';
 import { PageHeader } from '@/components/nmwc/PageHeader';
 import { CustomerCard } from '@/components/nmwc/CustomerCard';
 import { EmptyState } from '@/components/nmwc/EmptyState';
@@ -135,6 +136,8 @@ export default async function TodayPage({
 
   return (
     <main>
+      {/* One for each list: the page under it stays when only the list changes. */}
+      <DrawAgain key={pageHref(page)} />
       <PageHeader
         title={`Good day, ${me.fullName?.split(' ')[0] ?? 'there'}`}
         // The Oman day, as the visit list below reads it (omanDayOfWeek): the

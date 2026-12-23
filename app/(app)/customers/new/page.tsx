@@ -10,7 +10,12 @@ import { WithdrawRequest } from './WithdrawRequest';
 import { SignedFormUpload } from './SignedFormUpload';
 import { isSignedFormStep, parseChain, stepName } from '@/lib/approval-chains';
 import { decisionBoundWhere, decisionTokenFor } from '@/lib/decision-token';
-import { CREDIT_DOCUMENT_KINDS, SIGNED_FORM_KIND, type CreditDocumentKind } from '@/lib/credit-documents';
+import {
+  CREDIT_DOCUMENT_KINDS,
+  DECISION_BOUND_KINDS,
+  SIGNED_FORM_KIND,
+  type CreditDocumentKind,
+} from '@/lib/credit-documents';
 import { minutesRemaining } from '@/lib/working-hours';
 import { omanDateTime } from '@/lib/tz';
 import { DECISION_TRAIL, currentReason, type SendBack } from '@/lib/request-reasons';
@@ -66,6 +71,8 @@ export default async function NewCustomerPage({
   let sentBack: { latest: SendBack; earlier: SendBack[] } | null = null;
   // At the signed-application step: what was said before the Finance Manager's send-back.
   let relayedBefore: SendBack[] = [];
+  // Past that step: the pages of the signed application that are on the request.
+  let signedPageIds: string[] = [];
   if (editParam) {
     const edit = await prisma.customerEdit.findUnique({
       where: { id: editParam },
@@ -104,11 +111,12 @@ export default async function NewCustomerPage({
     // The documents on file, by kind: the guarantees, and (owner decisions
     // 2026-10-11) each credit document's pages — oldest first, as they were taken.
     const docs = await prisma.attachment.findMany({
-      where: { editId: edit.id, kind: { in: ['GUARANTEE', ...CREDIT_DOCUMENT_KINDS] }, deletedAt: null },
+      where: { editId: edit.id, kind: { in: [...DECISION_BOUND_KINDS] }, deletedAt: null },
       select: { id: true, kind: true },
       orderBy: { createdAt: 'asc' },
     });
     const docsOf = (kind: string) => docs.filter((a) => a.kind === kind).map((a) => a.id);
+    signedPageIds = docsOf(SIGNED_FORM_KIND);
     if (atSignedForm) {
       // The documents his confirm is bound to, read by the server's own rule
       // (lib/decision-token.ts), and the pages an earlier upload left on file.
@@ -273,6 +281,7 @@ export default async function NewCustomerPage({
           // The request waits at his signed-application step: the pages he has
           // added on the phone are kept (SignedFormUpload), not cleared.
           signedFormOpen={signedForm !== null}
+          signedPageIds={signedPageIds}
         />
       )}
       {/* Launch fix: his own draft, or one sent back to him, can be withdrawn —

@@ -12,6 +12,7 @@ import { EnrichmentForm } from '@/app/(app)/customers/[id]/edit/EnrichmentForm';
 import { GpsCaptureButton } from '@/components/nmwc/GpsCaptureButton';
 import { SUBMIT_TIMEOUT_MS } from '@/lib/submit-client';
 import { enrichmentBase } from '@/lib/enrichment-draft';
+import { savedSinceLoad } from '@/lib/saved-since-load';
 
 const customer = {
   id: 'synthetic-customer', nmwcCode: 'SYNTHETIC', legalName: 'Synthetic customer',
@@ -53,6 +54,7 @@ beforeEach(() => {
   vi.useFakeTimers(CLOCK_AND_FRAMES);
   vi.clearAllMocks();
   window.localStorage.clear();
+  savedSinceLoad.clear();
   gps = [];
   sent = [];
   vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => {

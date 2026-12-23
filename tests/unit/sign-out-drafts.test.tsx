@@ -16,7 +16,7 @@ const h = vi.hoisted(() => ({ logout: vi.fn() }));
 vi.mock('@/app/actions/auth', () => ({ logoutAction: h.logout }));
 vi.mock('@/components/nmwc/Sidebar', () => ({ MobileNavDrawer: () => null }));
 // For the two forms rendered at the end.
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => null, useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }) }));
 vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({ PhotoCaptureSlot: () => null }));
 vi.mock('@/lib/navigate', () => ({ hardReplace: vi.fn() }));
 
@@ -27,6 +27,7 @@ import {
   clearDeviceDrafts,
   countDeviceDrafts,
   createDraftKey,
+  editDraftKey,
   paperPagesDraftKey,
   signedFormDraftKey,
 } from '@/lib/device-drafts';
@@ -116,7 +117,10 @@ describe('Sign out deletes the signing-out user’s form copies from the phone',
     const enrich = readFileSync('app/(app)/customers/[id]/edit/EnrichmentForm.tsx', 'utf8');
     const create = readFileSync('app/(app)/customers/new/CreateCustomerForm.tsx', 'utf8');
     expect(DEVICE_DRAFT_PREFIXES).toEqual(['nmwc:draft:', 'nmwc:create:']);
-    expect(enrich).toContain('const draftKey = `nmwc:draft:${sessionUserId}:${customer.id}`;');
+    expect(enrich).toContain('const draftKey = editDraftKey(sessionUserId, customer.id, returnedId);');
+    for (const returnedId of [null, 'e1']) {
+      expect(editDraftKey('u1', 'cust-a', returnedId)).toMatch(/^nmwc:draft:u1:/);
+    }
     expect(create).toContain("const draftKey = `nmwc:create:${sessionUserId}:${editId ?? 'new'}`;");
   });
 

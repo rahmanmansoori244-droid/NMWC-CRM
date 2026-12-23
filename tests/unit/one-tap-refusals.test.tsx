@@ -54,7 +54,7 @@ describe('a refused one-tap decision is read out', () => {
 
   it('Nothing to send again — clear this', async () => {
     h.clear.mockResolvedValue({ ok: false, code: 'STATE_CHANGED', message: 'This request is no longer waiting on you.' });
-    render(<ClearReturned editId="e1" then="/rejected" />);
+    render(<ClearReturned editId="e1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
     confirm();
     expect((await screen.findByRole('alert')).textContent).toBe('This request is no longer waiting on you.');
@@ -63,8 +63,8 @@ describe('a refused one-tap decision is read out', () => {
   // This button is given neither the customer nor the user: it knows his correction by the request.
   it('a customer change: the question names the correction on the phone, which goes once the server has cleared it', async () => {
     window.localStorage.clear();
-    const correction = 'nmwc:draft:u1:c1';
-    const other = 'nmwc:draft:u1:c2';
+    const correction = 'nmwc:draft:u1:c1:e1';
+    const other = 'nmwc:draft:u1:c2:e2';
     window.localStorage.setItem(correction, JSON.stringify({ returnedId: 'e1', notes: 'x', savedAt: Date.now() }));
     window.localStorage.setItem(other, JSON.stringify({ returnedId: 'e2', notes: 'x', savedAt: Date.now() }));
     const clearIt = async () => {
@@ -77,7 +77,7 @@ describe('a refused one-tap decision is read out', () => {
       );
       confirm();
     };
-    render(<ClearReturned editId="e1" then="/rejected" />);
+    render(<ClearReturned editId="e1" />);
     // Refused, or no answer: it may still wait for him, so his correction stays.
     h.clear.mockResolvedValueOnce({ ok: false, code: 'EDIT_LOCKED', message: 'This request was not sent back to you.' });
     await clearIt();
@@ -88,7 +88,9 @@ describe('a refused one-tap decision is read out', () => {
     expect(Object.keys(window.localStorage).sort()).toEqual([correction, other]);
     h.clear.mockResolvedValueOnce({ ok: true, data: { editId: 'e1' } });
     await clearIt();
-    await waitFor(() => expect(hardReplace).toHaveBeenCalledWith('/rejected'));
+    // On a list: the answer has drawn it anew. A page load there cut off the page he tapped meanwhile.
+    expect(await screen.findByRole('button', { name: 'Cleared' }, { timeout: 10_000 })).toBeDisabled();
+    expect(hardReplace).not.toHaveBeenCalled();
     expect(Object.keys(window.localStorage)).toEqual([other]);
     window.localStorage.clear();
   });
@@ -97,8 +99,8 @@ describe('a refused one-tap decision is read out', () => {
     window.localStorage.clear();
     // The same customer as he is, and another request's correction: neither goes.
     window.localStorage.setItem('nmwc:draft:u1:c1', JSON.stringify({ notes: 'x', savedAt: Date.now() }));
-    window.localStorage.setItem('nmwc:draft:u1:c2', JSON.stringify({ returnedId: 'e2', notes: 'x', savedAt: Date.now() }));
-    render(<ClearReturned editId="e1" then="/rejected" />);
+    window.localStorage.setItem('nmwc:draft:u1:c2:e2', JSON.stringify({ returnedId: 'e2', notes: 'x', savedAt: Date.now() }));
+    render(<ClearReturned editId="e1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Nothing to send again — clear this' }));
     expect(screen.getByRole('dialog').querySelector('p')!.textContent).toBe(
       'Do this when nothing needs sending again, for example when the value on file is already right. Nothing is sent and the customer is not changed. The request stays on record as sent back.'

@@ -673,8 +673,8 @@ export function draftBranchStates(
  * does not have keeps what the page loaded.
  *
  * "Counted" is outside the draft's starting values, so a draft can outlive a
- * change to it: its saved value comes back only when the value loaded then
- * (`confirmedLoaded`, draftBranchStates) is the value loaded now. So:
+ * change to it: its saved value comes back only when the value on file then
+ * (`confirmedLoaded`, draftBranchStates) is the value on file now (`shown`). So:
  *   - a tick made against a loaded false comes back while it is still false;
  *   - a Steward's or Manager's untick made against a loaded true comes back
  *     while it is still true (the tab reloading before submit lost it);
@@ -687,11 +687,11 @@ export function draftBranchStates(
 export function restoreBranchStates(
   prev: Readonly<Record<string, FormBranch>>,
   saved: unknown,
-  shown: ReadonlyArray<{ id: string }>
+  shown: ReadonlyArray<{ id: string; equipmentConfirmed: boolean }>
 ): Record<string, FormBranch> {
   const next: Record<string, FormBranch> = { ...prev };
   if (!saved || typeof saved !== 'object') return next;
-  for (const { id } of shown) {
+  for (const { id, equipmentConfirmed } of shown) {
     const d = (saved as Record<string, unknown>)[id];
     const was = prev[id];
     if (!was || !d || typeof d !== 'object') continue;
@@ -728,7 +728,8 @@ export function restoreBranchStates(
       confirmed:
         typeof r.confirmed === 'boolean' &&
         typeof r.confirmedLoaded === 'boolean' &&
-        r.confirmedLoaded === was.confirmed
+        // With what is on file, not with the box: a sent-back change opens on what he had sent.
+        r.confirmedLoaded === equipmentConfirmed
           ? r.confirmed
           : was.confirmed,
     };

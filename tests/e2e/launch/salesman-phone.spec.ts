@@ -20,6 +20,13 @@
  *   + the older forms, 2026-12-22: no tap is taken before the form has read the phone, nor by the question that comes
  *     up under a thumb still tapping; old unsent work of another customer is named by the next form he opens;
  *     "New customer" beside a request in review opens blank (800 px)
+ *   + the older forms, 2026-12-23: Back shows a new customer as it was last saved, with what he has added since;
+ *     "New customer" opens blank after Save draft too (800 px); what he typed on a customer as it is and his
+ *     correction of what was sent back both stay; an answer that comes after he has left the form moves nothing
+ *   + a page that the app loads by itself, 2026-12-23: he taps Today before it is there, and stays there; it waits
+ *     for a photo of another customer, and for a signal, and says so; Work says at once what became of a request
+ *     that arrived while he was there; a page added to the signed application after a send that had arrived is told;
+ *     the photo of a shop is in its box after Back
  *
  * Fixed in wave 1 and asserted as fixed (no test.fail): the Today header in Oman
  * time, the Needs-correction tile and Work link to /rejected, 'Sent to a Manager'
@@ -86,6 +93,7 @@ import {
   addFieldSalesman,
   adoptSalesmanWork,
   ageDeviceCopy,
+  backGesture,
   cameraJpeg,
   channelWithSubs,
   countRequests,
@@ -113,14 +121,18 @@ import {
   seedReactivationRow,
   settled,
   shownAfterRefresh,
+  slowDocument,
+  slowPhotos,
   tabBar,
   throttle,
+  thumbOn,
   todayStat,
   trackRequests,
   unthrottle,
   watchTexts,
 } from './support/salesman-phone-helpers';
-import { fastForwardCreate } from './support/create-chains-helpers';
+import { fastForwardCreate, seedCreateRequest as seedWholeCreate } from './support/create-chains-helpers';
+import { holdFirstPost } from './support/field-faults-helpers';
 import { temixCodeFor, typeTemixCode } from './support/temix-codes';
 
 /**
@@ -2042,6 +2054,10 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     await pickFile(slot, pngFile(name));
     await expect(retakeOf(slot), `${name} is in`).toBeVisible({ timeout: 120_000 });
   };
+  const saveDraft = async (page: Page) => {
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await expect(page.getByText('✓ Draft saved. Finish and submit when ready.', { exact: true })).toBeVisible({ timeout: 45_000 });
+  };
 
   test('new customer: a reload mid-form brings back the text, both shops, the GPS point and the photos; after Save draft what is added comes back too; sent, the request carries it all', async ({ browser }) => {
     notRunHere(!hasR2, 'the new-customer form uploads its photos to R2');
@@ -2434,7 +2450,8 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     });
     const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
     const posts = countRequests(page, '/api/forms/customer-edit');
-    const key = `nmwc:draft:${user.id}:${customer.id}`;
+    // His correction has a key of its own, beside that of the customer as it is.
+    const key = `nmwc:draft:${user.id}:${customer.id}:${sentBack}`;
     const query = `?returned=${sentBack}`;
     const contactBox = page.getByLabel('Contact person *', { exact: true });
 
@@ -2442,7 +2459,7 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     const submit = await openEnrich(page, customer.id, query);
     await expect(contactBox).toHaveValue(refused);
     await page.waitForTimeout(1_200);
-    expect(await deviceCopy(page, key), 'no copy of a change he only opened').toBeNull();
+    expect(await deviceCopyKeys(page, `nmwc:draft:${user.id}:`), 'no copy of a change he only opened').toEqual([]);
 
     // He corrects the contact, the phone keeps it, and he goes to Today.
     const corrected = world.name('Nabil Al Zadjali');
@@ -2591,5 +2608,547 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     // On the phone as a new customer, not as something added to the request he came from.
     await expect.poll(async () => (await deviceCopy(page, `nmwc:create:${user.id}:new`))?.legalName).toBe(name);
     expect(await db.customerEdit.count({ where: { submittedById: user.id, process: 'CREATE' } }), 'nothing was sent').toBe(1);
+  });
+
+  // The older forms, 2026-12-23. Back shows a page as it was first drawn. A new customer he had just
+  // saved came back as an empty form, and he entered the shop twice. A draft came back without its
+  // last save, and his next Save draft then took the photos of that save off the request.
+  test('new customer: Save draft, Work, Back: the shop is there; what he saves next is there after Back too, and what he added after that', async ({ browser }) => {
+    test.setTimeout(300_000);
+    const { user } = await addFieldSalesman(world, 'N11');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const nameBox = page.getByLabel('Legal name *', { exact: true });
+    const notesBox = page.getByLabel('Notes', { exact: true });
+    const crSlot = photoSlot(page, 'CR document');
+    const name = world.name('Al Reef Saved Shop');
+    const first = world.name('Ask for the brother');
+    const second = world.name('Closed on Friday mornings');
+    const third = world.name('The bell is at the back');
+    const requests = () =>
+      db.customerEdit.findMany({
+        where: { submittedById: user.id, process: 'CREATE' },
+        select: {
+          state: true,
+          customerDraft: { select: { legalName: true, notes: true } },
+          attachments: { where: { deletedAt: null }, select: { kind: true } },
+        },
+      });
+    const workAndBack = async () => {
+      await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+      await expect(page.getByRole('heading', { level: 3, name, exact: true }), 'Work lists his draft').toBeVisible();
+      await page.goBack();
+      // The page is headed "New customer" until it has come with the request in it.
+      await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible({ timeout: 45_000 });
+    };
+
+    await page.goto('/customers/new');
+    await settled(page);
+    await nameBox.fill(name);
+    await notesBox.fill(first);
+    await saveDraft(page);
+    await workAndBack();
+    await expect(nameBox).toHaveValue(name);
+    await expect(notesBox).toHaveValue(first);
+
+    await notesBox.fill(second);
+    if (hasR2) await takeIn(crSlot, 'cr');
+    await saveDraft(page);
+    await workAndBack();
+    await expect(notesBox, 'as he last saved it, not as the page was first drawn').toHaveValue(second);
+    if (hasR2) await expect(retakeOf(crSlot), 'with the photo of that save').toBeVisible();
+
+    // Not saved: he is asked before he leaves, and it is on the phone.
+    await notesBox.fill(third);
+    page.once('dialog', (d) => void d.accept().catch(() => undefined));
+    await workAndBack();
+    await expect(page.getByText(RESTORED_AFTER_SAVE, { exact: true })).toBeVisible();
+    await expect(notesBox).toHaveValue(third);
+    const photos = hasR2 ? [{ kind: 'CR' }] : [];
+    expect(await requests(), 'one request, as he last saved it').toEqual([
+      { state: 'DRAFT', customerDraft: { legalName: name, notes: second }, attachments: photos },
+    ]);
+
+    await saveDraft(page);
+    expect(await requests(), 'still one, and no photo has left it').toEqual([
+      { state: 'DRAFT', customerDraft: { legalName: name, notes: third }, attachments: photos },
+    ]);
+  });
+
+  // The older forms, 2026-12-23. Save draft changes the address and not the page, so "New customer" was
+  // the page he was on already: the request stayed in the form, and the next shop was saved over it.
+  test('new customer: after Save draft, "New customer" in the side menu opens a blank form, and the next shop is a request of its own (800 px)', async ({ browser }) => {
+    const { user } = await addFieldSalesman(world, 'N12');
+    await resetLimits({ users: [user] });
+    const wide = { viewport: { width: 800, height: 1000 } };
+    const page = await (await contextAs(browser, user, { device: 'desktop', extra: wide })).newPage();
+    const net = trackRequests(page);
+    const nameBox = page.getByLabel('Legal name *', { exact: true });
+    const mine = { submittedById: user.id, process: 'CREATE' as const };
+    const saved = world.name('Al Reef Corner');
+    await page.goto('/customers/new');
+    await settled(page);
+    await nameBox.fill(saved);
+    await saveDraft(page);
+    const { id } = await db.customerEdit.findFirstOrThrow({ where: mine, select: { id: true } });
+    await expect(page).toHaveURL(new RegExp(`/customers/new\\?edit=${id}$`));
+
+    const sidebar = page.getByRole('navigation').filter({ has: page.getByRole('link', { name: 'Work items', exact: true }) });
+    await sidebar.getByRole('link', { name: 'New customer', exact: true }).click();
+    await landsOn(page, net, /\/customers\/new$/, 'New customer in the side menu');
+    await expect(nameBox, 'nothing of the shop he has saved').toHaveValue('');
+    const next = world.name('Al Reef Next Door');
+    await nameBox.fill(next);
+    await saveDraft(page);
+    const rows = await db.customerEdit.findMany({
+      where: mine,
+      orderBy: { createdAt: 'asc' },
+      select: { state: true, customerDraft: { select: { legalName: true } } },
+    });
+    expect(rows.map((r) => [r.state, r.customerDraft?.legalName]), 'two, each with its own name').toEqual([
+      ['DRAFT', saved],
+      ['DRAFT', next],
+    ]);
+  });
+
+  // The older forms, 2026-12-23. A sent-back change gives a customer two forms, with links from one to
+  // the other, and the phone kept one copy for both: each form deleted what he had done in the other.
+  test('enrich, sent back: what he typed on the customer as it is and his correction both stay, and each form names the other; he submits the first, and both have left the phone', async ({ browser }) => {
+    notRunHere(FULL_GATE, CORE_ONLY);
+    const { user, customer } = await addFieldSalesman(world, 'N13');
+    await resetLimits({ users: [user] });
+    const refused = world.name('Majid The Driver');
+    const { id: sentBack } = await seedUpdateEdit(world, {
+      customer: customer.key,
+      submitter: user.key,
+      patch: { customer: { contactPerson: refused } },
+      state: 'NEEDS_CORRECTION',
+      decision: { by: 'M1', reason: world.name('That is the driver: ask for the owner') },
+    });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const drafts = `nmwc:draft:${user.id}:`;
+    const plainKey = `${drafts}${customer.id}`;
+    const contactBox = page.getByLabel('Contact person *', { exact: true });
+    const notesBox = page.getByLabel('Notes', { exact: true });
+
+    // On the customer as it is. He goes on at once: the form waits half a second before it writes by itself.
+    const submit = await openEnrich(page, customer.id);
+    const typed = world.name('Closed at noon on Fridays');
+    await notesBox.fill(typed);
+    await page.getByRole('link', { name: 'Fill in what I sent', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}/edit\\?returned=${sentBack}$`));
+    await expect(contactBox).toHaveValue(refused);
+    await expect(notesBox, 'not in this form').toHaveValue('');
+    await expect(
+      page.getByText('This phone also keeps changes that you made starting from the customer as it is.', { exact: true })
+    ).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open them', exact: true })).toHaveAttribute('href', `/customers/${customer.id}/edit`);
+
+    // He corrects the contact, and goes back at once too.
+    const corrected = world.name('Nabil Al Zadjali');
+    await contactBox.fill(corrected);
+    await page.getByRole('link', { name: 'Start from the customer as it is', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}/edit$`));
+    await expect(notesBox, 'what he had typed here').toHaveValue(typed);
+    await expect(contactBox, 'without his correction').toHaveValue('Majid Al Shukaili');
+    await expect(
+      page.getByText(
+        'You also began to correct what was sent back. Your correction is not in this form. If you submit this form, your correction is removed from this phone.',
+        { exact: true }
+      )
+    ).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open it', exact: true })).toHaveAttribute(
+      'href',
+      `/customers/${customer.id}/edit?returned=${sentBack}`
+    );
+    expect(await deviceCopyKeys(page, drafts), 'two forms, two copies').toEqual([plainKey, `${plainKey}:${sentBack}`]);
+    expect((await deviceCopy(page, `${plainKey}:${sentBack}`))?.contactPerson).toBe(corrected);
+
+    await submit.click();
+    await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}$`), { timeout: 45_000 });
+    const sent = await db.customerEdit.findMany({
+      where: { customerId: customer.id, id: { not: sentBack } },
+      select: { state: true, fieldChanges: true },
+    });
+    expect(sent.map((e) => e.state), 'one new request').toEqual(['SUBMITTED']);
+    expect(sent[0]!.fieldChanges, 'with what he typed here, and that alone').toMatchObject([{ field: 'customer.notes', after: typed }]);
+    expect(await deviceCopyKeys(page, drafts), 'the correction went with it, as the form had said').toEqual([]);
+  });
+
+  // The older forms, 2026-12-23. The answer to a save that he did not wait for gave the page he was on by
+  // then the address of the new customer: a reload of Work opened that form.
+  test('new customer: he taps Work while it says "Saving…"; the answer comes, and he stays there; the next new customer is blank and asks nothing', async ({ browser }) => {
+    const { user } = await addFieldSalesman(world, 'N14');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const nameBox = page.getByLabel('Legal name *', { exact: true });
+    // Not by its heading: the frame that stands there while Work loads has that too.
+    const work = page.getByText('Things that need your attention', { exact: true });
+    const name = world.name('Al Reef Slow Answer');
+    await page.goto('/customers/new');
+    await settled(page);
+    await nameBox.fill(name);
+    // The server saves it at once; the phone hears of it eight seconds later.
+    const held = await holdFirstPost(page, '/api/forms/customer-create', { holdMs: 8_000, then: 'answerLate' });
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Saving…', exact: true })).toBeVisible();
+    page.once('dialog', (d) => void d.accept().catch(() => undefined));
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(work).toBeVisible();
+    // An answer that comes before Work is drawn takes his tap back, and he is still on the form.
+    expect(held.releasedAt, 'he is on Work before the answer comes').toBeNull();
+
+    await held.released;
+    expect(held, 'the draft was saved, and the page has heard it').toMatchObject({ serverStatus: 200, error: null });
+    await page.waitForTimeout(3_000); // What the answer would move, it moves in this time.
+    await expect(page).toHaveURL(/\/work$/);
+    await expect(work).toBeVisible();
+    const rows = await db.customerEdit.findMany({
+      where: { submittedById: user.id, process: 'CREATE' },
+      select: { state: true, customerDraft: { select: { legalName: true } } },
+    });
+    expect(rows).toEqual([{ state: 'DRAFT', customerDraft: { legalName: name } }]);
+    expect(await deviceCopyKeys(page, `nmwc:create:${user.id}:`), 'it is on the server, so it has left the phone').toEqual([]);
+
+    await tabBar(page).getByRole('link', { name: 'Today', exact: true }).click();
+    await page.locator('main').getByRole('link', { name: 'New customer', exact: true }).click();
+    await expect(page).toHaveURL(/\/customers\/new$/);
+    await expect(nameBox, 'open').toBeEnabled();
+    await expect(nameBox).toHaveValue('');
+    await expect(page.getByRole('heading', { name: HELD_NEW, exact: true })).toHaveCount(0);
+  });
+
+  // ── A page that the app loads by itself (lib/navigate.ts), 2026-12-23 ──
+
+  /** A shop whose own photo is all that Submit waits for, once something of the shop has changed. */
+  const NO_SHOP_PHOTO = { gps: { ...MUSCAT }, day: 'TODAY' as const };
+  const shopPhotoOf = async (customerId: string) =>
+    (await db.branch.findFirstOrThrow({ where: { customerId }, select: { shopPhotoId: true } })).shopPhotoId;
+  /** By the links, as he goes: every page stays in the app's memory. */
+  const enrichByLinks = async (page: Page, customerId: string) => {
+    await tabBar(page).getByRole('link', { name: 'Customers', exact: true }).click();
+    await page.locator(`main a[href="/customers/${customerId}"]`).first().click();
+    await page.locator(`main a[href="/customers/${customerId}/edit"]`).first().click();
+    await expect(page.getByLabel('Notes', { exact: true })).toBeEnabled({ timeout: 45_000 });
+  };
+  /** A draft of his, opened from Work, and saved once more: Back to it shows a page that is older. */
+  const draftSavedAgain = async (page: Page, notes: string): Promise<string> => {
+    await page.goto('/today');
+    const name = world.name('Al Reef Draft');
+    const id = await seedCreateRequest(page, world, { legalName: name, state: 'DRAFT' });
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    await page.locator(`main a[href="/customers/new?edit=${id}"]`).click();
+    await expect(page.getByLabel('Notes', { exact: true })).toBeEnabled({ timeout: 45_000 });
+    await page.getByLabel('Notes', { exact: true }).fill(notes);
+    await saveDraft(page);
+    return id;
+  };
+  const PHOTO_GOES_UP = 'A photo is still going up. The page opens when it is in.';
+
+  // Back to a form that he had saved has its page loaded again. He did not wait for it: Today was
+  // there at once, and seconds later the old form came over it, in the middle of the next shop.
+  test('Back to a new customer he had saved, on a weak link: he taps Today before that page is there, and stays there', async ({ browser }) => {
+    const { user } = await addFieldSalesman(world, 'N15');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const nameBox = page.getByLabel('Legal name *', { exact: true });
+    const first = world.name('Al Reef First Shop');
+    await page.goto('/today');
+    await page.locator('main').getByRole('link', { name: 'New customer', exact: true }).click();
+    await expect(nameBox).toBeEnabled({ timeout: 45_000 });
+    await nameBox.fill(first);
+    await saveDraft(page);
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 3, name: first, exact: true })).toBeVisible();
+
+    const today = await thumbOn(page, tabBar(page).getByRole('link', { name: 'Today', exact: true }));
+    const old = await slowDocument(page, '/customers/new', 5_000);
+    await backGesture(page);
+    await expect.poll(() => old.asked, { message: 'the page of the first shop is on its way' }).toBe(1);
+    await today();
+    await expect(page).toHaveURL(/\/today(\?|$)/, { timeout: 4_000 });
+
+    // He begins the next shop. What was asked for would have come by now.
+    await page.locator('main').getByRole('link', { name: 'New customer', exact: true }).click();
+    await expect(nameBox).toBeEnabled({ timeout: 45_000 });
+    const next = world.name('Al Reef Next Shop');
+    await nameBox.fill(next);
+    await page.waitForTimeout(6_000);
+    await expect(page).toHaveURL(/\/customers\/new$/);
+    await expect(nameBox, 'the shop that he is at').toHaveValue(next);
+    expect(old.asked, 'and no page was asked for since').toBe(1);
+  });
+
+  // The page load cut off what another form was still sending. The photo was on no customer and on no
+  // phone, and nobody told him.
+  test('Back to a draft while the photo of another customer is going up: the draft waits for it and says so; the photo is on the customer', async ({ browser }) => {
+    notRunHere(!hasR2, 'the photo of the shop goes to R2');
+    test.setTimeout(300_000);
+    const { user, customer } = await addFieldSalesman(world, 'N16', { branch: NO_SHOP_PHOTO });
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone360' })).newPage();
+    const notes = world.name('Ask for the brother');
+    await draftSavedAgain(page, notes);
+    await enrichByLinks(page, customer.id);
+    await slowPhotos(page, 15_000);
+    await pickFile(photoSlot(page, 'Shop front'), pngFile('shop'));
+    await expect(photoSlot(page, 'Shop front').getByText(/^Uploading/)).toBeVisible();
+
+    // The customer, the list, the draft.
+    for (const at of [new RegExp(`/customers/${customer.id}$`), /\/customers$/, /\/customers\/new\?edit=/]) {
+      await backGesture(page);
+      await expect(page).toHaveURL(at);
+    }
+    const why = page.getByText(PHOTO_GOES_UP, { exact: true });
+    await expect(why).toBeInViewport();
+    await expect(page.getByLabel('Notes', { exact: true }), 'shut meanwhile').toBeDisabled();
+    expect(await shopPhotoOf(customer.id), 'it is still going up').toBeNull();
+    // Wherever he has scrolled to.
+    await page.getByRole('button', { name: 'Save draft', exact: true }).scrollIntoViewIfNeeded();
+    await page.mouse.wheel(0, 2_000);
+    await expect(why).toBeInViewport();
+
+    await expect(page.getByLabel('Notes', { exact: true })).toBeEnabled({ timeout: 60_000 });
+    await expect(page.getByLabel('Notes', { exact: true })).toHaveValue(notes);
+    expect(await shopPhotoOf(customer.id), 'the photo is on the customer').not.toBeNull();
+  });
+
+  test('he submits the next customer while the photo of the one before is still going up: the next page waits for it and says so; the photo is on the customer', async ({ browser }) => {
+    notRunHere(FULL_GATE, CORE_ONLY);
+    notRunHere(!hasR2, 'the photo of the shop goes to R2');
+    test.setTimeout(300_000);
+    const { user, route, customer } = await addFieldSalesman(world, 'N17', { branch: NO_SHOP_PHOTO });
+    const next = await world.addCustomer({ key: 'CUN17B', phone: true, contact: 'Talib Al Hinai', branches: [{ key: 'S', route: route.key }] });
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    await page.goto('/today');
+    await enrichByLinks(page, customer.id);
+    await slowPhotos(page, 20_000);
+    await pickFile(photoSlot(page, 'Shop front'), pngFile('shop'));
+    await expect(photoSlot(page, 'Shop front').getByText(/^Uploading/)).toBeVisible();
+
+    await enrichByLinks(page, next.id);
+    await page.getByLabel('Notes', { exact: true }).fill(world.name('Closed at noon on Fridays'));
+    await page.getByRole('button', { name: SUBMIT, exact: true }).click();
+    const arrived = page.getByRole('status').filter({ hasText: '✓ Submitted for approval. It arrived — nothing more to do.' });
+    await expect(arrived).toBeVisible({ timeout: 45_000 });
+    await expect(arrived, 'why he is still here').toContainText(PHOTO_GOES_UP);
+    expect(await shopPhotoOf(customer.id), 'it is still going up').toBeNull();
+
+    await expect(page).toHaveURL(new RegExp(`/customers/${next.id}$`), { timeout: 60_000 });
+    expect(await shopPhotoOf(customer.id), 'the photo is on the customer').not.toBeNull();
+    expect(await db.customerEdit.findMany({ where: { customerId: next.id }, select: { state: true } })).toEqual([{ state: 'SUBMITTED' }]);
+  });
+
+  // The browser's own error page took the place of the whole app, and Work, which had been there a
+  // moment ago, was gone with it.
+  test('Back to a draft without a signal: he stays in the app and reads why; the draft opens with the signal, and has what he added', async ({ browser }) => {
+    const { user } = await addFieldSalesman(world, 'N18');
+    await resetLimits({ users: [user] });
+    const ctx = await contextAs(browser, user, { device: 'phone360' });
+    const page = await ctx.newPage();
+    const notesBox = page.getByLabel('Notes', { exact: true });
+    const id = await draftSavedAgain(page, world.name('Ask for the brother'));
+    const added = world.name('The bell is at the back');
+    await notesBox.fill(added);
+    await expect.poll(async () => (await deviceCopy(page, `nmwc:create:${user.id}:${id}`))?.notes).toBe(added);
+    page.once('dialog', (d) => void d.accept().catch(() => undefined));
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    const work = page.getByText('Things that need your attention', { exact: true });
+    await expect(work).toBeVisible();
+
+    await ctx.setOffline(true);
+    await backGesture(page);
+    const why = page.getByText('No signal. The page opens when there is signal again.', { exact: true });
+    await expect(why).toBeInViewport();
+    await expect(page.getByRole('link', { name: 'Open it now', exact: true })).toHaveAttribute('href', `/customers/new?edit=${id}`);
+    await expect(notesBox, 'shut: it is not as he saved it').toBeDisabled();
+    // The rest of the app is still there.
+    await backGesture(page);
+    await expect(work).toBeVisible();
+    await page.evaluate(() => window.history.forward());
+    await expect(why).toBeInViewport();
+
+    await ctx.setOffline(false);
+    await expect(notesBox).toBeEnabled({ timeout: 45_000 });
+    await expect(notesBox).toHaveValue(added);
+    await expect(page.getByText(RESTORED_AFTER_SAVE, { exact: true })).toBeVisible();
+  });
+
+  // The answer moves no page of his any more, and Next knows nothing of it: Work went on saying
+  // "Unfinished create request" of a customer who was in review, and he could enter him once more.
+  test('he submits a new customer and taps Work at once: when the answer comes, Work says that it is in review', async ({ browser }) => {
+    notRunHere(!hasR2, 'its photos are in R2');
+    const { user } = await addFieldSalesman(world, 'N19');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const name = world.name('Al Reef Not Waited For');
+    const { id } = await seedWholeCreate(world, { submitter: 'N19', state: 'DRAFT', legalName: name });
+    await page.goto('/today');
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    const row = page.locator(`main a[href="/customers/new?edit=${id}"]`);
+    await expect(row).toContainText('Unfinished create request — tap to continue');
+    await row.click();
+    const submit = page.getByRole('button', { name: SUBMIT, exact: true });
+    await expect(submit).toBeEnabled({ timeout: 45_000 });
+    const held = await holdFirstPost(page, '/api/forms/customer-create', { holdMs: 8_000, then: 'answerLate' });
+    await submit.click();
+    await expect(page.getByRole('button', { name: 'Submitting…', exact: true })).toBeVisible();
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(row, 'as he saw it a moment ago').toContainText('Unfinished create request — tap to continue');
+    expect(held.releasedAt, 'before the answer').toBeNull();
+
+    await held.released;
+    expect(held).toMatchObject({ serverStatus: 200, error: null });
+    await expect(row).toContainText('In review — current step: Supervisor', { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/work$/);
+    await tabBar(page).getByRole('link', { name: 'Today', exact: true }).click();
+    await expect(todayStat(page, 'Pending approval'), 'Today knows it too').toHaveText('1');
+  });
+
+  // Work and Today have themselves loaded again then. While the router did it, no tap of his did
+  // anything until that answer was there.
+  test('a late answer has just come, and Work is being loaded again on a weak link: his next tap is answered at once', async ({ browser }) => {
+    notRunHere(!hasR2, 'its photos are in R2');
+    const { user } = await addFieldSalesman(world, 'N22');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const { id } = await seedWholeCreate(world, { submitter: 'N22', state: 'DRAFT', legalName: world.name('Al Reef Next Tap') });
+    await page.goto('/today');
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    const row = page.locator(`main a[href="/customers/new?edit=${id}"]`);
+    await row.click();
+    const submit = page.getByRole('button', { name: SUBMIT, exact: true });
+    await expect(submit).toBeEnabled({ timeout: 45_000 });
+    const held = await holdFirstPost(page, '/api/forms/customer-create', { holdMs: 3_000, then: 'answerLate' });
+    const again = await slowDocument(page, '/work', 8_000);
+    await submit.click();
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(row).toContainText('Unfinished create request — tap to continue');
+    const tapToday = await thumbOn(page, tabBar(page).getByRole('link', { name: 'Today', exact: true }));
+
+    await held.released;
+    await expect.poll(() => again.asked, { message: 'Work is on its way once more' }).toBe(1);
+    const tapped = Date.now();
+    await tapToday();
+    await expect(page.getByRole('heading', { level: 1, name: /^Good day/ })).toBeVisible();
+    expect(Date.now() - tapped, 'long before Work has come').toBeLessThan(3_000);
+    await expect(todayStat(page, 'Pending approval'), 'Today has itself loaded again instead').toHaveText('1', { timeout: 20_000 });
+    await page.waitForTimeout(8_000);
+    await expect(page, 'and Work does not come over it').toHaveURL(/\/today$/);
+    expect(again.asked).toBe(1);
+  });
+
+  // The app's page began to load, and was stopped as soon as the page that he had tapped was drawn.
+  // That took the rest of his page along: "This page could not load."
+  test('he discards a draft and taps Today at once, on a weak link: he is on Today, and nothing comes over it', async ({ browser }) => {
+    const { user } = await addFieldSalesman(world, 'N23');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    await page.goto('/today');
+    const id = await seedCreateRequest(page, world, { legalName: world.name('Al Reef Given Up'), state: 'DRAFT' });
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    await page.locator(`main a[href="/customers/new?edit=${id}"]`).click();
+    await expect(page.getByLabel('Notes', { exact: true })).toBeEnabled({ timeout: 45_000 });
+    // The answer to Discard takes a while, and so does each page.
+    await page.route(
+      (url) => ['/customers/new', '/today'].includes(url.pathname),
+      async (route) => {
+        const asked = route.request();
+        const discards = asked.method() === 'POST';
+        const answer = discards ? await route.fetch() : undefined;
+        if (discards || (await asked.allHeaders())['rsc'] === '1') await new Promise((r) => setTimeout(r, discards ? 2_500 : 900));
+        await (answer ? route.fulfill({ response: answer }) : route.continue()).catch(() => undefined);
+      }
+    );
+    const work = await slowDocument(page, '/work', 3_000);
+    await page.getByRole('button', { name: 'Discard this draft', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Withdrawing…', exact: true })).toBeVisible();
+    await tabBar(page).getByRole('link', { name: 'Today', exact: true }).click();
+
+    await expect(page.getByRole('heading', { level: 1, name: /^Good day/ })).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(6_000);
+    await expect(page.getByRole('heading', { level: 1, name: /^Good day/ })).toBeVisible();
+    await expect(page.getByText('This page could not load', { exact: false })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/today$/);
+    expect(work.asked, 'Work is not asked for').toBe(0);
+    expect(await db.customerEdit.findUnique({ where: { id }, select: { state: true } })).toEqual({ state: 'REJECTED' });
+  });
+
+  // It was answered as "Sent" with the page of the first try. The Finance Manager had one page of
+  // two, the phone had none, and nobody had told the salesman.
+  test('signed application: no answer, though it had arrived; he adds a page and sends again: he reads that this one was not sent', async ({ browser }) => {
+    notRunHere(!hasR2, 'the signed application is uploaded to R2');
+    test.setTimeout(300_000);
+    const { user } = await addFieldSalesman(world, 'N20');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone360' })).newPage();
+    await page.goto('/today');
+    const name = world.name('Al Reef Signed Twice');
+    const id = await seedCreateRequest(page, world, { legalName: name, paymentTerms: 'CREDIT', state: 'SUBMITTED', pendingRole: 'SALESMAN' });
+    await page.goto(`/customers/new?edit=${id}`);
+    await settled(page);
+    const card = page.locator('section[aria-labelledby="signed-form-title"]');
+    const send = card.getByRole('button', { name: 'Send signed application', exact: true });
+    await takeIn(photoSlot(card, 'Signed application page', 0), 'signed-page-1');
+    const lost = await loseFirstReply(page, '/api/forms/credit-form');
+    await send.click();
+    await expect(card.getByText(UNCONFIRMED_MESSAGE, { exact: true })).toBeVisible({ timeout: 45_000 });
+    expect(lost).toMatchObject({ status: 200, error: null });
+
+    await takeIn(photoSlot(card, 'Signed application page', 1), 'signed-page-2');
+    await send.click();
+    const told = card.getByRole('alert').filter({ hasText: /^Your pages already arrived at \d{2}:\d{2} — see Work\. What you added or changed since was NOT sent\.$/ });
+    await expect(told).toBeInViewport({ timeout: 45_000 });
+    await expect(retakeOf(photoSlot(card, 'Signed application page', 1)), 'nothing more to do here').toHaveCount(0);
+    await expect(card.getByRole('button', { name: /Send|Sent|Try again/ })).toHaveCount(0);
+    await expect(page, 'he reads it: no page moves').toHaveURL(new RegExp(`edit=${id}$`));
+    expect(await db.attachment.count({ where: { editId: id, kind: 'CREDIT_FORM', deletedAt: null } }), 'the page of the first try').toBe(1);
+    expect(await deviceCopy(page, `nmwc:create:${user.id}:signed:${id}`), 'that step is over').toBeNull();
+
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(page.locator(`main a[href="/customers/new?edit=${id}"]`)).toContainText('In review — current step: Finance Manager');
+  });
+
+  // The page of a customer shows after Back what it showed first. The box was empty, the photo
+  // "missing" and Submit shut, though the customer had it: he took it again.
+  test('enrich: he takes the photo of the shop, goes to Work and Back: it is in its box, also while it is still going up, and Submit is open', async ({ browser }) => {
+    notRunHere(FULL_GATE, CORE_ONLY);
+    notRunHere(!hasR2, 'the photo of the shop goes to R2');
+    test.setTimeout(300_000);
+    const { user, customer } = await addFieldSalesman(world, 'N21', { branch: NO_SHOP_PHOTO });
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    page.on('dialog', (d) => void d.accept().catch(() => undefined));
+    const slot = photoSlot(page, 'Shop front');
+    const submit = page.getByRole('button', { name: SUBMIT, exact: true });
+    const missing = page.getByText('Branch 1 shop photo', { exact: false });
+    const workAndBack = async () => {
+      await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+      await expect(page).toHaveURL(/\/work$/);
+      await backGesture(page);
+      await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}/edit$`));
+    };
+    await page.goto('/today');
+    await enrichByLinks(page, customer.id);
+    await page.getByLabel('Opening hours', { exact: true }).fill('08:00 – 12:00');
+    await expect(missing).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await slowPhotos(page, 12_000);
+    await pickFile(slot, pngFile('shop'));
+    await expect(slot.getByText(/^Uploading/)).toBeVisible();
+
+    await workAndBack();
+    await expect(slot.getByText('Uploading…', { exact: true }), 'as he left it').toBeVisible();
+    await expect(retakeOf(slot), 'and then it is in').toBeVisible({ timeout: 60_000 });
+    const onFile = await shopPhotoOf(customer.id);
+    expect(onFile).not.toBeNull();
+    await expect(submit).toBeEnabled();
+    await workAndBack();
+    await expect(retakeOf(slot)).toBeVisible();
+    await expect(submit).toBeEnabled();
+    await expect(missing).toHaveCount(0);
+    expect(await shopPhotoOf(customer.id), 'taken once').toBe(onFile);
   });
 });

@@ -93,7 +93,7 @@ export function ChangePasswordForm() {
             // on screen is from before the change.
             const renewed = res.data.renewed;
             setDone(renewed ? 'home' : 'signIn');
-            setTimeout(() => hardReplace(renewed ? '/' : '/login'), renewed ? 1500 : 4000);
+            setTimeout(() => hardReplace(renewed ? '/' : '/login', 'shut'), renewed ? 1500 : 4000);
           } catch (err) {
             // No answer at all (a network error): the change may have been saved.
             const said = err instanceof Error && err.message ? err.message : 'The connection failed.';

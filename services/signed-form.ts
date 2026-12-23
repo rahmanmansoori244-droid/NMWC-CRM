@@ -21,7 +21,8 @@
  * a Manager's Remove of a document lands on nothing. The token is also the
  * replay key: a retry whose first try landed is answered from the FORM_UPLOADED
  * row it wrote, not refused (the item-22 fetch route, app/api/forms/[form]) —
- * but only while the request is no longer waiting at the step. Back at it (a
+ * if it carries the pages that landed, or he would read "Sent" of one that he
+ * added in between. And only while the request is no longer waiting at the step. Back at it (a
  * Finance Manager send-back since), "sent" would be false: the pages of a page
  * opened before that send-back were never claimed, so it is told to reload.
  */
@@ -63,6 +64,7 @@ import {
 import { notifyUsers, resolveStepAudience, settleRequestAlerts } from '@/lib/notifications';
 import { MAX_SIGNED_FORM_PAGES, SIGNED_FORM_KIND } from '@/lib/credit-documents';
 import { UNWIRED_LIVE } from '@/lib/photo-attach';
+import { omanWhen } from '@/lib/submission';
 
 /** The answer: the request moved on (or had already, from this same confirm). */
 export type SignedFormReceipt = { editId: string; pages: number; replayed: boolean };
@@ -171,7 +173,7 @@ async function submitSignedFormCore(input: unknown): Promise<SignedFormReceipt> 
   const step = chain[edit.currentStepIndex];
   if (edit.state !== EditState.SUBMITTED || !isSignedFormStep(step)) {
     // A retry of a confirm that landed finds the request already moved on.
-    const replay = await landed(editId, session.id, expected);
+    const replay = await landed(editId, session.id, expected, attachmentIds);
     if (replay) return replay;
     throw new ConflictError(
       'NOT_PENDING',
@@ -408,7 +410,7 @@ async function submitSignedFormCore(input: unknown): Promise<SignedFormReceipt> 
     // A retry that overlapped its first try: the claim missed because the first
     // one landed. Answered from what it wrote, never refused.
     if (err instanceof ConflictError && err.code === 'NOT_PENDING') {
-      const replay = await landed(editId, session.id, expected);
+      const replay = await landed(editId, session.id, expected, attachmentIds);
       if (replay) return replay;
     }
     throw err;
@@ -431,8 +433,17 @@ async function submitSignedFormCore(input: unknown): Promise<SignedFormReceipt> 
  * before the send-back still finds that upload's row: answered as landed, its
  * new pages would be left unclaimed while the client said "Sent". Read afresh,
  * not from the caller's row, since a claim that missed read it before the miss.
+ *
+ * `sent`: the pages of this confirm. Where they are not the ones on the request, he
+ * added or changed one after a try that he had no answer to: refused, in the way of
+ * the new-customer form (services/creates.ts photoClaimedConflict).
  */
-async function landed(editId: string, actorId: string, view: DecisionView): Promise<SignedFormReceipt | null> {
+async function landed(
+  editId: string,
+  actorId: string,
+  view: DecisionView,
+  sent: readonly string[]
+): Promise<SignedFormReceipt | null> {
   if (!view.stageEnteredAt) return null;
   const now = await prisma.customerEdit.findUnique({
     where: { id: editId },
@@ -450,11 +461,17 @@ async function landed(editId: string, actorId: string, view: DecisionView): Prom
       decision: DECISION_FORM_UPLOADED,
       at: { gte: view.stageEnteredAt },
     },
-    select: { id: true },
+    select: { id: true, at: true },
   });
   if (!row) return null;
-  const pages = await prisma.attachment.count({
-    where: { editId, kind: SIGNED_FORM_KIND, deletedAt: null },
-  });
+  const onIt = { editId, kind: SIGNED_FORM_KIND, deletedAt: null };
+  const pages = await prisma.attachment.count({ where: onIt });
+  const ofThese = await prisma.attachment.count({ where: { ...onIt, id: { in: [...sent] } } });
+  if (pages !== sent.length || ofThese !== sent.length) {
+    throw new ConflictError(
+      'SIGNED_FORM_ALREADY_SENT',
+      `Your pages already arrived at ${omanWhen(row.at)} — see Work. What you added or changed since was NOT sent.`
+    );
+  }
   return { editId, pages, replayed: true };
 }

@@ -21,10 +21,12 @@ import type { ReactNode } from 'react';
 
 const h = vi.hoisted(() => ({
   openIds: [] as string[],
+  /** Sent back to him too, and no change of the customer: a renewed paper, a closure of his shop. */
+  otherIds: [] as string[],
   /** Finding 18: the sent-back request's decisions, when a test gives it any (an older row has none). */
   decided: null as null | { cycle: number; steps: Array<Record<string, unknown>> },
   returnedSelects: [] as Array<Record<string, unknown>>,
-  formProps: null as null | { returned?: { id: string; prefill: { customer: Record<string, unknown> } } },
+  formProps: null as null | { returned?: { id: string; prefill: { customer: Record<string, unknown> } }; notWaiting?: string },
   formKey: null as string | null,
   cleared: [] as Array<{ editId: string; then: string }>,
 }));
@@ -50,8 +52,8 @@ vi.mock('@/lib/returned-work', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/returned-work')>()),
   // Every request here is a change of the customer: a renewed paper's list is its
   // own (owner decisions 2026-12-19; renewed-papers-sender-pages.test.tsx).
-  openReturnedIds: vi.fn(async (_db: unknown, _userId: string, opts?: { papersOnly?: boolean }) =>
-    opts?.papersOnly ? [] : h.openIds
+  openReturnedIds: vi.fn(async (_db: unknown, _userId: string, opts?: { papersOnly?: boolean; updatesOnly?: boolean }) =>
+    opts?.papersOnly ? [] : [...h.openIds, ...(opts?.updatesOnly ? [] : h.otherIds)]
   ),
 }));
 vi.mock('@/lib/access', () => ({
@@ -149,6 +151,7 @@ vi.mock('@/lib/db', () => ({
 
 beforeEach(() => {
   h.openIds = ['e1'];
+  h.otherIds = [];
   h.formProps = null;
   h.cleared = [];
   h.decided = null;
@@ -237,6 +240,43 @@ describe('the edit page, with an update sent back to him', () => {
     expect(h.formProps!.returned).toBeUndefined();
     expect(screen.queryByText(/Sent back to you/)).toBeNull();
     expect(h.cleared).toEqual([]);
+  });
+
+  it('two of them wait for him (two customers made one): the one he asks for opens, and it is not called over', async () => {
+    h.openIds = ['e1', 'e2'];
+    await editPage('e2');
+    expect(h.formProps!.returned).toMatchObject({ id: 'e2' });
+    expect(h.formProps!.notWaiting).toBeUndefined();
+    cleanup();
+    await editPage();
+    expect(h.formProps!.returned).toBeUndefined();
+    expect(screen.getByText('Fill in what I sent').closest('a')!.getAttribute('href')).toBe('/customers/c1/edit?returned=e1');
+  });
+
+  // His correction of it has a form of its own. Taken for a change of the customer, the page called
+  // it back here with nothing to fill in, and a change that was over seemed to wait still.
+  it('a renewed paper or a closure that came back is none of them', async () => {
+    h.openIds = [];
+    h.otherIds = ['e-paper'];
+    await editPage();
+    expect(screen.queryByText(/Sent back to you/)).toBeNull();
+    expect(h.formProps!.returned).toBeUndefined();
+    cleanup();
+    await editPage('e-paper');
+    expect(h.formProps!.returned).toBeUndefined();
+    expect(h.formProps!.notWaiting, 'no change of him that waits').toBe('e-paper');
+    expect(h.cleared).toEqual([]);
+  });
+
+  it('one that waits no more: the form is told which he asked for, and only then', async () => {
+    await editPage('e-old');
+    expect(h.formProps!.notWaiting).toBe('e-old');
+    cleanup();
+    await editPage('e1');
+    expect(h.formProps!.notWaiting).toBeUndefined();
+    cleanup();
+    await editPage();
+    expect(h.formProps!.notWaiting).toBeUndefined();
   });
 });
 

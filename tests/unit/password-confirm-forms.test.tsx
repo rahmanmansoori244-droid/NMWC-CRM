@@ -102,8 +102,8 @@ describe('ChangePasswordForm — the new password twice', () => {
       expect(h.hardReplace).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1500);
       expect(h.hardReplace).toHaveBeenCalledTimes(1);
-      expect(h.hardReplace).toHaveBeenCalledWith('/');
-      expect(h.replace).not.toHaveBeenCalledWith('/login');
+      expect(h.hardReplace).toHaveBeenCalledWith('/', 'shut');
+      expect(h.replace).not.toHaveBeenCalledWith('/login', 'shut');
     } finally {
       vi.useRealTimers();
     }
@@ -129,7 +129,7 @@ describe('ChangePasswordForm — the new password twice', () => {
       expect(h.hardReplace).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(2500);
       expect(h.hardReplace).toHaveBeenCalledTimes(1);
-      expect(h.hardReplace).toHaveBeenCalledWith('/login');
+      expect(h.hardReplace).toHaveBeenCalledWith('/login', 'shut');
     } finally {
       vi.useRealTimers();
     }

@@ -15,6 +15,7 @@
 import { useState, useTransition } from 'react';
 import { withdrawCreateAction } from '@/services/creates';
 import { ConfirmModal } from '@/components/nmwc/ConfirmModal';
+import { NextPageWaits } from '@/components/nmwc/PageOnItsWay';
 import { hardReplace } from '@/lib/navigate';
 import { announceRequestClosed } from '@/lib/device-drafts';
 
@@ -34,6 +35,8 @@ export function WithdrawRequest({
   const [pending, start] = useTransition();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Done, and Work is on its way. That can take time (lib/navigate.ts), and he taps no second time.
+  const [withdrawn, setWithdrawn] = useState(false);
 
   function withdraw() {
     setConfirming(false);
@@ -50,6 +53,7 @@ export function WithdrawRequest({
         // signed-application pages). It is closed for good: they delete it, and
         // write nothing more while Work loads.
         announceRequestClosed(editId);
+        setWithdrawn(true);
         // A document load: Work must not show it from the router cache.
         hardReplace('/work');
       } catch {
@@ -67,12 +71,15 @@ export function WithdrawRequest({
       )}
       <button
         type="button"
-        disabled={pending}
+        disabled={pending || withdrawn}
         onClick={() => setConfirming(true)}
         className="min-h-11 rounded-md border border-red-300 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60"
       >
-        {pending ? 'Withdrawing…' : isDraft ? 'Discard this draft' : 'Withdraw this request'}
+        {withdrawn ? 'Withdrawn' : pending ? 'Withdrawing…' : isDraft ? 'Discard this draft' : 'Withdraw this request'}
       </button>
+      <div role="status" className="text-sm font-medium text-slate-600">
+        {withdrawn && <NextPageWaits signal />}
+      </div>
       <p className="mt-1 text-xs text-slate-500">
         {atSignedForm
           ? 'If the customer will not sign the credit application. It frees the CR number and the shop for anyone to add.'

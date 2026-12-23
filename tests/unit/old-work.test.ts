@@ -149,6 +149,9 @@ describe('he reads whose it was, what it held and how old it was', () => {
     ['a correction of a change that was sent back: not which fields, the copy cannot tell his from what he had sent', CHANGE,
       change({ contactPerson: 'Omar', returnedId: 'e-back' }),
       '“Al Noor Trading”: your correction of a change that was sent back (last changed 9 days ago)'],
+    // Nothing in it differs from the customer: he had put the refused value back.
+    ['a correction that changes nothing on the customer', 'nmwc:draft:u1:c1:e-back', change({ returnedId: 'e-back' }),
+      '“Al Noor Trading”: your correction of a change that was sent back (last changed 9 days ago)'],
     ['a customer whose name a Manager had begun to change: by the name on file', CHANGE,
       change({ legalName: 'Al Noor Trading and Partners', status: 'ACTIVE' }),
       '“Al Noor Trading”: Legal name (last changed 9 days ago)'],

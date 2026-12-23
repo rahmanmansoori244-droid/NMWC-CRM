@@ -20,7 +20,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => null, useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({ PhotoCaptureSlot: () => <span>photo</span> }));
 const nav = vi.hoisted(() => ({ hardReplace: vi.fn() }));
 vi.mock('@/lib/navigate', () => nav);
@@ -35,6 +35,7 @@ import { CreateCustomerForm, type CreateFormInitial } from '@/app/(app)/customer
 import { GpsCaptureButton } from '@/components/nmwc/GpsCaptureButton';
 import { STALE_FIELDS_MESSAGE } from '@/lib/errors';
 import { STALE_LOCATION_MESSAGE } from '@/lib/edit-values';
+import { savedSinceLoad } from '@/lib/saved-since-load';
 
 type Sent = { url: string; body: Record<string, unknown> };
 let sent: Sent[] = [];
@@ -66,6 +67,7 @@ beforeEach(() => {
   replies = [];
   pendingFixes = [];
   window.localStorage.clear();
+  savedSinceLoad.clear();
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     sent.push({ url, body: init.body ? JSON.parse(String(init.body)) : {} });
     const next = replies.shift();
@@ -360,6 +362,32 @@ describe('the new-customer form: its GPS buttons unmount only with their branch'
     await fix(24.1, 57.9, 4);
     expect(section('Branch 1: Second').getByText('24.100000, 57.900000')).toBeTruthy();
     expect(await savedPoints()).toEqual([['Second', 24.1, 57.9]]);
+  });
+
+  // Taken, it would stand on the chip and not be in the request.
+  it('a fix that comes while a Submit is on its way is not taken: the chip says so, and asks for another', async () => {
+    const { customer: c } = initial;
+    render(
+      <CreateCustomerForm
+        channels={[{ id: 'ch1', key: 'retail', label: 'Retail', subChannels: [{ id: 'sc1', key: 'grocery', label: 'Grocery' }] }]}
+        initial={{ ...initial, customer: { ...c, channelId: 'ch1', subChannelId: 'sc1', crPhotoAttachmentId: 'att-cr' } }}
+        sessionUserId="u1"
+      />
+    );
+    fireEvent.click(section('Branch 2: Second').getByRole('button', { name: 'Recapture GPS' }));
+    let reply!: (r: Response) => void;
+    replies.push(() => new Promise<Response>((resolve) => (reply = resolve)));
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await fix(24.1, 57.9, 4);
+    expect(section('Branch 2: Second').getByText('Location not updated — capture again')).toBeTruthy();
+    expect(section('Branch 2: Second').getByText('23.400000, 58.200000')).toBeTruthy();
+    await act(async () => {
+      reply(await answer({ ok: false, code: 'FORBIDDEN', message: 'Your route is inactive.' })());
+    });
+    await waitFor(() =>
+      expect(section('Branch 2: Second').getByRole('button', { name: 'Recapture GPS' })).toBeEnabled()
+    );
   });
 
   it('removing the branch that captures: its fix goes nowhere', async () => {

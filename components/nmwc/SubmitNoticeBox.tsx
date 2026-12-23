@@ -1,6 +1,7 @@
 'use client';
 
 import type { SubmitNotice } from '@/lib/submit-client';
+import { NextPageWaits } from './PageOnItsWay';
 
 /**
  * Benchmark item 22: what happened to a submit, said beside the button the
@@ -11,6 +12,8 @@ import type { SubmitNotice } from '@/lib/submit-client';
  * Both live regions stay mounted and only their text changes: a region that
  * appears already filled in is often not read out (VoiceOver especially). The
  * text is small and short — it sits in the sticky bar on a 320 px phone.
+ *
+ * Good news ends in a page load, and that can wait (lib/navigate.ts): said below it.
  */
 export function SubmitNoticeBox({
   notice,
@@ -46,9 +49,10 @@ export function SubmitNoticeBox({
       </div>
       <div role="status">
         {received && (
-          <p className="mb-3 rounded-md bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 ring-1 ring-emerald-200">
-            {received.text}
-          </p>
+          <div className="mb-3 rounded-md bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 ring-1 ring-emerald-200">
+            <p>{received.text}</p>
+            <NextPageWaits />
+          </div>
         )}
       </div>
     </div>

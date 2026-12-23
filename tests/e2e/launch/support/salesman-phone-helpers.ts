@@ -241,6 +241,57 @@ export async function delayDocument(page: Page, path: string, ms: number): Promi
 }
 
 /**
+ * As delayDocument, for a page load that he may give up: he goes elsewhere before it has come.
+ * `asked`: how often the page was asked for.
+ */
+export async function slowDocument(page: Page, path: string, ms: number): Promise<{ readonly asked: number }> {
+  const box = { asked: 0 };
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().resourceType() === 'document') {
+        box.asked += 1;
+        await new Promise((r) => setTimeout(r, ms));
+      }
+      await route.continue().catch(() => undefined);
+    }
+  );
+  return box;
+}
+
+/** Every photo takes `ms` longer on its way to the store, as on a weak link. */
+export async function slowPhotos(page: Page, ms: number): Promise<void> {
+  await page.route(R2_HOST, async (route) => {
+    if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, ms));
+    await route.continue().catch(() => undefined);
+  });
+}
+
+/**
+ * A thumb on this place of the glass, by the browser's own input. Playwright's tap waits while a
+ * page is being loaded, and he does not: what he does in those seconds is what is under test. So
+ * the place is measured now, and touched when the test says so.
+ */
+export async function thumbOn(page: Page, target: Locator): Promise<() => Promise<void>> {
+  const box = await target.boundingBox();
+  expect(box, 'it is on the screen').not.toBeNull();
+  const at = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+  const cdp = await page.context().newCDPSession(page);
+  // Down and up in one go: with a busy page in between, a tap becomes a long press, and no link is followed.
+  return async () => {
+    await Promise.all([
+      cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }),
+      cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+    ]);
+  };
+}
+
+/** His Back gesture. It waits for nothing either: the form it comes to can have its page loaded again. */
+export async function backGesture(page: Page): Promise<void> {
+  await page.evaluate(() => window.history.back());
+}
+
+/**
  * Holds the page's scripts from now on, as a weak link does: what the server drew is on
  * the screen, and nothing of it works yet. Open the page with `waitUntil: 'commit'`, for
  * its load event waits for them too. The answer lets them go. Only the .js files: the

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Camera, Image as ImageIcon, Trash2, RefreshCw, Check, Loader2, RotateCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ActionResult } from '@/lib/errors';
+import { goesUp } from '@/lib/going-up';
 import type { PhotoMode } from '@/lib/photo-pacing';
 import { RoutePhoto } from './RoutePhoto';
 
@@ -60,6 +61,21 @@ export const PHOTO_UNREADABLE_MESSAGE =
   'This phone could not read this photo. Take it again, or pick another photo.';
 /** Said after either of them on a Retake: the photo already on the slot stays. */
 export const PHOTO_KEPT_NOTE = 'Your earlier photo is kept.';
+/** Of one that he had left on its way, when he is back on the form and it fails: it went with that form. */
+export const LEFT_PHOTO_FAILED_MESSAGE = 'The photo you took here before was not sent. Take it again.';
+
+/**
+ * By place, a photo that goes straight on a customer or his shop and is still on its way: what
+ * became of it, null where it failed. He can leave the form meanwhile and come back to it, and the
+ * slot that is drawn there then was empty, and "missing", until he took the photo again. Not the
+ * two free slots of a shop: they are one place, and open empty every time.
+ */
+const onTheirWay = new Map<string, Promise<AttachedPhoto | null>>();
+const placeOf = (to: AttachTarget | undefined): string | null =>
+  !to || to.slot === 'FREE' ? null : `${to.kind === 'customer' ? to.customerId : to.branchId}:${to.slot}`;
+
+/** A fresh page has none (tests). */
+export const forgetPhotosOnTheirWay = (): void => onTheirWay.clear();
 
 async function compressImage(file: File, maxLong = 1920, quality = 0.85): Promise<Blob> {
   // UXI-024: stream via URL.createObjectURL instead of FileReader.readAsDataURL.
@@ -562,7 +578,8 @@ export function PhotoCaptureSlot({
   kind: PhotoSlotKind;
   required?: boolean;
   initial?: AttachedPhoto | null;
-  onChange?: (photo: AttachedPhoto | null) => void;
+  /** `sure` is false where he took the photo off and no answer came: the server may still have it. */
+  onChange?: (photo: AttachedPhoto | null, sure?: false) => void;
   capturedLat?: number;
   capturedLng?: number;
   /** When provided, the photo is wired to a customer/branch slot immediately after finalize. */
@@ -737,6 +754,7 @@ export function PhotoCaptureSlot({
       // Successful upload — we no longer need the retained blob.
       setRetainedBlob(null);
       setRetainedHash(null);
+      gotRef.current = next;
       onChange?.(next);
     } catch (e) {
       // The attach's failures arrive here already worded (above). A 401 here is
@@ -802,13 +820,60 @@ export function PhotoCaptureSlot({
   // runs on and still calls onChange. So a slot that goes mid-upload says
   // "not busy" when this ends, not when it unmounts (below).
   const chainRef = useRef<Promise<void> | null>(null);
+  const gotRef = useRef<AttachedPhoto | null>(null);
+  const place = placeOf(attachTo);
   function run(chain: Promise<void>) {
+    // One that goes straight on a customer or his shop. Any other is nothing without its form,
+    // and Withdraw would wait for the photos of what he withdraws.
+    if (attachTo) void goesUp('photo', chain);
     chainRef.current = chain;
     const ended = () => {
       if (chainRef.current === chain) chainRef.current = null;
     };
     void chain.then(ended, ended);
+    if (!place) return;
+    gotRef.current = null;
+    const coming = chain.then(
+      () => gotRef.current,
+      () => null
+    );
+    onTheirWay.set(place, coming);
+    void coming.then(() => {
+      if (onTheirWay.get(place) === coming) onTheirWay.delete(place);
+    });
   }
+
+  // One that he had left on its way here: this slot waits for it as the one before did, and
+  // holds Submit.
+  const [fromBefore, setFromBefore] = useState(false);
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  });
+  useEffect(() => {
+    const coming = place && onTheirWay.get(place);
+    if (!coming) return;
+    let here = true;
+    setFromBefore(true);
+    setProgress('uploading');
+    void coming.then((got) => {
+      if (!here) return;
+      setFromBefore(false);
+      if (got) {
+        setPhoto(got);
+        setProgress('done');
+        onChangeRef.current?.(got);
+      } else {
+        setError(initial ? `${LEFT_PHOTO_FAILED_MESSAGE} ${PHOTO_KEPT_NOTE}` : LEFT_PHOTO_FAILED_MESSAGE);
+        setProgress(initial ? 'done' : 'error');
+      }
+    });
+    return () => {
+      here = false;
+    };
+    // As it is drawn: from then on what is on its way here is its own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // UXI-001 (Critical): photo deletion is destructive. The user must
   // explicitly confirm — no more "one bad tap blanks a mandatory CR slot".
@@ -829,6 +894,7 @@ export function PhotoCaptureSlot({
 
   async function actuallyClear() {
     if (disabled || removing) return;
+    let answered = true;
     if (photo?.attachmentId && attachTo) {
       setRemoving(true);
       let refused: string | null = null;
@@ -841,13 +907,17 @@ export function PhotoCaptureSlot({
         // does not: the scope check says it for a customer archived or a route
         // reassigned while the form was open, and the photo stays on its slot
         // (post-merge review, 2026-09-29).
-        const reply = await postAction('/api/photos/detach', { attachmentId: photo.attachmentId });
+        const reply = await goesUp(
+          'send',
+          postAction('/api/photos/detach', { attachmentId: photo.attachmentId })
+        );
         if (!reply.ok && reply.code !== 'PHOTO_GONE') {
           refused = reply.fields ? Object.values(reply.fields).join(' ') : reply.message;
         }
       } catch (e) {
         if (e instanceof RefusedError) refused = e.message;
-        /* otherwise no answer: still clear locally, best effort as before */
+        // No answer: still clear locally, best effort as before.
+        else answered = false;
       } finally {
         setRemoving(false);
       }
@@ -866,7 +936,8 @@ export function PhotoCaptureSlot({
     setRetainedBlob(null);
     setRetainedHash(null);
     setConfirmingDelete(false);
-    onChange?.(null);
+    if (answered) onChange?.(null);
+    else onChange?.(null, false);
   }
 
   const filled = photo != null;
@@ -995,7 +1066,7 @@ export function PhotoCaptureSlot({
             {rateWait !== null ? (
               <span role="status" className="text-[11px]">{rateLimitWaitMessage(rateWait)}</span>
             ) : (
-              <span className="text-[11px]">Uploading… {uploadPct}%</span>
+              <span className="text-[11px]">Uploading…{fromBefore ? '' : ` ${uploadPct}%`}</span>
             )}
             {/* B-08: byte-progress bar so the salesman can tell the upload
                 is actually moving over a slow 3G connection. */}

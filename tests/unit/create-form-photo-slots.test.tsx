@@ -24,6 +24,7 @@ const nav = vi.hoisted(() => ({ hardReplace: vi.fn() }));
 vi.mock('@/lib/navigate', () => nav);
 
 import { CreateCustomerForm, type CreateFormInitial } from '@/app/(app)/customers/new/CreateCustomerForm';
+import { savedSinceLoad } from '@/lib/saved-since-load';
 import { PHOTO_UPLOADING_MESSAGE } from '@/lib/submission';
 
 class FakeImage {
@@ -86,6 +87,7 @@ beforeEach(() => {
   formBodies = [];
   blobs = 0;
   nav.hardReplace.mockReset();
+  savedSinceLoad.clear(); // each test is a page that has just been loaded
   window.localStorage.clear();
   vi.stubGlobal('Image', FakeImage);
   vi.stubGlobal('XMLHttpRequest', FakeXHR);

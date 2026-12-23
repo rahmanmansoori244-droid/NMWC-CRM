@@ -12,7 +12,7 @@ import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testi
 import { startTransition, useEffect, type ComponentProps } from 'react';
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => router }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => null, useRouter: () => router }));
 // The photo and GPS widgets talk to the camera, R2 and geolocation; a photo
 // here is simply "already attached". Its two buttons stand for an upload that
 // starts and one that ends — the onBusyChange contract, which
@@ -71,6 +71,7 @@ import {
 import { FORM_OUTDATED_MESSAGE, STALE_FIELDS_MESSAGE } from '@/lib/errors';
 import { STALE_FIELD_MESSAGE, classifyAgainstLive } from '@/lib/edit-values';
 import { RELOAD_FOR_BRANCH_HINT } from '@/lib/form-errors';
+import { savedSinceLoad } from '@/lib/saved-since-load';
 
 /** A real v4 id: a comparison of two missing ids (undefined === undefined) proves nothing. */
 const isSubmissionId = (v: unknown) => submissionIdSchema.safeParse(v).success;
@@ -91,6 +92,7 @@ beforeEach(() => {
   for (const f of Object.values(router)) f.mockReset();
   nav.hardReplace.mockReset();
   window.localStorage.clear();
+  savedSinceLoad.clear();
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     sent.push({ url, method: init.method ?? 'GET', body: init.body ? JSON.parse(String(init.body)) : {} });
     const next = replies.shift();
@@ -395,9 +397,28 @@ describe('the customer update form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() =>
       expect(screen.getByRole('status').textContent).toBe(
-        '✓ Draft saved. It stays on this phone for 7 days after your last change, or until you submit.'
+        '✓ Draft saved. It stays on this phone for 7 days, or until you submit.'
       )
     );
+  });
+
+  it('…and with nothing changed it says only that: no copy is on the phone, so nothing replaces it', async () => {
+    render(
+      <EnrichmentForm
+        customer={customer}
+        channels={[]}
+        lockName
+        lockCr={false}
+        userRole="MANAGER"
+        canSubmit={false}
+        pendingReplacesDraft
+        sessionUserId="u1"
+        gate="CORE"
+      />
+    );
+    replies.push(answer({ ok: true, data: { editId: 'd1', state: 'DRAFT', submittedAt: null, replayed: false } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('✓ Draft saved.'));
   });
 
   it('with changes to this customer already pending, "Draft saved" says approval of them replaces it', async () => {
@@ -843,6 +864,7 @@ describe('the customer update form', () => {
     });
     first.unmount();
     // The page reloads with the value saved now.
+    savedSinceLoad.clear();
     renderAs('MANAGER', { ...customer, contactPerson: 'Omar' });
     expect(screen.getByText('Restored a local draft from your last visit.')).toBeTruthy();
     expect(screen.getByDisplayValue('Said Al Harthy')).toBeTruthy();
@@ -1303,11 +1325,13 @@ describe('the new-customer form', () => {
   it('reloaded, and the send landed as a DRAFT: opens it by a document load, and nothing refills the phone copy', async () => {
     seed({ unanswered: [sid] });
     replies.push(answer({ ok: true, data: { editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true } }));
+    window.history.replaceState(null, '', '/customers/new'); // the draft is opened over this page only
     renderCreate();
-    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/new?edit=d9'));
+    await waitFor(() => expect(nav.hardReplace).toHaveBeenCalledWith('/customers/new?edit=d9', 'shut'));
+    window.history.replaceState(null, '', '/');
     // The restore armed an autosave; it must not write the copy back after the
-    // removal (post-merge review), nor may a keystroke before the page goes.
-    fireEvent.change(screen.getByLabelText(/Legal name/), { target: { value: 'Blue Sea Cafe (edited)' } });
+    // removal (post-merge review). Nothing takes a keystroke before the page goes.
+    expect(screen.queryAllByRole('textbox')).toEqual([]);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 600));
     });

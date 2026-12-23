@@ -13,10 +13,13 @@
  * the page moves then, and once he can tap nothing moves any more.
  *
  * The lines are in this state only: never stored, never sent. A reload has nothing to say.
+ * So on a page that is about to be loaded again (lib/page-load.ts) nothing is removed: he could
+ * not read it here. The page that comes does it.
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { DEVICE_DRAFT_MAX_AGE_DAYS } from '@/lib/device-drafts';
 import { removeOldWork } from '@/lib/old-work';
+import { pageIsGoing } from '@/lib/page-load';
 
 const OldWorkShown = createContext(false);
 
@@ -28,7 +31,7 @@ export function OldWorkRemoved({ userId, children }: { userId: string; children:
   // Once: a second run finds nothing, and would take the message away.
   const ranRef = useRef(false);
   useEffect(() => {
-    if (ranRef.current) return;
+    if (ranRef.current || pageIsGoing()) return;
     ranRef.current = true;
     setLines(removeOldWork(userId));
   }, [userId]);

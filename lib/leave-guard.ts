@@ -44,6 +44,76 @@ export function allowLeave(): void {
 }
 
 /**
+ * Where a plain tap on a link takes him, when that is another page of the app; else null. By the
+ * link, in the capture phase: before next/link has done anything with the tap.
+ */
+export function leavesByLink(e: MouseEvent): URL | null {
+  if (e.defaultPrevented) return null;
+  // Only a plain tap navigates here: a middle click or a modified one opens elsewhere.
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return null;
+  const target = e.target as Element | null;
+  const link = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
+  if (!link) return null;
+  const opensIn = link.getAttribute('target');
+  if ((opensIn && opensIn !== '_self') || link.hasAttribute('download')) return null;
+  let to: URL;
+  try {
+    to = new URL(link.getAttribute('href') ?? '', window.location.href);
+  } catch {
+    return null;
+  }
+  if (to.origin !== window.location.origin) return null;
+  // The same page (a #fragment, or the page itself): nothing is left.
+  if (to.pathname === window.location.pathname && to.search === window.location.search) return null;
+  return to;
+}
+
+/** What is on the screen, and at which address. (Two pages can share one <main>.) */
+type Place = { page: Element | null; at: string };
+const here = (): Place => ({ page: document.querySelector('main'), at: window.location.href });
+const isHere = (p: Place) => p.page?.isConnected === true && p.at === window.location.href;
+
+/**
+ * The page that he is leaving, by a link or by Back or Forward: the next one comes over a weak link,
+ * and until it is drawn the old one stays on the screen. A tap on a button there, as on Submit, ends
+ * it: then he goes on with that page. So does a tap on the link of the page he is on, where he was
+ * leaving it by another link (after Back that address is the next page's already).
+ */
+let left: (Place & { by: 'link' | 'back' }) | null = null;
+/** Where he tapped a button last. He left, and Forward or Back brings him there again: he is back. */
+let stood: Place | null = null;
+if (typeof window !== 'undefined') {
+  const tap = (e: MouseEvent) => {
+    const on = (e.target as Element | null)?.closest?.('button, a[href]');
+    if (leavesByLink(e)) left = { ...here(), by: 'link' };
+    else if (on instanceof HTMLButtonElement) {
+      left = null;
+      stood = here();
+    } else if (onHisWay() === 'link' && (on as HTMLAnchorElement | null)?.href === window.location.href) {
+      if (!e.ctrlKey && !e.metaKey) left = null;
+    }
+  };
+  const back = () => {
+    left = left && stood && isHere(stood) ? null : { ...here(), by: 'back' };
+  };
+  document.addEventListener('click', tap, true);
+  // In the capture phase: a page that Next has in memory is drawn by its own listener.
+  window.addEventListener('popstate', back, true);
+}
+
+/**
+ * How he is leaving the page that is on the screen; null when he is not. By a link the address
+ * changes when the next page is drawn; by Back it is the next page's at once. 'gone': the next page
+ * is drawn, and he has tapped no button on it yet. React tells the form before it a moment later: an
+ * answer that comes in between is still one to a form that he has left.
+ */
+export function onHisWay(): 'link' | 'back' | 'gone' | null {
+  if (!left?.page) return null;
+  if (!left.page.isConnected) return 'gone';
+  return isHere(left) ? left.by : null;
+}
+
+/**
  * While `active`: the browser asks before a reload or close, and a tap on a
  * same-origin link to another page asks `question` first. Released by
  * allowLeave() and by Sign out (which has asked its own question); armed again
@@ -70,23 +140,7 @@ export function useLeaveGuard(active: boolean, question: string = LEAVE_FORM_QUE
     // In the capture phase on the window, so it runs before the link's own
     // handler (next/link navigates from a click handler further down).
     const click = (e: MouseEvent) => {
-      if (released || e.defaultPrevented) return;
-      // Only a plain tap navigates here: a middle click or a modified one opens elsewhere.
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const target = e.target as Element | null;
-      const link = target && typeof target.closest === 'function' ? target.closest('a[href]') : null;
-      if (!link) return;
-      const opensIn = link.getAttribute('target');
-      if ((opensIn && opensIn !== '_self') || link.hasAttribute('download')) return;
-      let to: URL;
-      try {
-        to = new URL(link.getAttribute('href') ?? '', window.location.href);
-      } catch {
-        return;
-      }
-      if (to.origin !== window.location.origin) return;
-      // The same page (a #fragment, or the page itself): nothing is left.
-      if (to.pathname === window.location.pathname && to.search === window.location.search) return;
+      if (released || !leavesByLink(e)) return;
       if (window.confirm(questionRef.current)) {
         // He chose to go: a link that loads a document must not ask a second time.
         release();

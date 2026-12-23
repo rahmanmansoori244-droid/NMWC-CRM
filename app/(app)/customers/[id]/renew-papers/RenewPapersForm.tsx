@@ -35,6 +35,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
+import { PageOnItsWay } from '@/components/nmwc/PageOnItsWay';
 import { PhotoQueueStatus } from '@/components/nmwc/PhotoQueueStatus';
 import { SubmitNoticeBox } from '@/components/nmwc/SubmitNoticeBox';
 import {
@@ -59,9 +60,11 @@ import {
   useNoPullToRefresh,
 } from '@/lib/leave-guard';
 import { hardReplace } from '@/lib/navigate';
+import { usePageIsGoing } from '@/lib/page-load';
 import {
   dropSentPapers,
   keepPaperCopies,
+  keptAsSent,
   openPaperCopies,
   type PagesOfPaper,
   type PagesOnOtherForm,
@@ -69,6 +72,7 @@ import {
   type SentPaperRequest,
 } from '@/lib/paper-copies';
 import { renewedPapersLabel, type RenewedPaper } from '@/lib/renewed-papers';
+import { noteLateArrival, savedSinceLoad } from '@/lib/saved-since-load';
 import { PHOTO_UPLOADING_MESSAGE, type SubmitReceipt } from '@/lib/submission';
 import { SubmissionIds, noticeFor, postForm, type SubmitNotice } from '@/lib/submit-client';
 import { paperErrorKey } from '@/lib/validation/paper-renewal';
@@ -97,6 +101,9 @@ const counted = (photos: Photos, kind: CreditDocumentKind, now: boolean): Photos
 });
 
 const paperKeys: ReadonlySet<string> = new Set(CREDIT_DOCUMENT_KINDS.map(paperErrorKey));
+
+/** By customer, the form of his papers that was opened last in this tab (its unmountedRef). */
+const lastForm = new Map<string, unknown>();
 
 /** Leaving with a photo on the form that was not uploaded: that one is nowhere but here. */
 const LEAVE_UNSENT_QUESTION =
@@ -219,6 +226,8 @@ export function RenewPapersForm({
   // Nothing is tapped or written before what was kept has been read and put back.
   const [hydrated, setHydrated] = useState(false);
   const [restoredNote, setRestoredNote] = useState<string | null>(null);
+  // Photos that left the phone after their seven days: no good news.
+  const [expiredNote, setExpiredNote] = useState<string | null>(null);
   const [leftNote, setLeftNote] = useState<string | null>(null);
   const [elsewhere, setElsewhere] = useState<readonly PagesOnOtherForm[]>([]);
   const [storageFailed, setStorageFailed] = useState(false);
@@ -227,17 +236,36 @@ export function RenewPapersForm({
   // Nor at any time when the phone refused its lists as the form opened: he would lose what
   // is in them, and nothing here told him of it. The next form puts them in order, and does.
   const refusedRef = useRef(false);
+  // Set while this form is on the page: an answer that comes after he has left it moves nothing.
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    lastForm.set(customerId, unmountedRef);
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, [customerId]);
+  // A page from before his papers arrived (lib/saved-since-load.ts): loaded again. Until then this
+  // form stays shut, and leaves the phone's lists as they are.
+  const noteKey = `papers:${customerId}`;
+  const [older] = useState(() => savedSinceLoad.has(noteKey));
+  useEffect(() => {
+    if (older) hardReplace(`${window.location.pathname}${window.location.search}`, 'shut');
+  }, [older]);
+  // Shut as well while the app takes him elsewhere ("Nothing to send again", above this form):
+  // nothing that he does here is kept any more.
+  const going = usePageIsGoing();
+  const shut = !hydrated || (going && !arrived);
 
   const restoredRef = useRef(false);
   useEffect(() => {
-    if (restoredRef.current) return;
+    if (older || restoredRef.current) return;
     restoredRef.current = true;
     const opened = openPaperCopies(of, returned, requests, merged);
     refusedRef.current = opened.refused;
     setStorageFailed(opened.refused);
-    const notes: string[] = [];
     if (opened.expired !== null) {
-      notes.push(
+      setExpiredNote(
         `Photos of ${named(opened.expired.kinds)} taken on this phone ${draftAgeText(opened.expired.savedAt) ?? 'earlier'} were removed: unsent work is kept on the phone for ${DEVICE_DRAFT_MAX_AGE_DAYS} days. If you still need them, take them again.`
       );
     }
@@ -259,7 +287,7 @@ export function RenewPapersForm({
         ({ kind, ids }) => sentBefore(kind)?.attachmentIds.filter((id) => !ids.includes(id)) ?? []
       ).length;
       const age = draftAgeText(opened.savedAt);
-      notes.push(
+      setRestoredNote(
         `${
           added > 0
             ? `Restored ${pagesText(added)} you had added on this phone`
@@ -271,7 +299,6 @@ export function RenewPapersForm({
         }Check the papers, then submit.`
       );
     }
-    if (notes.length > 0) setRestoredNote(notes.join(' '));
     if (opened.left.length > 0) {
       const [one, ...more] = opened.left;
       setLeftNote(
@@ -403,8 +430,17 @@ export function RenewPapersForm({
         return;
       }
       goneRef.current = true;
-      if (!refusedRef.current) dropSentPapers(of, returned, requests, chosen);
+      savedSinceLoad.set(noteKey, submissionId);
+      // Not when he has opened his papers again since, and has done something there: a page that
+      // he took did not go. The next form puts the lists in order, and tells him (lib/paper-copies.ts).
+      const untouched = lastForm.get(customerId) === unmountedRef || keptAsSent(of, body.papers);
+      if (!refusedRef.current && untouched) dropSentPapers(of, returned, requests, chosen);
       setArrived(true);
+      if (unmountedRef.current) {
+        // Where he is now can list what waits for him as it was before.
+        noteLateArrival();
+        return;
+      }
       // It had already arrived: said beside the button. Stay, or moving on would hide it.
       if (result.data.replayed) return;
       setNotice({
@@ -419,11 +455,12 @@ export function RenewPapersForm({
   }
 
   return (
+    <>
     <fieldset
       ref={formRef}
-      disabled={locked || !hydrated}
-      aria-busy={!hydrated || undefined}
-      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${hydrated ? '' : ' form-opening'}`}
+      disabled={locked || shut}
+      aria-busy={shut || undefined}
+      className={`m-0 min-w-0 space-y-4 border-0 p-4 sm:p-6${shut ? ' form-opening' : ''}`}
     >
       <div className="space-y-1 text-sm text-slate-700">
         <p>
@@ -447,13 +484,18 @@ export function RenewPapersForm({
           {restoredNote}
         </p>
       )}
-      {leftNote && !arrived && (
-        <p
-          role="status"
-          className="rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 ring-1 ring-amber-200"
-        >
-          {leftNote}
-        </p>
+      {[expiredNote, leftNote].map(
+        (note, i) =>
+          note &&
+          !arrived && (
+            <p
+              key={i}
+              role="status"
+              className="rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 ring-1 ring-amber-200"
+            >
+              {note}
+            </p>
+          )
       )}
       {storageFailed && !arrived && (
         <p
@@ -609,5 +651,7 @@ export function RenewPapersForm({
         </div>
       </div>
     </fieldset>
+    {(older || (going && !arrived)) && <PageOnItsWay />}
+    </>
   );
 }

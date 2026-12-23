@@ -36,6 +36,7 @@ import { CreateCustomerForm, type CreateFormInitial } from '@/app/(app)/customer
 import { SignedFormUpload } from '@/app/(app)/customers/new/SignedFormUpload';
 import { emptyCreateBranch, emptyCreateForm, serializeCreateCopy } from '@/lib/create-draft';
 import { enrichmentBase } from '@/lib/enrichment-draft';
+import { savedSinceLoad } from '@/lib/saved-since-load';
 
 const AN_HOUR_AGO = Date.now() - 3_600_000;
 
@@ -81,6 +82,8 @@ const customer: ComponentProps<typeof EnrichmentForm>['customer'] = {
   ],
 };
 const EDIT_KEY = 'nmwc:draft:u1:c1';
+/** …and of the form that has filled in what he had sent. */
+const CORRECTION_KEY = 'nmwc:draft:u1:c1:e-back';
 const editForm = (returned?: ComponentProps<typeof EnrichmentForm>['returned']) => (
   <EnrichmentForm
     customer={customer}
@@ -208,6 +211,7 @@ beforeEach(() => {
   sent = [];
   nav.hardReplace.mockReset();
   window.localStorage.clear();
+  savedSinceLoad.clear();
   vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     sent.push(body);
@@ -235,7 +239,7 @@ describe('a very quick tap sends nothing; once the form is open, what the phone 
     {
       which: 'Submit, on a customer change that was sent back',
       form: editForm(sentBack),
-      kept: [EDIT_KEY, editCopy({ returnedId: 'e-back' }), 'Corrected contact'] as const,
+      kept: [CORRECTION_KEY, editCopy({ returnedId: 'e-back' }), 'Corrected contact'] as const,
       name: SUBMIT,
       goes: { isDraft: false, customer: { contactPerson: 'Corrected contact' } },
     },
@@ -404,7 +408,7 @@ describe('a form that is still shut shows it', () => {
 describe('the form opens, whatever the phone has or answers', () => {
   const forms = [
     ['a customer as it is', editForm(), EDIT_KEY],
-    ['a customer change that was sent back', editForm(sentBack), EDIT_KEY],
+    ['a customer change that was sent back', editForm(sentBack), CORRECTION_KEY],
     ['a new customer', <CreateCustomerForm key="new" channels={channels} initial={null} sessionUserId="u1" />, 'nmwc:create:u1:new'],
     ['a new customer that was sent back', newCustomerForm, REQUEST_KEY],
     ['a signed application that was sent back', signedForm, SIGNED_KEY],
@@ -442,7 +446,7 @@ describe('the form opens, whatever the phone has or answers', () => {
 
 describe('a phone that needs more than half a second to put it back, and nobody taps', () => {
   it.each([
-    ['a customer change that was sent back', editForm(sentBack), EDIT_KEY, editCopy({ returnedId: 'e-back' }), SUBMIT],
+    ['a customer change that was sent back', editForm(sentBack), CORRECTION_KEY, editCopy({ returnedId: 'e-back' }), SUBMIT],
     ['a customer as it is', editForm(), EDIT_KEY, editCopy(), SUBMIT],
     ['a new customer that was sent back', newCustomerForm, REQUEST_KEY, requestCopy(), SUBMIT],
     ['a signed application that was sent back', signedForm, SIGNED_KEY, signedCopy(), /Send signed application/],
