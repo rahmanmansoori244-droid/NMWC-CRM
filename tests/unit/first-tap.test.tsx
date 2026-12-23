@@ -19,7 +19,7 @@ import postcss from 'postcss';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { renderToString } from 'react-dom/server';
-import { cleanup, configure, render, waitFor } from '@testing-library/react';
+import { cleanup, configure, render, waitFor, within } from '@testing-library/react';
 import { aMomentLater, inTheFirstMoment } from '../support/first-moment';
 
 // Real timers, and a full run is slow.
@@ -299,7 +299,8 @@ describe('a very quick tap sends nothing; once the form is open, what the phone 
   });
 
   // The page moves with that drawing, and Send with it. On a slow phone it can come long after
-  // React started: a second counted from there would be over by then.
+  // React started: a second counted from there would be over by then. (Send is on the page from
+  // the server on; so is "Remove branch", below.)
   it('Send, on a signed application: no tap is taken in the first second after the note is on the screen', async () => {
     window.localStorage.setItem(SIGNED_KEY, signedCopy());
     await inTheFirstMoment(
@@ -321,7 +322,36 @@ describe('a very quick tap sends nothing; once the form is open, what the phone 
         tap();
         await waitFor(() => expect(sent).toHaveLength(1));
       },
-      { busy: 1_100 }
+      { slow: 1_200 }
+    );
+  });
+
+  // Nothing of this request is kept here, so only the note about another customer's old work
+  // (OldWorkRemoved) could have moved the page.
+  it('"Remove branch 1", on a new customer with two shops: no tap is taken in the first second after the form opens', async () => {
+    const [shop] = request.branches;
+    const twoShops = { ...request, branches: [shop!, { ...shop!, branchName: 'Seeb' }] };
+    await inTheFirstMoment(
+      <CreateCustomerForm channels={channels} initial={twoShops} sessionUserId="u1" />,
+      /^Remove branch 1$/,
+      async ({ page, tap, fieldset, start, opened }) => {
+        const shops = () => within(page).getAllByLabelText('Branch name *').length;
+        let open = 0;
+        const eye = new MutationObserver(() => {
+          if (!open && !fieldset!.disabled) open = performance.now();
+        });
+        eye.observe(fieldset!, { attributes: true });
+        start();
+        await waitFor(() => expect(open).toBeGreaterThan(0));
+        eye.disconnect();
+        tap();
+        await opened();
+        expect(performance.now() - open).toBeGreaterThan(950);
+        expect(shops()).toBe(2);
+        tap();
+        await waitFor(() => expect(shops()).toBe(1));
+      },
+      { slow: 1_200 }
     );
   });
 });

@@ -35,6 +35,7 @@
  */
 import type { DayOfWeek, PaymentTerms } from '@prisma/client';
 import { CREDIT_DOCUMENT_KINDS, MAX_PAGES_PER_DOCUMENT, type CreditDocumentKind } from './credit-documents';
+import { typedNumber } from './digits';
 import { phoneKey } from './enrichment-patch';
 
 export type CreateDraftGps = {
@@ -158,16 +159,29 @@ export function emptyCreateForm(): CreateDraftForm {
 }
 
 /**
+ * A box as the server keeps it (lib/validation/create.ts): trimmed, 99887766 as
+ * +96899887766, 750.000 as 750, an e-mail in small letters. Typed another way it is
+ * no change.
+ */
+function asKept(k: (typeof TEXT_KEYS)[number], typed: string): string | number | null {
+  const t = typed.trim();
+  if (k === 'primaryPhone' || k === 'altPhone') return phoneKey(t);
+  if (k === 'email') return t.toLowerCase();
+  if (k !== 'creditLimit' && k !== 'termDays') return t;
+  const n = typedNumber(t);
+  return Number.isNaN(n) ? t : n;
+}
+
+/**
  * The form as one comparable string: what decides "differs from what is saved".
- * Text trimmed (a trailing space is no change), a phone as the edit form compares
- * it (the server keeps 99887766 as +96899887766), the extra photos without their
- * empty slots, times as written. Two forms that would be saved as the same
- * request compare equal.
+ * Every box as the server keeps it (asKept), the extra photos without their empty
+ * slots, times as written. Two forms that would be saved as the same request
+ * compare equal.
  */
 export function comparableCreateForm(f: CreateDraftForm): string {
   return JSON.stringify([
     f.paymentTerms,
-    TEXT_KEYS.map((k) => (k === 'primaryPhone' || k === 'altPhone' ? phoneKey(f[k].trim()) : f[k].trim())),
+    TEXT_KEYS.map((k) => asKept(k, f[k])),
     f.crPhotoId,
     f.guaranteeIds,
     CREDIT_DOCUMENT_KINDS.map((k) => f.creditDocs[k] ?? []),

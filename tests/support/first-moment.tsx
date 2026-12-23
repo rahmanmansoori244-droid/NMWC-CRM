@@ -10,20 +10,37 @@
  * passes with a form that is never shut: mock the slot.
  */
 import { expect } from 'vitest';
-import { Suspense, useEffect, type ReactElement } from 'react';
+import { Suspense, useEffect, useState, type ReactElement } from 'react';
 import { hydrateRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { waitFor, within } from '@testing-library/react';
 
 const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 
+const wait = (ms: number) => {
+  const until = performance.now() + ms;
+  while (performance.now() < until);
+};
+
 /** Keeps the phone busy between the moment a form has read what it kept and the drawing of it. */
 function Busy({ ms }: { ms: number }) {
-  useEffect(() => {
-    const until = performance.now() + ms;
-    while (performance.now() < until);
-  }, [ms]);
+  useEffect(() => wait(ms), [ms]);
   return null;
+}
+
+function Piece({ slow }: { slow: boolean }) {
+  if (slow) wait(10);
+  return null;
+}
+/**
+ * The drawing of what was restored takes that long itself, a piece at a time, and the browser
+ * shows frames and runs timers in between: a long form on a slow phone.
+ */
+function SlowDrawing({ ms }: { ms: number }) {
+  const [slow, setSlow] = useState(false);
+  // With what the form puts back in its own effect: one drawing.
+  useEffect(() => setSlow(true), []);
+  return Array.from({ length: ms / 10 }, (_, i) => <Piece key={i} slow={slow} />);
 }
 
 export type FirstMoment = {
@@ -32,7 +49,7 @@ export type FirstMoment = {
   tap: () => void;
   /** The fieldset that holds it, for its lock. */
   fieldset: HTMLFieldSetElement | null;
-  /** React starts on the page. With `busy`, drawing what was restored takes so many ms longer. */
+  /** React starts on the page. With `busy` or `slow`, what was restored is drawn so many ms later. */
   start: () => void;
   /** Waits until the button can be tapped. */
   opened: () => Promise<void>;
@@ -43,12 +60,13 @@ export async function inTheFirstMoment(
   form: ReactElement,
   name: RegExp,
   told: (at: FirstMoment) => Promise<void>,
-  { busy = 0 }: { busy?: number } = {}
+  { busy = 0, slow = 0 }: { busy?: number; slow?: number } = {}
 ): Promise<void> {
   const tree = (
     <Suspense fallback={<p>Loading…</p>}>
       {form}
       <Busy ms={busy} />
+      <SlowDrawing ms={slow} />
     </Suspense>
   );
   const page = document.createElement('div');

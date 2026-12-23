@@ -18,14 +18,17 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
-
-// "Remove branch" takes no tap in its first second, and a full run is slow.
-vi.setConfig({ testTimeout: 30_000 });
+import type { ComponentProps } from 'react';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock('@/components/nmwc/PhotoCaptureSlot', () => ({ PhotoCaptureSlot: () => <span>photo</span> }));
 const nav = vi.hoisted(() => ({ hardReplace: vi.fn() }));
 vi.mock('@/lib/navigate', () => nav);
+// "Remove branch" and "Use this value" take no tap in their first second (LateButton; it has its
+// own tests). Here they are plain: nothing here is about that second.
+vi.mock('@/app/(app)/customers/new/LateButton', () => ({
+  LateButton: (p: ComponentProps<'button'>) => <button type="button" {...p} />,
+}));
 
 import { EnrichmentForm } from '@/app/(app)/customers/[id]/edit/EnrichmentForm';
 import { CreateCustomerForm, type CreateFormInitial } from '@/app/(app)/customers/new/CreateCustomerForm';
@@ -350,17 +353,10 @@ describe('the new-customer form: its GPS buttons unmount only with their branch'
     return (sent[0]!.body.branches as Array<Record<string, unknown>>).map((b) => [b.branchName, b.gpsLat, b.gpsLng]);
   };
 
-  /** "Remove branch", once it takes a tap: in its first second it takes none (LateButton). */
-  const remove = async (branch: string, n: number) => {
-    const button = section(branch).getByRole('button', { name: `Remove branch ${n}` });
-    await waitFor(() => expect(button).toBeEnabled(), { timeout: 10_000 });
-    fireEvent.click(button);
-  };
-
   it('removing another branch while one captures: the capture still lands on its branch', async () => {
     render(<CreateCustomerForm channels={[]} initial={initial} sessionUserId="u1" />);
     fireEvent.click(section('Branch 2: Second').getByRole('button', { name: 'Recapture GPS' }));
-    await remove('Branch 1: Main', 1);
+    fireEvent.click(section('Branch 1: Main').getByRole('button', { name: 'Remove branch 1' }));
     await fix(24.1, 57.9, 4);
     expect(section('Branch 1: Second').getByText('24.100000, 57.900000')).toBeTruthy();
     expect(await savedPoints()).toEqual([['Second', 24.1, 57.9]]);
@@ -369,7 +365,7 @@ describe('the new-customer form: its GPS buttons unmount only with their branch'
   it('removing the branch that captures: its fix goes nowhere', async () => {
     render(<CreateCustomerForm channels={[]} initial={initial} sessionUserId="u1" />);
     fireEvent.click(section('Branch 2: Second').getByRole('button', { name: 'Recapture GPS' }));
-    await remove('Branch 2: Second', 2);
+    fireEvent.click(section('Branch 2: Second').getByRole('button', { name: 'Remove branch 2' }));
     await fix(24.1, 57.9, 4);
     expect(screen.queryByText('24.100000, 57.900000')).toBeNull();
     expect(await savedPoints()).toEqual([['Main', 23.5, 58.3]]);

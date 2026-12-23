@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { CLOCK_AND_FRAMES, LATE_MS } from '../support/late-button';
 
 // Send takes no tap in its first second, and a full run is slow.
 vi.setConfig({ testTimeout: 30_000 });
@@ -62,8 +63,11 @@ afterEach(() => {
   document.documentElement.className = '';
 });
 
+/** Send is off that long in any case. From then on only what a case is about holds it. */
+const pastItsFirstSecond = () => act(() => new Promise<void>((r) => setTimeout(r, LATE_MS + 100)));
+
 describe('SignedFormUpload', () => {
-  it('says what to do and by when; Send waits for a page', () => {
+  it('says what to do and by when; Send waits for a page', async () => {
     render(<SignedFormUpload {...base} />);
     const what = screen.getByText(/Your supervisor prints the credit application/).textContent!;
     // Review (2026-10-11): the pages up to the signed one, not "every page" — the
@@ -72,6 +76,7 @@ describe('SignedFormUpload', () => {
     expect(what).toContain('The “Photos & documents” pages after it are already in the CRM: leave them out.');
     expect(what).not.toMatch(/every page/);
     expect(screen.getByText(/Upload it by 14\/10\/2026, 16:00:00\./)).toBeTruthy();
+    await pastItsFirstSecond();
     expect((sendButton() as HTMLButtonElement).disabled).toBe(true);
     expect(h.slots.every((s) => s.kind === 'CREDIT_FORM')).toBe(true);
   });
@@ -87,6 +92,8 @@ describe('SignedFormUpload', () => {
   it('sends his pages and the token over the field-form route, then goes to Work by a document load', async () => {
     h.post.mockResolvedValue({ kind: 'answered', result: { ok: true, data: { editId: 'e1', pages: 2, replayed: false } } });
     render(<SignedFormUpload {...base} keptPageIds={['kept-1']} />);
+    await pastItsFirstSecond();
+    expect((sendButton() as HTMLButtonElement).disabled).toBe(false);
     // A new page is taken; while it uploads, Send waits.
     const empty = lastEmpty();
     empty.onBusyChange!(true);
@@ -197,18 +204,18 @@ describe('SignedFormUpload — the pages survive a reload (finding 4)', () => {
   });
 
   // The note and the pages push Send down as the card opens, to where his thumb was tapping on.
-  // (Its second runs from the drawing of the note: first-tap.test.tsx.)
+  // (Its second runs from the opening of the card: first-tap.test.tsx.)
   it('Send takes no tap in its first second, whether pages were put back or not', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers(CLOCK_AND_FRAMES);
     try {
       h.post.mockResolvedValue({ kind: 'unconfirmed' });
       const tapsInOneSecond = async () => {
         const tap = () => act(async () => sendButton().click());
         await tap();
-        await act(() => vi.advanceTimersByTimeAsync(999));
+        await act(() => vi.advanceTimersByTimeAsync(1_000));
         await tap();
         expect(h.post).not.toHaveBeenCalled();
-        await act(() => vi.advanceTimersByTimeAsync(1));
+        await act(() => vi.advanceTimersByTimeAsync(LATE_MS - 1_000));
         await tap();
         expect(h.post).toHaveBeenCalledTimes(1);
         h.post.mockClear();

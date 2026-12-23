@@ -305,6 +305,25 @@ describe('comparableCreateForm — what "differs from what is saved" means', () 
     expect(alt('24601234')).not.toBe(alt(''));
   });
 
+  it('so is a credit limit, a term or an e-mail: 500.000 is 500, and the server keeps small letters', () => {
+    expect(full()).toMatchObject({ creditLimit: '500', termDays: '30', email: 'accounts@bluesea.om' });
+    for (const limit of ['500.000', ' 500 ', '0500', '٥٠٠', '٥٠٠٫٠٠٠']) {
+      expect(same((f) => (f.creditLimit = limit)), limit).toBe(true);
+    }
+    for (const limit of ['500.001', '50', '', '5OO', '500 OMR']) {
+      expect(same((f) => (f.creditLimit = limit)), limit).toBe(false);
+    }
+    expect(same((f) => (f.termDays = '٣٠'))).toBe(true);
+    expect(same((f) => (f.termDays = '3'))).toBe(false);
+    expect(same((f) => (f.email = ' Accounts@BlueSea.om '))).toBe(true);
+    expect(same((f) => (f.email = 'account@bluesea.om'))).toBe(false);
+    // What is no number yet differs from what is another one.
+    const limit = (creditLimit: string) => comparableCreateForm({ ...full(), creditLimit });
+    expect(limit('5OO')).not.toBe(limit('50O'));
+    // A name is not an e-mail: its letters are his.
+    expect(same((f) => (f.legalName = 'BLUE SEA CAFE'))).toBe(false);
+  });
+
   it('an empty extra-photo slot is no change, wherever it sits', () => {
     expect(same((f) => (f.branches[0]!.extraPhotoIds = ['att-extra']))).toBe(true);
     expect(same((f) => (f.branches[1]!.extraPhotoIds = []))).toBe(true);

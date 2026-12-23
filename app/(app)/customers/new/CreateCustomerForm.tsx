@@ -681,9 +681,15 @@ export function CreateCustomerForm({
     const live = liveRef.current;
     if (typeof window === 'undefined' || !live.canWrite || phoneCopyGoneRef.current) return;
     try {
-      // Nothing unsent, and no send to ask about: no copy. Removed, not just
-      // skipped — clearing every field must not leave the old text to return.
-      if (live.comparable === baselineRef.current && unansweredRef.current.length === 0) {
+      // Nothing unsent, and no send that may have arrived: no copy. Removed, not
+      // just skipped — clearing every field must not leave the old text to return.
+      // With such a send, a box put back as it was IS a change: the request may
+      // hold what he had typed before.
+      if (
+        live.comparable === baselineRef.current &&
+        unansweredRef.current.length === 0 &&
+        sentRef.current.length === 0
+      ) {
         stampRef.current = null;
         window.localStorage.removeItem(live.key);
         setStorageFailed(false);
@@ -2017,8 +2023,10 @@ export function CreateCustomerForm({
 
             {!readOnly && branchStates.length > 1 && (
               // Late: what the phone put back moves the page, and this comes to stand where
-              // the next shop's "Branch name" was. It asks nothing.
+              // the next shop's "Branch name" was. It asks nothing. All of them again when a
+              // shop has gone: the one above comes to stand under the finger that took it away.
               <LateButton
+                key={`${hydrated ? 'open' : 'shut'}-${branchStates.length}`}
                 onClick={() =>
                   setBranchStates((list) => list.filter((b) => b.key !== s.key))
                 }

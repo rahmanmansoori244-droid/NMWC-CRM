@@ -2501,6 +2501,8 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     const letScriptsGo = await holdScripts(page);
     await page.goto('/customers/new', { waitUntil: 'commit' });
     await expect(nameBox, 'blank, and shut').toBeDisabled({ timeout: 60_000 });
+    // The page streams: the box is in the document before it is on the screen.
+    await expect(nameBox, 'on the screen').toBeVisible({ timeout: 60_000 });
     const box = (await nameBox.boundingBox())!;
     let tapping = true;
     const thumb = (async () => {

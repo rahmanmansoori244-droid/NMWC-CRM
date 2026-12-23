@@ -23,6 +23,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { CLOCK_AND_FRAMES, LATE_MS } from '../support/late-button';
 import type { ComponentProps } from 'react';
 import type { Role } from '@prisma/client';
 
@@ -142,7 +143,7 @@ const banner = () => screen.queryByText('Restored a local draft from your last v
 const submitBtn = () => screen.getByRole('button', { name: 'Submit for approval ▶' });
 /** A tap on a button that takes none in its first second (LateButton), once that is over. */
 const tapLate = async (name: string) => {
-  await tick(1_000);
+  await tick(LATE_MS);
   fireEvent.click(screen.getByRole('button', { name }));
 };
 /** "Discard these changes", and "Yes" to its question. */
@@ -152,7 +153,7 @@ const discard = async () => {
 };
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers(CLOCK_AND_FRAMES);
   vi.setSystemTime(NOW);
   window.localStorage.clear();
   nav.hardReplace.mockReset();
@@ -259,7 +260,7 @@ describe('5(b): a restored copy says which fields it changes and how old it is, 
     expect(box).not.toBeNull();
     expect(box.getAttribute('role')).toBe('status');
     expect(within(box).getByText('Saved on this phone 3 days ago. It changes: Contact person, Coolers.')).toBeTruthy();
-    await tick(1_000);
+    await tick(LATE_MS);
     expect(within(box).getByRole('button', { name: 'Discard these changes' })).toBeEnabled();
     // The line above Submit says the same, from the boxes as they are.
     expect(changingLine()).toBe('You are changing: Contact person, Coolers.');
@@ -320,11 +321,11 @@ describe('5(b): a restored copy says which fields it changes and how old it is, 
     const tap = (name: string) => act(() => screen.getByRole('button', { name }).click());
     for (const name of ['Discard these changes', 'Yes, discard']) {
       tap(name);
-      await tick(999);
+      await tick(1_000);
       tap(name);
       expect(screen.getByRole('button', { name })).toBeDisabled();
       expect(stored()).toMatchObject({ contactPerson: 'Said Al Harthy' });
-      await tick(1);
+      await tick(LATE_MS - 1_000);
       tap(name);
     }
     expect(contact()).toHaveValue('Said');
@@ -361,6 +362,8 @@ describe('5(b): a restored copy says which fields it changes and how old it is, 
       'fetch',
       vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)))
     );
+    await tick(LATE_MS); // Past its first second: the send alone holds it.
+    expect(screen.getByRole('button', { name: 'Discard these changes' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(screen.getByRole('button', { name: 'Discard these changes' })).toBeDisabled();
     await act(async () => {
@@ -683,7 +686,7 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     };
     fireEvent.click(submitBtn());
     await tick(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    await tapLate('Keep mine');
     await tick();
     expect(stored()).toMatchObject({ returnedId: 'e9', contactRole: 'Partner', kept: { customer: ['contactRole'] } });
     visit.unmount();
@@ -692,6 +695,41 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     form('SALESMAN', now, returned(now));
     expect(screen.getByLabelText('Contact role')).toHaveValue('Partner');
     expect(within(banner()!).getByText('Saved on this phone just now. It changes: Contact role.')).toBeTruthy();
+  });
+
+  // Two of his boxes were changed by somebody else. Answered, the first question goes and the
+  // second moves up under the finger: a second tap gave his own value away there too, unread.
+  it.each([
+    ['Use this value', 'Manager'],
+    ['Keep mine', 'Partner'],
+  ])('a second tap on "%s" does not answer the next question', async (choice, role) => {
+    form();
+    fireEvent.change(screen.getByLabelText('Contact role'), { target: { value: 'Partner' } });
+    fireEvent.change(notes(), { target: { value: 'His notes' } });
+    reply = {
+      ok: false,
+      code: 'STALE_FIELDS',
+      message: 'x',
+      fields: { 'customer.contactRole': 'Changed', 'customer.notes': 'Changed' },
+      current: { 'customer.contactRole': 'Manager', 'customer.notes': 'Ring first' },
+    };
+    fireEvent.click(submitBtn());
+    await tick(0);
+    const asked = () => screen.queryAllByRole('button', { name: choice }).length;
+    const tap = () => act(() => screen.getAllByRole('button', { name: choice })[0]!.click());
+    expect(asked()).toBe(2);
+    tap();
+    expect(asked(), 'not in the first second of the list either').toBe(2);
+    await tick(LATE_MS);
+    tap();
+    await tick(300);
+    tap();
+    expect(asked()).toBe(1);
+    expect(notes()).toHaveValue('His notes');
+    expect(screen.getByLabelText('Contact role')).toHaveValue(role);
+    await tick(LATE_MS - 300);
+    tap();
+    expect(asked()).toBe(0);
   });
 
   it('so is "Keep mine" on a shop\'s field', async () => {
@@ -705,7 +743,7 @@ describe('opened on a sent-back update (what he sent, filled in)', () => {
     };
     fireEvent.click(submitBtn());
     await tick(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    await tapLate('Keep mine');
     await tick();
     expect(stored()).toMatchObject({ returnedId: 'e9', kept: { branches: { b1: ['dayOfVisit'] } } });
     visit.unmount();

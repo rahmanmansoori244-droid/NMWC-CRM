@@ -1372,21 +1372,21 @@ function ConflictList({
             <p className="text-sm [overflow-wrap:anywhere]">
               Now: {nowText(slot, conflicts[slot] ?? {}, channels)}
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button
-                type="button"
+            {/* New ones for each question that is left: answered, one goes, and the next moves up
+                under the finger. A second tap must not answer that one. */}
+            <div key={slots.length} className="mt-2 flex flex-wrap gap-2">
+              <LateButton
                 onClick={() => onChoose(slot, 'mine')}
-                className="min-h-11 rounded-md border border-amber-300 bg-white px-3 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+                className="min-h-11 rounded-md border border-amber-300 bg-white px-3 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
               >
                 Keep mine
-              </button>
-              <button
-                type="button"
+              </LateButton>
+              <LateButton
                 onClick={() => onChoose(slot, 'theirs')}
-                className="min-h-11 rounded-md border border-amber-300 bg-white px-3 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+                className="min-h-11 rounded-md border border-amber-300 bg-white px-3 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
               >
                 Use this value
-              </button>
+              </LateButton>
             </div>
           </li>
         ))}

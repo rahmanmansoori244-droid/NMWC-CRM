@@ -25,6 +25,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { CLOCK_AND_FRAMES, LATE_MS } from '../support/late-button';
 import { useEffect, useRef, useState } from 'react';
 
 type SlotProps = {
@@ -117,7 +118,7 @@ const refused = () =>
 const channels = [{ id: 'ch1', key: 'retail', label: 'Retail', subChannels: [{ id: 'sc1', key: 'grocery', label: 'Grocery' }] }];
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers(CLOCK_AND_FRAMES);
   vi.setSystemTime(NOW);
   sent = [];
   replies = [];
@@ -200,7 +201,7 @@ const saveDraft = () => fireEvent.click(screen.getByRole('button', { name: 'Save
 const chooseContinue = () => fireEvent.click(screen.getByRole('button', { name: /^Continue / }));
 /** A tap on a button that takes none in its first second (LateButton), once that is over. */
 const tapLate = async (name: string) => {
-  await tick(1_000);
+  await tick(LATE_MS);
   fireEvent.click(screen.getByRole('button', { name }));
 };
 /**
@@ -212,14 +213,14 @@ const tapsOn = async (ask: string, yes: string, kept: () => unknown) => {
   const before = kept();
   const tap = (name: string) => act(() => screen.getByRole('button', { name }).click());
   for (const name of [ask, yes]) {
-    for (let taps = 0; taps < 3; taps += 1) {
+    for (let taps = 0; taps < 4; taps += 1) {
       tap(name);
-      await tick(333);
+      await tick(250);
     }
     tap(name);
     expect(screen.getByRole('button', { name })).toBeDisabled();
     expect(kept()).toEqual(before);
-    await tick(1);
+    await tick(LATE_MS - 1_000);
     tap(name);
   }
 };
@@ -667,6 +668,8 @@ describe('4(b): after Save draft the form goes on keeping what is added', () => 
     // until what the phone kept is in it.
     expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
     expect(box('Notes')).toBeEnabled();
+    expect(box('Notes').closest('fieldset')).not.toHaveClass('form-opening');
+    expect(box('Notes').closest('fieldset')).not.toHaveAttribute('aria-busy');
     type('Notes', 'Typed while saving'); // arms the half-second write
     await act(async () => {
       reply(await saved('d7')());
@@ -701,6 +704,43 @@ describe('4(b): after Save draft the form goes on keeping what is added', () => 
     type('Primary phone *', '99887755');
     await tick();
     expect(stored(keyOf('d7'))).toMatchObject({ primaryPhone: '99887755' });
+  });
+
+  // Review of the repairs (2026-12-23). A box put back as the page opened on it was "nothing he
+  // added": no copy, no word. But the request held what he had typed before.
+  it.each([
+    ['the number, typed the short way', 'Primary phone *', '99887755', '91234567', { primaryPhone: '+96899887755' }],
+    ['the contact person', 'Contact person *', 'Salim', 'Said', { contactPerson: 'Salim' }],
+  ])('put back as it was after a save that got no answer but had arrived: %s comes back with him', async (_what, label, wrong, right, arrived) => {
+    const first = renderSaved();
+    type(label, wrong);
+    replies.push(noAnswer);
+    saveDraft();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
+    type(label, right);
+    await tick();
+    first.unmount();
+    expect(createKeys()).toEqual([keyOf('d7')]);
+
+    const { customer } = draftOnFile();
+    renderSaved(draftOnFile({ version: sent[0]!.body.submissionId as string, customer: { ...customer, ...arrived } }));
+    expect(box(label)).toHaveValue(right);
+    expect(within(restoredBanner()!).getByText('Restored what you added on this phone after your last Save draft.')).toBeTruthy();
+  });
+
+  it('…and where that save had not arrived, nothing differs: the copy goes without a word', async () => {
+    const first = renderSaved();
+    type('Contact person *', 'Salim');
+    replies.push(noAnswer);
+    saveDraft();
+    await settleUntil(() => screen.queryByRole('button', { name: 'Try again' }) !== null);
+    type('Contact person *', 'Said');
+    await tick();
+    first.unmount();
+    renderSaved();
+    expect(box('Contact person *')).toHaveValue('Said');
+    expect(restoredBanner()).toBeNull();
+    expect(createKeys()).toEqual([]);
   });
 
   it('a copy that holds nothing the saved draft does not is removed without a word', () => {
@@ -805,13 +845,34 @@ describe('the restored copy can be given up', () => {
     renderSaved(twoShops);
     const tap = () => act(() => screen.getByRole('button', { name: 'Remove branch 1' }).click());
     tap();
-    await tick(999);
+    // From the frame that shows it: a slow phone shows it long after React has drawn it.
+    await tick(1_000);
     tap();
     expect(shows('SIGNBOARD')).toEqual(['att-sign', 'empty']);
-    await tick(1);
+    await tick(LATE_MS - 1_000);
     tap();
     expect(shows('SIGNBOARD')).toEqual(['empty']);
     expect(box('Branch name *')).toHaveValue('Seeb');
+  });
+
+  // Shop 3 goes, the page moves, and "Remove branch 2" stands under the same finger.
+  it('a second tap on "Remove branch" does not take the next shop too', async () => {
+    const shop = draftOnFile().branches[0]!;
+    renderSaved(draftOnFile({ branches: ['Main', 'Seeb', 'By mistake'].map((branchName) => ({ ...shop, branchName })) }));
+    const names = () => screen.getAllByLabelText('Branch name *').map((e) => (e as HTMLInputElement).value);
+    await tick(LATE_MS);
+    const tap = (n: number) => act(() => screen.getByRole('button', { name: `Remove branch ${n}` }).click());
+    tap(3);
+    expect(names()).toEqual(['Main', 'Seeb']);
+    await tick(300);
+    tap(2);
+    await tick(600);
+    tap(2);
+    expect(names()).toEqual(['Main', 'Seeb']);
+    // Meant, it still goes.
+    await tick(LATE_MS - 900);
+    tap(2);
+    expect(names()).toEqual(['Main']);
   });
 
   it('the way out is off while a photo is going up or a send is on its way', async () => {
@@ -820,7 +881,7 @@ describe('the restored copy can be given up', () => {
     first.unmount();
     reopenNew();
     const out = () => screen.getByRole('button', { name: 'Start a blank form' });
-    await tick(1_000);
+    await tick(LATE_MS);
     expect(out()).toBeEnabled();
     act(() => slots('SHOP')[0]!.props.onBusyChange?.(true));
     expect(out()).toBeDisabled();
@@ -909,7 +970,7 @@ describe('4(e): never another salesman\'s copy, nor another request\'s', () => {
     expect(
       within(restoredBanner()!).getByText('Saved on this phone 2 days ago: “Shop A” — 1 shop, 1 GPS point, 1 photo.')
     ).toBeTruthy();
-    await tick(1_000);
+    await tick(LATE_MS);
     expect(within(restoredBanner()!).getByRole('button', { name: 'Start a blank form' })).toBeEnabled();
     // A reminder to check, not a success: amber, not green.
     expect(restoredBanner()!.className).toMatch(/amber/);
@@ -1565,7 +1626,7 @@ describe('H2: "Start a new customer" while a send of the old one is in doubt', (
 
     const release = later(receipt({ editId: 'd9', state: 'DRAFT', submittedAt: null, replayed: true }));
     renderNew();
-    await tick(1_000); // Past its first second: the check alone holds it.
+    await tick(LATE_MS); // Past its first second: the check alone holds it.
     expect(sent.at(-1)!.url).toBe(`/api/forms/customer-create?submissionId=${id}`);
     const start = screen.getByRole('button', { name: 'Start a new customer' }) as HTMLButtonElement;
     expect(start.disabled).toBe(true);

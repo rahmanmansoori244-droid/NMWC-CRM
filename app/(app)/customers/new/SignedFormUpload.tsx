@@ -353,9 +353,9 @@ export function SignedFormUpload({
       <div className="mt-3">
         <SubmitNoticeBox notice={notice} onRetry={send} busy={pending} />
       </div>
-      {/* Another one once the note is drawn: the note and the pages push it down, to where his finger is. */}
+      {/* Another one as the card opens: the note and the pages push it down, to where his finger is. */}
       <LateButton
-        key={restoredNote ?? 'none'}
+        key={hydrated ? 'open' : 'shut'}
         onClick={send}
         disabled={!canSend}
         className="mt-1 min-h-11 rounded-md bg-brand-600 px-5 text-base font-semibold text-white hover:bg-brand-700 disabled:bg-slate-300"

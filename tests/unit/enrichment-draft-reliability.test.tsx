@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { CLOCK_AND_FRAMES, LATE_MS } from '../support/late-button';
 import type { CustomerStatus, Role } from '@prisma/client';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }));
@@ -49,7 +50,7 @@ const answer = (body: unknown) => act(async () => { finish(body); });
 const changeNotes = (value: string) => fireEvent.change(notes(), { target: { value } });
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  vi.useFakeTimers(CLOCK_AND_FRAMES);
   vi.clearAllMocks();
   window.localStorage.clear();
   gps = [];
@@ -191,6 +192,8 @@ describe('OCT-02: the submitted snapshot stays fixed until its outcome', () => {
     await answer({ ok: false, code: 'STALE_FIELDS', message: 'Changed',
       fields: { 'customer.notes': 'Changed' }, current: { 'customer.notes': 'Server value' } });
     const mine = screen.getByRole('button', { name: 'Keep mine' });
+    await tick(LATE_MS); // Past its first second: the save alone locks it.
+    expect(mine).toBeEnabled();
     fireEvent.click(save());
     expect(mine).toBeDisabled();
     fireEvent.click(mine);

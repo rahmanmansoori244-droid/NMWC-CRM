@@ -50,6 +50,11 @@ vi.mock('@/components/nmwc/GpsCaptureButton', () => ({ GpsCaptureButton: () => <
 // A document load after a submit (lib/navigate.ts); jsdom cannot spy on location.replace.
 const nav = vi.hoisted(() => ({ hardReplace: vi.fn() }));
 vi.mock('@/lib/navigate', () => nav);
+// "Keep mine" and "Use this value" take no tap in their first second (LateButton; it has its own
+// tests in enrichment-phone-copy.test.tsx). Here they are plain: nothing here is about that second.
+vi.mock('@/app/(app)/customers/new/LateButton', () => ({
+  LateButton: (p: ComponentProps<'button'>) => <button type="button" {...p} />,
+}));
 
 import { BranchStatusActions } from '@/components/nmwc/BranchStatusActions';
 import { EnrichmentForm } from '@/app/(app)/customers/[id]/edit/EnrichmentForm';
