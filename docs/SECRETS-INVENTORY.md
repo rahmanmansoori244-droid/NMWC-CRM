@@ -29,6 +29,7 @@ These are the roots. Whoever holds them can reset every secret below.
 | cron-job.org | The keep-warm and SLA sweep schedules — **being retired**: Vercel runs both since the Pro plan (OPERATIONS.md §5d) | Owner | Not needed once retired. Retiring it properly — delete the jobs and the API key, then rotate `CRON_SECRET` — removes cron-job.org's copy of the secret. Vercel and GitHub Actions (`PROD_CRON_SECRET`) still hold it. |
 | The alert destination (`ALERT_WEBHOOK_URL`, once set) | Where failed-job and SLA alerts land | Not set yet | Point it at a channel two people read (OPERATIONS.md §5f). |
 | The notification sending mailbox (a Gmail account, `GMAIL_ADDRESS`; F1, 2026-10-05) | Every notification e-mail is sent from it, and its Sent folder keeps a copy of each one. Its app password (`GMAIL_APP_PASSWORD`) opens the whole mailbox, IMAP included. | Owner: it is the owner's own Gmail (his decision), with its 2-Step Verification device and its app passwords | Not on a personal Gmail without sharing the owner's login. Move the sender to a dedicated or company mailbox before the handover if anyone else is to hold it (OPERATIONS.md §5i). |
+| The NMWC sales dashboard (another NMWC system; Qareen's engine runs on it, 2026-12) | Every Qareen answer. Its administrators link a salesman to his CRM account and can read what he writes there. It holds the other copy of the signing key in §2, and its own key for its AI provider | **[OWNER]** — a system of its own, with its own accounts; nothing in this repository shows them | Ask the owner. Only the Qareen tab depends on it: the CRM runs without it |
 
 Check each provider's current plan page before acting on the "second person" column.
 Plans change, and this column was written from what the plans allowed in September 2026.
@@ -70,6 +71,9 @@ one complete list: OPERATIONS.md §3 used to be that list and had fallen behind.
 | `GMAIL_APP_PASSWORD` | S | That mailbox's app password (Google requires 2-Step Verification for one). Read only by `lib/email/config.ts`; never logged; `lib/sentry-scrub.ts` redacts its exact value | The whole mailbox: read its Sent folder (every notification e-mail), and send mail that staff trust from that address. Revoke it in the Google account and issue a new one (CREDENTIAL-ROTATION.md) | `GMAIL_ADDRESS` (same Google account) |
 | `EMAIL_REDIRECT_TO` | | **Preview/UAT only.** Every notification e-mail goes to this one test inbox instead, subject marked `[UAT]`. Without it a non-production deployment sends nothing, because UAT holds a copy of the real staff addresses. Set on production, it redirects there too (subject `[REDIRECTED]`) | — | — |
 | `EMAIL_LINK_ORIGIN` | | The https origin links in notification e-mails are built on. Unset: the production alias on production, the preview's own address on a preview. Named so it collides with neither the GitHub variable `APP_BASE_URL` nor `NMWC_APP_URL` | A wrong value sends staff to the wrong site from a trusted mailbox | The production domain |
+| `NMWC_ENGINE_URL` | | Qareen (2026-12): the https origin of the engine the CRM server asks for a salesman's day and chat. **Production only.** With any of these three missing there is no Qareen tab and no call. The value is written in no file of this repository (OPERATIONS.md §5o) | Names the server; nothing more on its own | — |
+| `NMWC_ENGINE_KEY_ID` | | The id of the key below: it says which key signed a call | — | The id of the same key on the engine's side |
+| `NMWC_ENGINE_KEY` | S | Signs every call to the engine. Used only where the call is signed (`lib/qareen/client.ts`); it leaves the server only as a signature; never logged | Anyone can ask the engine as any linked salesman: read his figures, what his customers owe, his notes and his chat, and write into both. Remove the key on the engine's side first, then rotate (CREDENTIAL-ROTATION.md) | The same key under the same id on the engine's side. **Never** the key of an AI provider |
 
 Set by the platform, never by hand: `NODE_ENV`, `NEXT_RUNTIME`, `VERCEL_ENV`, `VERCEL_URL`
 (a preview's own address; the e-mail links' default off production),
@@ -121,7 +125,7 @@ for the owner.
 ## 5. Rotation dependencies
 
 Rotating one value often means changing it in two or three places. The **Must match**
-column in §2 lists them. Two are easy to forget:
+column in §2 lists them. These are easy to forget:
 
 - **`CRON_SECRET`**: Vercel, then GitHub `PROD_CRON_SECRET`. Vercel's own cron picks
   the new value up at the next deploy. While cron-job.org is still in use, also run the
@@ -135,3 +139,7 @@ column in §2 lists them. Two are easy to forget:
   when an instance starts), check that the next e-mail drain run reports no `authErrors`,
   then revoke the old app password. Changing the Google account's own password revokes
   every app password at once, so do this step straight after it. CREDENTIAL-ROTATION.md.
+- **`NMWC_ENGINE_KEY`** with **`NMWC_ENGINE_KEY_ID`**: the engine takes the new key first and
+  accepts both for a while; then both values change in Vercel (Production) in one visit,
+  **redeploy**; the old key is removed on the engine's side last. The other way round, every
+  Qareen call fails until the second half is done. CREDENTIAL-ROTATION.md.

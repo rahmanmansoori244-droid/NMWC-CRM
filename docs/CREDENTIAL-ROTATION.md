@@ -199,6 +199,58 @@ never logs it, and `lib/sentry-scrub.ts` redacts its exact value from error repo
 
 ---
 
+## The Qareen key (`NMWC_ENGINE_KEY`, 2026-12)
+
+`NMWC_ENGINE_KEY` signs every call the CRM server makes to Qareen's engine, on another
+NMWC system (docs/OPERATIONS.md §5o). That system holds the same key under the same id
+(`NMWC_ENGINE_KEY_ID`). Whoever holds it can ask the engine as any linked salesman: his
+figures, what his customers owe, his notes and his chat. Rotate it when it may have been
+seen, and when someone who held it leaves.
+
+The engine accepts two keys at a time, so nothing stops while you change it, as long as
+the engine goes first.
+
+1. Make the new key and give it a new id, both in this form:
+   - the key: 32 random bytes as base64url without padding, which is 43 letters, digits, `-`
+     and `_`. It may be longer; it may hold nothing else;
+   - the id: 3 to 32 small letters, digits and `-`.
+
+   The engine takes two keys at most. A third one, or a key or an id of any other form,
+   switches the connection off for every call, the old key's too. The recipe for the other
+   secrets in `.env.example` (`openssl rand -base64 32`) does not fit: its result ends in
+   `=`. This command makes a right one, in PowerShell or any other shell with Node, and prints
+   nothing else. Run it yourself and close the window afterwards: what it shows is the key.
+
+   ```
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+   Put both in the password manager before you paste them anywhere.
+2. The engine's side: its administrator makes sure that only one key is there, adds the new
+   one beside it, and deploys that system again. Both keys work from then on.
+3. Vercel → Settings → Environment Variables → **Production**: change `NMWC_ENGINE_KEY`
+   and `NMWC_ENGINE_KEY_ID` in the same visit, the key as a **Secret** (Vercel called this
+   Sensitive before). Never Preview, never Development.
+4. **Redeploy** production: a running deployment keeps the values it was built with.
+5. Prove it: `npm run smoke`. Then look under Vercel → Deployments: the production
+   deployment that serves must be younger than step 3, because a deployment keeps the
+   settings it was built with, and the engine still takes the old key. Then open Qareen as a
+   salesman. Any answer except "cannot be reached" now means that the new key is taken; "not
+   set up for you yet" is an answer too. The `qareen.call` lines in Vercel → Logs must show
+   200, not 401.
+6. The engine's administrator checks that no call still comes with the old key, and only
+   then removes it and deploys that system again.
+
+**If the key has leaked**, turn the order round: the administrator removes it first and
+deploys that system again. Qareen then says "cannot be reached" until steps 1 to 4 are done
+with a new one; nothing else in the CRM stops. If the new key is ready by then, it can take the
+old one's place in the same deployment.
+
+Never paste the value into a ticket, a chat, a screenshot or a command line. It is not the
+key of an AI provider: such a key is never set in Vercel.
+
+---
+
 ## What this does **not** rotate
 
 Say these out loud to yourself, because a rotation that quietly leaves something

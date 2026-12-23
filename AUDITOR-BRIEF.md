@@ -37,6 +37,7 @@
 | Errors | Sentry with a scrubber on every runtime (`lib/sentry-scrub.ts`): request bodies are never recorded on the server (`lib/sentry-server-integrations.ts`) and are dropped on every runtime; console breadcrumbs lose their raw arguments; every context, extra, span and breadcrumb field is scrubbed to any depth (recheck N07 and its review); the values of the on-screen labels (`aria-label`, `title`, `alt`) the browser SDK copies into click selectors are removed, every runtime passes `scrubSpan` to `beforeSendSpan`, the browser scrubs a breadcrumb as it is recorded (`beforeBreadcrumb`) and runs without the INP web-vital span, whose name could reach the envelope header before any hook ran (post-merge review 2026-09-29). No `withSentryConfig`, so no source-map upload | `sentry.*.config.ts`, `instrumentation*.ts` |
 | Excel | exceljs 4.4 (import parsing; streaming writer for exports) | `lib/excel.ts` |
 | E-mail | nodemailer 10 over SMTP to Gmail (`smtp.gmail.com:465`), from the owner's Gmail mailbox (his decision); notification digests only, sent by one cron; off until `NOTIFY_EMAIL_ENABLED=on`. `package.json` overrides next-auth's optional nodemailer peer range (^7 / ^8), whose versions carry high advisories fixed in 10.0.6+; next-auth's e-mail provider is not used | `lib/email/`, `app/api/cron/email-drain/route.ts` |
+| Companion | Qareen (2026-12): the CRM server asks an engine on another NMWC system over https, each call signed (HMAC-SHA256). No new dependency, no call from the browser, no CSP change. Absent unless all three `NMWC_ENGINE_*` variables are set | `lib/qareen/`, `services/qareen-actions.ts` |
 
 **Environments.**
 - **Production:** Neon endpoint `ep-sweet-haze…`; Vercel Production.
@@ -58,8 +59,9 @@ components/insights/ the dashboard's server-rendered charts and Oman map (F2; no
 lib/                 domain + infrastructure (access, permissions, auth, audit, csp, rate-limit,
                      approval-chains, working-hours, submission*, keyset, excel, temix, …;
                      insights/ = the dashboard's scope, period, SQL, owner-decision policy,
-                     kill switch and time limits)
-services/*.ts        24 'use server' modules exporting 67 async functions (server actions);
+                     kill switch and time limits;
+                     qareen/ = the signed calls to Qareen's engine and who asks, §6)
+services/*.ts        25 'use server' modules exporting 72 async functions (server actions);
                      a few lack the Action suffix (buildCustomerExport, findDuplicateCandidates,
                      listSavedViewsForCurrentUser)
 prisma/              schema.prisma, 44 migrations, seeds, ad-hoc test scripts (§2)
@@ -190,6 +192,17 @@ The two export download routes bound their repeated query filters after authenti
 
 **Load verification:** `scripts/ops/verify-load.ts` requires exact live-branch and visit-day counts from `load-manifest.json`, or the operator's `--expected-branches N` / `--expected-visit-days N` overrides. Derive expectations from the manifest adjusted by recorded approved changes (cleanup ledger rows, journey-plan fills), reconciling its underlying master with the pre-load baseline: include retained branches outside that master and their expected visit days, counting matched branches only once, including retained days. The quarantine visit-day fill restores days already counted by `branchesWithVisitDay`, so the expectation does not change. Only an approved no-day → day change whose day is not already counted in the expectation adds 1. See GO-LIVE-RUNBOOK §6a. Both flags allow verification without reading a manifest. A partial load fails (exit 1) and still reports both comparisons; absent or invalid expectations refuse verification (exit 2). Never copy observed counts merely to make the check pass; keep the reconciliation and totals private. Approver coverage (OCT-06) uses the application's supervisor-step rule: an active, non-demo assigned Supervisor or an active, non-demo Manager whose managed regions cover the salesman's route; the regional Manager need not be the assigned supervisor. Inactive or wrong-role assignments cannot make this check pass.
 
+### Qareen, the salesman's companion (2026-12)
+
+- **What it is.** Pages for the SALESMAN role, drawn from the answers of an engine on another NMWC system, the sales dashboard (the pages are part 2). The CRM works out no figure, writes no sentence about his sales and keeps none of the answers. While any of the three `NMWC_ENGINE_*` variables is unset there is no call, and there never is one from a Vercel deployment that is not production (`lib/qareen/config.ts`).
+- **Who is asking.** `lib/qareen/identity.ts` takes the user from `requireActor()` and reads him again from the database: an active SALESMAN whose password is his own, nobody else. The identity is `User.id`. His sign-in name goes along for display only, because a route hand-over gives the leaver's name to the joiner (`lib/account-edit.ts`): a link by name would open one man's page to another.
+- **The call.** `lib/qareen/client.ts` runs on the server only. It signs every call, follows no redirect, gives up after a few seconds and never tries again by itself. No answer, an answer that is too big, or a page whose needed fields do not fit (`lib/qareen/schema.ts`) is one state, "cannot be reached"; the reason goes to the log as a code with the engine's reference. An item or a side text that does not fit is left out, the rest is drawn, and the log says `left_out`. A page that calls itself today's but is of an earlier day is not drawn. "Not linked", "not ready" and "limit reached" are proper answers, not failures.
+- **It cannot slow the rest.** Only Qareen's own pages and actions call the engine, never the layout (`tests/unit/qareen-guard.test.ts`).
+- **Colleagues' figures.** The engine sends raw figures beside the finished sentences. They stop at the server but for one thing, the percentages of his class list, as bare numbers for its bars.
+- **Error reports.** Words cannot be recognised, so `lib/sentry-scrub.ts` removes them by where they stand: an error of a Qareen page, route or action keeps its type, stack, route and Reference and loses every text. It is known by the page he is on when it is reported, or by an action's name; an error of that page that is reported after he has gone on to another is not known as Qareen's. What the browser notes while he is on such a page loses its words as it is recorded, because it can leave with a later page's error. A call to the engine is known by the engine's path: only its path, method and status stay.
+- **What leaves and what stays:** RECORDS-OF-PROCESSING A8, DATA-RESIDENCY-REGISTER P10 and P11. No audit row is written for a question or a note.
+- **Not verifiable from the repo:** whether the variables are set, which accounts are linked, what the engine keeps and for how long.
+
 ## 7. Data layer
 
 - **43 models** (the seven dated-history tables, `EditRevision`, `ExportJob`, `JobRunDay`, `AuthEvent`, and since the watch-and-prove branch `PurgeSummary`, `SealRecord` and `IntegrityCheckResult` among them) plus the join table `_ManagerRegions`; 622 stored columns (the 43 models), each classified for personal data in `lib/compliance/pii-classification.ts` (a test fails on any unclassified or orphaned column; `docs/compliance/PII-INVENTORY.md` is generated by `scripts/compliance/build-pii-inventory.ts`). `isWrongRoute` and `newRouteId` are unused by any code; `ExportJob` is the record of every export since the lossless paths (below).
@@ -245,6 +258,7 @@ The two export download routes bound their repeated query filters after authenti
 | photo presign | 120/hour | Postgres |
 | `print:<userId>` — recording a print (part C) | 120/hour | Postgres; fails open to memory |
 | photo serve (`photos/[id]`) | 60 burst, 1/s | per-instance memory only |
+| `qareen:<userId>` — a salesman's calls to Qareen's engine (2026-12) | 120 burst, 2/s | per-instance memory only; over it nothing is sent and he reads "cannot be reached". All salesmen share one allowance at the engine |
 | imports, Temix batches | capacity 3 | Postgres |
 | **No limit:** the three exports; approve, reject and bulk actions (up to 50 per call); close/reactivation requests; password reset and the rest of user admin; `GET /api/forms/customer-create`; `perf-probe`; `/api/health` (one DB round trip per anonymous call) | | |
 
@@ -265,6 +279,7 @@ Names only (`.env.example`); **production values are not verifiable from the rep
 | `INSIGHTS_DASHBOARD_DISABLED` | exactly `'true'` switches `/dashboard` to a notice with links, running no dashboard query (`lib/insights/rollout.ts`); needs a redeploy |
 | `ALERT_WEBHOOK_URL` | operations alerts (inert when unset or not https) |
 | `NOTIFY_EMAIL_ENABLED`, `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD`, `EMAIL_REDIRECT_TO`, `EMAIL_LINK_ORIGIN` | notification e-mail (F1): sends only when the switch is exactly `on`; Gmail SMTP from that mailbox (the app password is a secret, redacted from Sentry by exact value); off production only with a redirect inbox; link origin defaults to the production alias (preview: its own `VERCEL_URL`). All read in `lib/email/config.ts` only |
+| `NMWC_ENGINE_URL`, `NMWC_ENGINE_KEY_ID`, `NMWC_ENGINE_KEY` | Qareen: with all three set the server may call the engine; with any missing, or on a deployment that is not production, it never does. The key is a secret. Read in `lib/qareen/config.ts` and `client.ts` only |
 | `SALESMAN_SUBMIT_GATE` | `FULL` tightens the salesman submit gate (not in `.env.example`) |
 | `WORK_*`, `SLA_*_MIN` | override the workweek (D1) and the SLA budgets; budgets are frozen onto requests at submit, with the working calendar since gap 37 (each change is a dated entry in the private operations log, OPERATIONS §3). `SLA_SALES_DIRECTOR_MIN` and `SLA_SIGNED_FORM_MIN` since owner decisions 2026-10-11 |
 | `PROMOTE_SLICE_BUDGET_MS`, `BULK_BUDGET_MS` | import-promote and bulk-action time slices (not in `.env.example`) |
@@ -350,6 +365,8 @@ Do not report these as defects without new evidence; you may of course challenge
 | Bulk-loaded customers skipped the approval chain | owner | runbook §3 |
 | Insights dashboard (F2) definitions: "new customers" = new-customer requests finalized (imports shown apart); "updated" = approved UPDATE requests on the customer plus direct writes as their own series (closures, reactivations and renewed credit papers apart, never `updatedAt`); renewed-paper requests are a kind of their own among the requests (2026-12-19); attribution by the **current** route and region; route-level only; a Manager never sees a company figure; a Manager's Pending count is the Supervisor step (new-customer requests and salesmen's renewed papers in, reactivations shown apart); Oman days with Monday weeks; a self-drawn map of binned cells | **OPEN owner question, not a recorded decision** — the defaults are built so the page works and kept in one module; ask the owner (AGENTS.md rule 9 does not apply to this row) | `lib/insights/policy.ts`; listed as open in `docs/handover/04-PENDING-WORK.md` A6 |
 | Credential rotation to be done **last**, after the functional work | owner | only outside the repo; `docs/CREDENTIAL-ROTATION.md` says "the next thing" and the runbook said "before load day" |
+| Qareen says "cannot be reached" for every technical failure, on the screen without a reason, and nothing else reacts: no alert, no health warning | engineering | `lib/qareen/client.ts`, OPERATIONS.md §5o |
+| In Qareen the salesmen of a class see each other's name, place and percentage of their own target, while the insights dashboard shows no person's figures (`lib/insights/policy.ts` `ROUTE_LEVEL_ONLY`) | owner (2026-12-22) | `docs/HANDOVER.md` §4 |
 
 ## 13. How the team verifies changes — and what the tests exercise
 
@@ -482,6 +499,7 @@ The `RUN_*` flag of each suite is in its `describe.skipIf`; the CI set is in `ci
 - **Direct write** — a Manager's/Steward's edit applied without approval.
 - **Refresh lane** — the import path that updates Temix-owned fields on an existing customer whose Temix code matches.
 - **EXACT_TRIPLE** — duplicate key: legal name by `nameKey` (case-folded, whitespace collapsed) + normalized phone + any shared live-branch region.
+- **Qareen** — the salesman's companion (§6). **The engine** — the part of the NMWC sales dashboard that answers it. **BI** — the NMWC team that runs that dashboard.
 - **Item N** — an entry in the 2026-09-24 re-benchmark list (Appendix A); comments also cite some as "Gap #N"/"GAP-0N" — do not confuse with the May audit's GAP-NN.
 
 ---

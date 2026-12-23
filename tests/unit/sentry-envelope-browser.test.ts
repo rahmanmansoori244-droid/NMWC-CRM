@@ -76,6 +76,9 @@ afterAll(async () => {
 
 describe('an error in the browser after a search', () => {
   it('reaches the transport with no search term in its URL, its Referer, its breadcrumbs or its contexts', async () => {
+    // In any order of the cases: nothing of another one is counted here.
+    envelopes.length = 0;
+    Sentry.getIsolationScope().clearBreadcrumbs();
     // A client-side navigation after init, so the history instrumentation records it.
     window.history.pushState({}, '', `/customers?q=${PLANTED.navigation}&status=ACTIVE`);
     Sentry.setContext('lastSearch', { href: `/customers?q=${PLANTED.context}` });
@@ -219,5 +222,35 @@ describe('a span sent on its own, as the INP web vital is', () => {
     // off (enableInp: false) instead of relying on the hook. If this assertion ever
     // fails, the SDK has changed and that decision can be looked at again.
     expect((JSON.parse(header!) as { trace?: { transaction?: string } }).trace?.transaction).toBe(name);
+  });
+});
+
+/**
+ * Qareen (2026-12): a salesman's words are ordinary words, which nothing recognises. A line
+ * printed on Qareen's page waits in the browser's memory and leaves with the next error, which
+ * can be on any other page. So it loses its words when it is recorded.
+ */
+describe('a line printed on a page of Qareen, and an error on another page later', () => {
+  it('leaves without what the line said', async () => {
+    envelopes.length = 0;
+    const words = ['ZQX', 'QAREENWORDS'].join('');
+    window.history.pushState({}, '', '/qareen/chat');
+    console.error(`could not read "${words}"`);
+    window.history.pushState({}, '', '/customers');
+    console.error('printed on the customers page');
+    Sentry.captureException(new Error('client render failed'));
+    await Sentry.flush(3000);
+
+    const errorEvents = payloads().filter((p) => p.exception) as Array<{
+      transaction?: string;
+      request?: { url?: string };
+      breadcrumbs?: Array<{ category?: string; message?: string }>;
+    }>;
+    expect(errorEvents).toHaveLength(1);
+    expect(envelopes.join('\n')).not.toContain(words);
+    // Not vacuous: it is the customers page's event, and it carries both lines, the second whole.
+    expect(errorEvents[0]!.request?.url).toMatch(/\/customers$/);
+    const printed = (errorEvents[0]!.breadcrumbs ?? []).filter((c) => c.category === 'console').slice(-2);
+    expect(printed.map((c) => c.message)).toEqual([undefined, 'printed on the customers page']);
   });
 });

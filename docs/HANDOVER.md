@@ -111,6 +111,7 @@ the title **`[needs Claude]`**. Batch these PRs for Claude's review.
 | Database schema and migrations | `prisma/` |
 | Sign-in, sessions and users | `lib/session.ts`, `lib/auth.ts`, `auth.config.ts`, `app/actions/auth.ts`, `services/password.ts`, `lib/login-throttle.ts`, `middleware.ts`, `lib/csp.ts`, `lib/demo-accounts.ts`, `lib/auth-handlers.ts`, `lib/password-policy.ts`, `lib/rate-limit.ts`, `app/api/auth/**`, `services/users.ts` |
 | Privacy and exports | `lib/scrub.ts`, `lib/sentry-scrub.ts`, `sentry.*.config.ts`, `instrumentation*.ts`, `lib/sentry-*.ts`, `lib/logger.ts`, `services/exports.ts`, `services/customer-export.ts`, `app/api/exports/**`, `lib/export-scope.ts` |
+| Qareen: another system's service and its signing key | `lib/qareen/**`, `services/qareen-actions.ts`, `app/(app)/qareen/**`, `app/api/qareen/**`, `components/qareen/**` |
 | Forms, submissions, offline and drafts | `lib/enrichment-draft.ts`, `lib/enrichment-patch.ts`, `app/(app)/customers/[id]/edit/EnrichmentForm.tsx`, `app/(app)/customers/new/CreateCustomerForm.tsx`, `app/api/forms/**`, `lib/fetch-route.ts`, `lib/submission*.ts`, `lib/submit-client.ts`, `lib/navigate.ts`, `lib/page-load.ts`, `lib/going-up.ts`, `lib/leave-guard.ts`, `lib/saved-since-load.ts`, `lib/device-drafts.ts`, `lib/create-*.ts` |
 | Photos, storage and scheduled jobs | `services/photos.ts`, `app/api/photos/**`, `lib/r2.ts`, `app/api/cron/**`, `lib/cron-auth.ts`, `lib/photo-*.ts` |
 | Audit and database access | `lib/audit.ts`, `lib/db.ts` |
@@ -303,6 +304,27 @@ back; PDF files.
   merge, no credential rotation, and no other agent. The 2026-09-30
   working agreement (§2) gives Codex **no production access, including reads**; production
   work is written up for the owner to have Claude run.
+
+**Qareen, the salesman's companion (2026-12-19 and 2026-12-22; part 1 on `claude/qareen-engine`, part 2 on `claude/qareen-screens`)**
+- **What it is.** Two screens in the CRM for salesmen. What they show comes from an engine on
+  the NMWC sales dashboard: the CRM asks for it, draws it, and works out no figure of its own.
+  The two systems stay separate.
+- **Sign-in.** One sign-in, the CRM's. The dashboard knows a salesman by his CRM account id,
+  never by his sign-in name, so a hand-over of a route never shows one man another's page. The
+  dashboard's administrator links the accounts.
+- **Where.** The first tab for a salesman. The CRM still opens on **Today**.
+- **Language.** He can switch Qareen's screens between English and Arabic; no other screen of
+  the CRM has Arabic. This narrows the answer of May 2026, "English only" (`docs/BUILD-REPORT.md`).
+- **Never old figures as today's.** Until the day's page is made, he is told that it is not.
+- **The chat.** He sees his last 30 days, and a changed link starts empty. The notice on the
+  screen stands word for word as the owner approved it.
+- **His class.** He sees the salesmen of his class by name, with their place and the percentage
+  of their own target, never what they sold or were to sell. For Qareen only: the insights
+  dashboard goes on showing no person's figures (04-PENDING A6).
+- **Advice, never an order.** Tips, extra visits and suggested orders name no price, discount
+  or free goods, and nothing can be sent or approved from them.
+- **For salesmen only.** Managers and every other role see nothing of it in the CRM.
+- **Production only.** Its three settings are never set for test builds (OPERATIONS §5o).
 
 **Kept unchanged without asking the owner** (defaults, not decisions — changing any of them
 is a product rule, so ask): the visit day cannot be cleared once set; a salesman's own

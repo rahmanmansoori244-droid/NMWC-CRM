@@ -20,11 +20,14 @@
  *
  * The browser half is tests/unit/sentry-envelope-browser.test.ts (jsdom).
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as Sentry from '@sentry/nextjs';
 import { SpanKind, trace } from '@opentelemetry/api';
+import { logger } from '@/lib/logger';
+import { askQareen, getQareenDay, pollQareenTurn } from '@/lib/qareen/client';
+import type { QareenActor } from '@/lib/qareen/identity';
 import { scrubEvent, scrubSpan } from '@/lib/sentry-scrub';
 import { serverIntegrations } from '@/lib/sentry-server-integrations';
 
@@ -373,5 +376,153 @@ describe('console breadcrumbs, breadcrumb data, span data and extras', () => {
     expect(crumbs.find((b) => b.category === 'app.search')?.data).toEqual({ last: { href: '/customers?q=[redacted]' } });
     expect(error.extra).toEqual({ lastSearch: { href: '/customers?q=[redacted]' } });
     expect(tx.spans?.find((s) => s.description === 'lookup')?.data?.['app.paths']).toEqual(['/customers?q=[redacted]']);
+  });
+});
+
+/**
+ * Qareen (2026-12): the words of a salesman, and who he is, go to another NMWC system and back.
+ * Here the REAL client (lib/qareen/client.ts) makes real, signed calls to a local server while
+ * the real SDK watches: it records every call as a breadcrumb and as a span, with the address in
+ * half a dozen fields. The whole envelope is searched, as above.
+ */
+describe('Qareen, with the real client', () => {
+  // Built at run time: the SDK sends a few source lines around a stack frame, and a word or an
+  // address written out here would be found in them.
+  const word = (w: string) => ['ZQX', w].join('');
+  const HERE = [127, 0, 0, 1].join('.');
+  const W = {
+    question: word('ASKEDWORDS'),
+    answer: word('ANSWEREDWORDS'),
+    person: word('PERSONSNAME'),
+    signIn: word('SIGNINNAME'),
+    keyId: word('THEKEYSNAME'),
+    key: word('THEKEYITSELF').padEnd(43, 'K'),
+  };
+  const ACTOR: QareenActor = {
+    v: 1,
+    id: 'cqareenfixture0000000001',
+    username: W.signIn,
+    role: 'SALESMAN',
+    routeCode: null,
+    fullName: W.person,
+    isTest: true,
+  };
+  const header = Buffer.from(JSON.stringify(ACTOR), 'utf8').toString('base64url');
+  const found = (more: string[] = []) => {
+    const all = envelopes.join('\n');
+    return [...Object.values(W), header, ...more].filter((v) => all.includes(v));
+  };
+  type Crumb = { category?: string; message?: string; data?: Record<string, unknown> };
+  type Reported = {
+    exception?: { values: Array<Record<string, unknown>> };
+    breadcrumbs?: Crumb[];
+    contexts?: Record<string, unknown>;
+    transaction?: string;
+  };
+  type Trace = { spans: Array<{ op?: string; description?: string; data?: Record<string, unknown> }> };
+
+  it.each([
+    ['on another page, where only the call itself is ours to clean', 'GET /customers'],
+    ['on its own page', 'POST /(app)/qareen/chat/page'],
+  ])('a call leaves its path, method and status, and nothing else (%s)', async (_name, transaction) => {
+    vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const received: Array<{ headers: http.IncomingHttpHeaders; body: string }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        received.push({ headers: req.headers, body: Buffer.concat(chunks).toString('utf8') });
+        const turn = { day: '2031-03-04', turn: 3, question: W.question, state: 'answered', answer: W.answer };
+        if (req.url!.includes('/me/day')) res.writeHead(401).end(JSON.stringify({ error: { code: W.answer } }));
+        else if (req.method === 'POST') res.writeHead(202).end(JSON.stringify({ api: 'qareen.v1', outcome: 'started', ...turn }));
+        else res.writeHead(200).end(JSON.stringify({ api: 'qareen.v1', ...turn }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, HERE, resolve));
+    const { port } = server.address() as AddressInfo;
+    vi.stubEnv('NMWC_ENGINE_URL', `http://${HERE}:${port}`);
+    vi.stubEnv('NMWC_ENGINE_KEY_ID', W.keyId);
+    vi.stubEnv('NMWC_ENGINE_KEY', W.key);
+    vi.stubEnv('VERCEL_ENV', '');
+    try {
+      await Sentry.withIsolationScope((scope) => {
+        scope.clearBreadcrumbs(); // the tests above made calls of their own
+        return Sentry.startSpan({ name: transaction, op: 'http.server' }, async () => {
+          const requestId = '11111111-1111-4111-8111-111111111111';
+          const asked = await askQareen(ACTOR, { requestId, text: W.question, lang: 'en' });
+          expect(asked).toMatchObject({ state: 'answered', body: { outcome: 'started' } });
+          const polled = await pollQareenTurn(ACTOR, { day: '2031-03-04', turn: 3 });
+          expect(polled).toMatchObject({ state: 'answered', body: { answer: W.answer } });
+          expect(await getQareenDay(ACTOR, 'en')).toEqual({ state: 'unreachable' });
+          server.closeAllConnections();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+          // Nobody listens any more: the error of a refused connection names the address.
+          expect(await getQareenDay(ACTOR, 'en')).toEqual({ state: 'unreachable' });
+          Sentry.captureException(new Error('something else failed'));
+        });
+      });
+      await Sentry.flush(3000);
+    } finally {
+      server.close();
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
+
+    // Not vacuous: all of it did go over the wire, signed as this salesman.
+    expect(received).toHaveLength(3);
+    expect(received[0]!.body).toContain(W.question);
+    expect(received[0]!.headers['x-qareen-actor']).toBe(header);
+    const signatures = received.map((r) => String(r.headers['x-qareen-signature']));
+    expect(signatures[0]).toMatch(/^v1=[0-9a-f]{64}$/);
+
+    expect(found([...signatures, HERE, `:${port}`])).toEqual([]);
+    expect(envelopes.join('\n')).not.toMatch(/x-qareen-|"(?:http|url)\.query"|"server\.|peer/i);
+
+    const calls = [
+      ['POST', '/api/v1/qareen/me/chat', 202],
+      ['GET', '/api/v1/qareen/me/chat/turns/3', 200],
+      ['GET', '/api/v1/qareen/me/day', 401],
+    ];
+    const error = items().find((i) => 'exception' in i) as Reported;
+    const crumbs = (error.breadcrumbs ?? []).filter((b) => b.category === 'http');
+    expect(crumbs.map((b) => b.data)).toEqual(
+      calls.map(([method, path, status]) => ({ url: `[engine]${path}`, 'http.method': method, status_code: status }))
+    );
+    const trace = items().find((i) => i.type === 'transaction') as unknown as Trace;
+    const spans = trace.spans.filter((x) => x.op === 'http.client');
+    expect(spans.map((x) => x.description)).toEqual(
+      [...calls, ['GET', '/api/v1/qareen/me/day']].map(([method, path]) => `${method} [engine]${path}`)
+    );
+    expect(spans[0]!.data).toMatchObject({ 'http.request.method': 'POST', 'http.response.status_code': 202 });
+  });
+
+  it('an error that quotes his words, reported by Next from a page of Qareen, keeps its place and loses the words', async () => {
+    await Sentry.withIsolationScope(async (scope) => {
+      scope.clearBreadcrumbs();
+      const quoted = new Error([W.question, W.answer, W.person, header].join(' '));
+      // As Next does with an error nobody caught: printed first, then reported.
+      console.error(' ⨯', quoted);
+      Sentry.captureRequestError(
+        quoted,
+        { path: '/qareen/chat?_rsc=1x2y', method: 'POST', headers: { 'x-qareen-actor': header, 'user-agent': 'envelope-test' } },
+        { routerKind: 'App Router', routePath: '/(app)/qareen/chat/page', routeType: 'action' }
+      );
+      await Sentry.flush(3000);
+    });
+
+    const events = items().filter((i) => 'exception' in i) as Reported[];
+    expect(events).toHaveLength(1);
+    expect(found()).toEqual([]);
+    const [event] = events;
+    expect(event!.exception!.values[0]).toMatchObject({ type: 'Error', value: '[qareen]' });
+    expect(event!.exception!.values[0]!.stacktrace).toBeDefined();
+    expect(event!.contexts?.nextjs).toMatchObject({ router_path: '/(app)/qareen/chat/page', route_type: 'action' });
+    expect(event!.transaction).toBe('POST /(app)/qareen/chat/page');
+    // The printed line was recorded too: that it was there stays, what it said does not.
+    const printed = (event!.breadcrumbs ?? []).filter((b) => b.category === 'console');
+    expect(printed.length).toBeGreaterThan(0);
+    for (const b of printed) expect(b.message).toBeUndefined();
   });
 });

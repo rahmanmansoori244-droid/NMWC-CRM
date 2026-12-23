@@ -14,6 +14,8 @@ Read with [`RECORDS-OF-PROCESSING.md`](RECORDS-OF-PROCESSING.md) (what we do), [
 
 **Since 2026-10-05 (F1).** Notification e-mail adds a destination when it is switched on (`NOTIFY_EMAIL_ENABLED=on`; off until the owner does): messages are sent through the owner's consumer Gmail account (DATA-RESIDENCY-REGISTER.md P9) to each approver's own mailbox. By design a message carries no customer data — counts, the kind of each request and links — so what crosses is employee data: the recipient's work e-mail address, and the fact and time that he was told of a number of requests.
 
+**Since December 2026 (Qareen), once the owner switches it on.** The CRM server sends a salesman's identity and his chat words to another NMWC system (DATA-RESIDENCY-REGISTER.md P10), which passes his questions and the figures needed to answer them to its AI provider (P11). What crosses is employee data, and whatever he writes about a customer.
+
 **Needed from counsel.** Whether the law applies; if so, what mechanism legitimises the transfer to each destination; and whether any category here (employee monitoring data, credit information, identity documents) attracts a stricter rule. For the e-mail: whether the content rule (no customer data) is sufficient, and whether a consumer mailbox may be the sending processor at all (Q6).
 
 **What turns on the answer.** If in-country or in-region processing is required, remediation is a full database and object-store migration. It is materially cheaper before the go-live data load than after — see "Timing" below.
@@ -29,6 +31,8 @@ Read with [`RECORDS-OF-PROCESSING.md`](RECORDS-OF-PROCESSING.md) (what we do), [
 ## Q3 — What must employees and customers have been told?
 
 **Facts.** The system records, per employee: every action with a timestamp, and — for anything done through the application — the source IP and browser string with it (the exception is a handful of maintenance scripts an operator runs directly against the database, where there is no request to read either from; see §A6 of `RECORDS-OF-PROCESSING.md`); the device GPS at each photograph; and whether each approval deadline was met, with an escalation counter. That is workforce monitoring, whatever it is called internally. Per customer: identity, location to six decimals, contact person and commercial terms, plus photographs of the premises. Bystanders appear in shopfront photographs, were not informed, and cannot be located or removed on request because the images are not indexed by the people in them.
+
+**Qareen (2026-12)** adds two things: his chat is kept and read by NMWC's BI team, and his name, place and percentage of his own target are shown to the salesmen of his class. The chat screen (part 2) tells him the first. **Needed from counsel:** whether that notice is enough, and what it must name.
 
 **Needed from counsel.** Notice and, if applicable, consent requirements for each population, including the bystanders.
 
@@ -49,6 +53,8 @@ This is the hardest question in the system and it was created deliberately.
 
 **Notification e-mail (F1, 2026-10-05).** A sent notification e-mail cannot be erased by the system: a copy stays in the sending Gmail account's Sent folder and one in the recipient's mailbox (DATA-RETENTION-SCHEDULE.md gap 8). Neither copy names a customer — the message is built from the notification's kind and the request's id, never its title or body — so a customer's erasure request does not reach them; an employee's might (his address, and that he was e-mailed).
 
+**Qareen (P10).** The CRM holds no copy of a salesman's words, so there is nothing here to erase; a request has to be answered on the sales dashboard and by its AI provider.
+
 **Needed from counsel.** Whether the ledger may be retained despite an erasure request and on what footing; whether pseudonymising the live record while retaining the ledger is an acceptable response; and if the ledger must be edited, what record of that edit is required — noting that by construction it cannot be recorded inside the ledger itself.
 
 **Deliberately not built yet.** An erasure script would encode the answers to all of the above — which fields to blank, which rows to leave, what tombstone values to write. Writing it before counsel rules would make an engineering guess into the company's de-facto policy the first time it ran. The mechanics are documented; the tool waits for the ruling.
@@ -64,6 +70,8 @@ This is the hardest question in the system and it was created deliberately.
 **Facts.** Every vendor account appears to be held by an individual rather than by NMWC SAOG. A processor relationship the controller is not a party to is not a processor relationship.
 
 **Since 2026-10-05 (F1), the worst case of this question.** Notification e-mail is sent from the owner's **own consumer Gmail account** (his decision): there is no processor agreement with Google for it, the account is a person's and not the company's, and its app password — which opens the whole mailbox — is held by that one person. It sends nothing until the owner sets `NOTIFY_EMAIL_ENABLED=on`.
+
+**Qareen (P10, P11).** Who holds the dashboard's hosting account and the AI provider's account, and whether NMWC is the contracting party, is not known here: **[OWNER]**.
 
 **Needed from the owner.** The account holder of record per vendor, and whether each is being transferred to the company — including whether the notification sender moves to a dedicated or company mailbox before e-mail is switched on.
 
@@ -87,3 +95,4 @@ load; if data already exists there, plan an authorized migration or cutover inst
 | Backups encrypted, restorable and proven restorable | `.github/workflows/db-backup.yml`, `restore-drill.yml` | `restore-chain` job in CI, monthly drill |
 | Backup retention actually configured | `scripts/ops/r2-backups-lifecycle.ts --check` | on demand |
 | Notification e-mail carries no customer data, goes only to allowlisted roles, and is off until switched on | `lib/email/` (`digest.ts`, `eligibility.ts`, `config.ts`), `lib/notify-policy.ts` | `tests/unit/email-digest.test.ts`, `email-drain.test.ts`, `email-eligibility.test.ts`, `email-structure-guard.test.ts` (CI); `tests/integration/email-drain.test.ts` on `RUN_EMAIL_DRAIN` (CI) |
+| What leaves for Qareen is a fixed list, only from the server and only once the owner has switched it on; the CRM stores none of it and Sentry receives none of it | `lib/qareen/`, `lib/sentry-scrub.ts` | `tests/unit/qareen-client.test.ts`, `qareen-guard.test.ts`, `qareen-identity-actions.test.ts`, `sentry-scrub.test.ts`, `sentry-envelope.test.ts`, `sentry-envelope-browser.test.ts` (CI) |

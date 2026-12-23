@@ -82,6 +82,7 @@ with **`[needs Claude]`**. Review these PRs with Claude in batches.
 | Database, audit and migrations | `prisma/`, `lib/db.ts`, `lib/audit.ts` |
 | Sign-in, sessions and user administration | `lib/session.ts`, `lib/auth.ts`, `auth.config.ts`, `app/actions/auth.ts`, `app/api/auth/**`, `services/password.ts`, `services/users.ts`, `lib/login-throttle.ts`, `lib/demo-accounts.ts`, `lib/auth-handlers.ts`, `lib/password-policy.ts`, `lib/rate-limit.ts`, `middleware.ts`, `lib/csp.ts` |
 | Privacy and exports | `lib/scrub.ts`, `sentry.*.config.ts`, `instrumentation*.ts`, `lib/sentry-*.ts`, `lib/logger.ts`, `services/exports.ts`, `services/customer-export.ts`, `app/api/exports/**` |
+| Qareen: another system's service and its signing key | `lib/qareen/**`, `services/qareen-actions.ts`, `app/(app)/qareen/**`, `app/api/qareen/**`, `components/qareen/**` |
 | Forms, submissions, offline and drafts | `app/api/forms/**`, `lib/fetch-route.ts`, `lib/submission*.ts`, `lib/submit-client.ts`, `lib/enrichment-draft.ts`, `lib/enrichment-patch.ts`, `app/(app)/customers/[id]/edit/EnrichmentForm.tsx`, `app/(app)/customers/new/CreateCustomerForm.tsx` |
 | Photos, storage and cron authentication | `services/photos.ts`, `app/api/photos/**`, `lib/r2.ts`, `lib/photo-*.ts`, `app/api/cron/**`, `lib/cron-auth.ts` |
 | CI, dependencies and deployment | `.github/workflows/**`, `package.json`, `package-lock.json`, `next.config.ts`, `vercel.json` |

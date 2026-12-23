@@ -1,0 +1,404 @@
+/**
+ * Qareen (2026-12): the shapes of the engine's answers, checked before anything is drawn.
+ * Unknown fields are ignored at every level; an unknown section id is kept, an unknown block
+ * left out, an unknown tone drawn plain. What no screen draws is not read at all. An item or a
+ * side text of another shape is left out, never the page it stands on, and the log says so.
+ *
+ * `figures` holds raw measures and colleagues' rows that the cards leave out on purpose. One
+ * thing of it is read: the percentages of the class list, as bare numbers, for the thin bars
+ * under its rows (owner, 2026-12-22). No name, no place, not which row is his.
+ *
+ * No secret here, and only its types reach the browser.
+ */
+import { z } from 'zod';
+
+export const QAREEN_API = 'qareen.v1';
+
+/** There is a salesman, with a page or at least his notes and his chats. */
+const OPEN = ['ready', 'not_ready', 'no_page_today'] as const;
+/** These come alone: the body holds nothing else. */
+const CLOSED = [
+  'not_linked',
+  'not_covered',
+  'switched_off',
+  'not_in_pilot',
+  'not_salesman',
+] as const;
+/** Who he is today, as the engine says it on every answer about him. */
+export const STATUSES = [...OPEN, ...CLOSED] as const;
+export type OpenStatus = (typeof OPEN)[number];
+export type ClosedStatus = (typeof CLOSED)[number];
+export type QareenStatus = OpenStatus | ClosedStatus;
+
+export const NOT_TAKEN = ['busy', 'limited', 'allowance', 'resting', 'too_long', 'empty'] as const;
+export const ANSWER_CODES = ['failed', 'refused', 'unfinished'] as const;
+export const TURN_STATES = ['answered', 'pending', 'failed', 'refused'] as const;
+export const QUICK_IDS = ['what_first', 'who_owes', 'explain'] as const;
+export type QuickId = (typeof QUICK_IDS)[number];
+
+/** What every caller sees. `body` holds the engine's own codes (status, outcome, answerCode). */
+export type QareenResult<T> =
+  | { state: 'answered'; body: T }
+  | { state: 'unreachable' }
+  | { state: 'not_connected' };
+
+const isIn = <T extends string>(list: readonly T[], v: unknown): v is T =>
+  typeof v === 'string' && (list as readonly string[]).includes(v);
+const objectOf = (v: unknown): Record<string, unknown> | null =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+/** How much of the answer being checked did not fit. A check runs in one go: none comes between. */
+const leftOut = { count: 0 };
+const counted = <T>(instead: T): T => {
+  leftOut.count += 1;
+  return instead;
+};
+
+const text = z.string();
+/** Missing or null: null. Of another shape: null too, and counted. */
+const orNull = <T extends z.ZodTypeAny>(of: T) =>
+  of
+    .nullish()
+    .catch(() => counted(null))
+    .transform((v) => (v ?? null) as z.output<T> | null);
+const maybe = orNull(text);
+/** Not counted, because his page loses nothing: a tone we do not know is drawn plain. */
+const ifKnown = <T extends z.ZodTypeAny>(of: T) =>
+  of
+    .nullish()
+    .catch(null)
+    .transform((v) => (v ?? null) as z.output<T> | null);
+/** A day that exists: "2026-02-30" is none. */
+const isoDay = text.date();
+const count = z.number().int().nonnegative();
+/** Unknown: the browser decides. */
+const dir = z.enum(['ltr', 'rtl', 'auto']).catch('auto');
+
+/** Item by item: an item of a shape we do not know is left out; the rest is drawn. */
+const keep = <T extends z.ZodTypeAny>(item: T, xs: unknown[]): z.output<T>[] =>
+  xs.flatMap((x) => {
+    const r = item.safeParse(x);
+    return r.success ? [r.data as z.output<T>] : counted([]);
+  });
+/** The list must be there. */
+const each = <T extends z.ZodTypeAny>(item: T) =>
+  z.array(z.unknown()).transform((xs) => keep(item, xs));
+/** The list may be missing. */
+const maybeEach = <T extends z.ZodTypeAny>(item: T) =>
+  orNull(z.array(z.unknown())).transform((xs) => keep(item, xs ?? []));
+
+const chip = z.object({
+  label: text,
+  tone: z.enum(['good', 'warn', 'info', 'neutral', 'bad']).catch('neutral'),
+});
+const item = z.object({
+  /** Can be missing: '' here, and what stands under it is drawn. */
+  name: text.nullish().transform((v) => v ?? ''),
+  customerNo: maybe,
+  sub: maybeEach(text),
+  amount: maybe,
+  chips: maybeEach(chip),
+  tone: ifKnown(z.enum(['bad'])),
+  mapsUrl: maybe,
+});
+const block = z.discriminatedUnion('t', [
+  z.object({
+    t: z.literal('text'),
+    text,
+    tone: ifKnown(z.enum(['muted', 'small', 'warn', 'bad', 'good'])),
+  }),
+  z.object({
+    t: z.literal('figure'),
+    value: text,
+    /** The contract names no type; the bar's own `pct` is a number of 0 to 100: 35 reads "35%". */
+    pct: orNull(z.union([text, z.number().finite().transform((n) => `${n}%`)])),
+    label: maybe,
+    sub: maybe,
+    subTone: ifKnown(z.enum(['good', 'bad'])),
+  }),
+  z.object({
+    t: z.literal('progress'),
+    pct: z
+      .number()
+      .finite()
+      .transform((n) => Math.max(0, Math.min(100, n))),
+    tone: z.enum(['good', 'info', 'warn']).catch('info'),
+  }),
+  z.object({
+    t: z.literal('list'),
+    items: each(item),
+    showFirst: ifKnown(z.number().int().positive()),
+  }),
+]);
+const KINDS: readonly string[] = block.options.map((o) => o.shape.t.value);
+/** A block of a new kind is skipped, as the contract says: not counted. */
+const isNewKind = (b: unknown) => {
+  const t = objectOf(b)?.t;
+  return typeof t === 'string' && !KINDS.includes(t);
+};
+/** `id` is ANY text, never an enum: a card we do not know is drawn like the others. */
+const section = z.object({
+  id: text,
+  title: text,
+  badge: orNull(chip),
+  tone: ifKnown(z.enum(['warn'])),
+  blocks: z
+    .array(z.unknown())
+    .catch(() => counted([]))
+    .transform((xs) => keep(block, xs.filter((b) => !isNewKind(b)))),
+});
+const note = z.object({
+  id: z.union([count, text]).transform(String),
+  text,
+  dir,
+  customer: maybe,
+  from: maybe,
+  on: maybe,
+});
+const quick = z.object({ id: z.enum(QUICK_IDS), label: text });
+const step = z.object({
+  kind: text,
+  label: text,
+  text,
+  customers: maybeEach(z.object({ name: text })),
+});
+const banner = z.object({
+  tone: z.enum(['ok', 'behind', 'stale', 'unknown']).catch('unknown'),
+  title: text,
+  lines: maybeEach(text),
+  dates: maybe,
+});
+
+/** The one reader of `figures`: see the header. In the engine's order; null when in doubt. */
+function classBars(figures: unknown): number[] | null {
+  const board = objectOf(objectOf(figures)?.board);
+  if (board?.available !== true || !Array.isArray(board.rows)) return null;
+  const bars = board.rows.map((row) => objectOf(row)?.pct);
+  return bars.every((n): n is number => typeof n === 'number' && Number.isFinite(n)) ? bars : null;
+}
+
+const readyDay = z
+  .object({
+    status: z.literal('ready'),
+    day: isoDay,
+    salesman: z.object({ displayName: text }),
+    briefing: z.object({ arComplete: z.boolean().catch(true) }).catch({ arComplete: true }),
+    header: z.object({ brand: text, tagline: maybe, asOfLabel: maybe }),
+    guide: z.object({
+      greeting: text,
+      line: maybe,
+      stepsTitle: maybe,
+      steps: maybeEach(step),
+      tail: maybe,
+    }),
+    notes: maybeEach(note),
+    banner: orNull(banner),
+    sections: each(section),
+    footer: maybe,
+    /** Closed when in doubt. */
+    chat: z
+      .object({ available: z.boolean(), left: orNull(count), quickQuestions: maybeEach(quick) })
+      .catch(() => counted({ available: false, left: null, quickQuestions: [] })),
+    figures: z.unknown(),
+  })
+  .transform(({ figures, ...day }) => ({ ...day, boardBars: classBars(figures) }));
+/** No figure of an earlier day: whatever else such an answer holds is not read. */
+const waitingDay = z.object({
+  status: z.enum(['not_ready', 'no_page_today']),
+  day: isoDay,
+  nextDay: orNull(isoDay),
+  notes: maybeEach(note),
+});
+
+const turnFields = {
+  day: isoDay,
+  turn: count,
+  question: text,
+  questionDir: dir,
+  state: text,
+  answer: maybe,
+  answerDir: dir.nullish().transform((v) => v ?? 'auto'),
+  /** Strict: a turn whose code cannot be read is left out, never shown with its answer. */
+  answerCode: text.nullish().transform((v) => v ?? null),
+  beforeCorrection: z.boolean().catch(false),
+};
+type SentTurn = { state: string; answer: string | null; answerCode: string | null };
+type TurnState = (typeof TURN_STATES)[number];
+type AnswerCode = (typeof ANSWER_CODES)[number] | 'unknown';
+/**
+ * A state or a code we do not know costs that one turn its answer ('unknown'), never the whole
+ * history. A turn that failed without a code reads as its state.
+ */
+function asTurn<T extends SentTurn>(m: T) {
+  const strange = strangeTurn(m) !== null;
+  const state: TurnState = isIn(TURN_STATES, m.state) ? m.state : 'failed';
+  let answerCode = (strange ? 'unknown' : m.answerCode) as AnswerCode | null;
+  if (answerCode === null && m.answer === null && state !== 'pending') {
+    answerCode = state === 'answered' ? 'unknown' : state;
+  }
+  return { ...m, state, answerCode, answer: strange ? null : m.answer };
+}
+const turn = z.object(turnFields).transform(asTurn);
+const polledTurn = z.object({ ...turnFields, pollAfterMs: ifKnown(count) }).transform(asTurn);
+const chatPage = z.object({
+  status: z.enum(OPEN),
+  today: isoDay,
+  /** Oldest first, as the engine sends them. */
+  messages: each(turn),
+  nextBefore: orNull(text.regex(/^\d{4}-\d{2}-\d{2}\.\d{1,6}$/)),
+  available: z.boolean().catch(() => counted(false)),
+  left: orNull(count),
+  maxChars: z.number().int().positive().catch(500),
+  pending: orNull(
+    z.object({
+      day: isoDay,
+      turn: count,
+      // Two clocks can make it a little less than nothing. What counts is that a turn is pending.
+      ageMs: z
+        .number()
+        .catch(0)
+        .transform((n) => Math.max(0, n)),
+    })
+  ),
+  retry: maybe,
+  quickQuestions: maybeEach(quick),
+  dataTo: orNull(isoDay),
+});
+const taken = z.object({ outcome: z.enum(['started', 'replay']), day: isoDay, turn: count });
+const notTaken = z.object({ outcome: z.enum(NOT_TAKEN) });
+const done = z.object({ ok: z.literal(true), already: z.boolean().catch(false) });
+
+export type Chip = z.output<typeof chip>;
+export type Item = z.output<typeof item>;
+export type Block = z.output<typeof block>;
+export type Section = z.output<typeof section>;
+export type Note = z.output<typeof note>;
+export type QuickQuestion = z.output<typeof quick>;
+export type ReadyDay = z.output<typeof readyDay>;
+export type WaitingDay = z.output<typeof waitingDay>;
+export type Turn = z.output<typeof turn>;
+export type PolledTurn = z.output<typeof polledTurn>;
+export type ChatPage = z.output<typeof chatPage>;
+/** One of the five statuses that come alone. Any call can be answered with it. */
+export type ClosedAnswer = { status: ClosedStatus };
+export type DayAnswer = ReadyDay | WaitingDay | ClosedAnswer;
+export type ChatAnswer = ChatPage | ClosedAnswer;
+export type AskAnswer =
+  | z.output<typeof taken>
+  | z.output<typeof notTaken>
+  | { outcome: 'not_ready'; status: QareenStatus };
+export type PollAnswer = PolledTurn | ClosedAnswer;
+export type DoneAnswer = z.output<typeof done> | ClosedAnswer;
+
+/**
+ * `code`: what the log line says. `strange`: a code we do not know, or a page of another day
+ * (logged at error level).
+ */
+export type Parsed<T> =
+  | { ok: true; value: T; code: string; strange: boolean }
+  | { ok: false; code: string; strange: boolean };
+type Refused = Extract<Parsed<never>, { ok: false }>;
+const refused = (code: string, strange = false): Refused => ({ ok: false, code, strange });
+
+/** Only what looks like a code is repeated in a log line; anything else the engine sent is not. */
+const shown = (v: unknown) =>
+  typeof v === 'string' && /^[a-z_]{1,32}$/.test(v) ? v : 'unreadable';
+const unknownCode = (v: unknown) => refused(`unknown:${shown(v)}`, true);
+
+function fits<T>(
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  json: unknown,
+  code: string,
+  strange = false
+): Parsed<T> {
+  leftOut.count = 0;
+  const r = schema.safeParse(json);
+  // The issues are never read: they quote what was received.
+  if (!r.success) return refused('bad_shape');
+  const partly = leftOut.count > 0 && !strange;
+  return { ok: true, value: r.data, code: partly ? 'left_out' : code, strange };
+}
+/** `not_salesman` is an answer too, but nobody else is asked for (./identity.ts): strange. */
+const statusAlone = (status: ClosedStatus): Parsed<ClosedAnswer> => ({
+  ok: true,
+  value: { status },
+  code: status,
+  strange: status === 'not_salesman',
+});
+
+/** Every answer is an object of the agreed API and names no status we do not know. */
+function envelope(json: unknown): { ok: true; o: Record<string, unknown> } | Refused {
+  const o = objectOf(json);
+  if (!o) return refused('bad_shape');
+  if (o.api !== QAREEN_API) return refused('wrong_api');
+  if (o.status != null && !isIn(STATUSES, o.status)) return unknownCode(o.status);
+  return { ok: true, o };
+}
+/** What to log about a turn whose state or code we do not know. */
+function strangeTurn(m: unknown): string | null {
+  const o = objectOf(m);
+  if (!o) return null;
+  if (!isIn(TURN_STATES, o.state)) return `unknown:${shown(o.state)}`;
+  if (o.answerCode == null || isIn(ANSWER_CODES, o.answerCode)) return null;
+  return `unknown:${shown(o.answerCode)}`;
+}
+
+/** `today`: the Oman date when the call began. */
+export function parseDay(json: unknown, today: string): Parsed<DayAnswer> {
+  const e = envelope(json);
+  if (!e.ok) return e;
+  const { status } = e.o;
+  if (isIn(CLOSED, status)) return statusAlone(status);
+  if (status === 'ready') {
+    const r = fits<ReadyDay>(readyDay, json, status);
+    // An earlier day's figures would pass for today's. A later day is drawn: a call can cross
+    // midnight.
+    return r.ok && r.value.day < today ? refused('other_day', true) : r;
+  }
+  if (isIn(OPEN, status)) return fits<DayAnswer>(waitingDay, json, status);
+  return unknownCode(status);
+}
+
+export function parseChat(json: unknown): Parsed<ChatAnswer> {
+  const e = envelope(json);
+  if (!e.ok) return e;
+  const { status, messages } = e.o;
+  if (isIn(CLOSED, status)) return statusAlone(status);
+  if (!isIn(OPEN, status)) return unknownCode(status);
+  const odd = Array.isArray(messages) ? (messages.map(strangeTurn).find(Boolean) ?? null) : null;
+  return fits<ChatAnswer>(chatPage, json, odd ?? status, odd !== null);
+}
+
+export function parseAsk(json: unknown): Parsed<AskAnswer> {
+  const e = envelope(json);
+  if (!e.ok) return e;
+  const { outcome, status } = e.o;
+  if (outcome === 'started' || outcome === 'replay') return fits<AskAnswer>(taken, json, outcome);
+  if (isIn(NOT_TAKEN, outcome)) return fits<AskAnswer>(notTaken, json, outcome);
+  // Nothing was asked, because he has no page today: the status is the reason. It can also come
+  // alone.
+  if (outcome === 'not_ready' || (outcome === undefined && isIn(CLOSED, status))) {
+    if (!isIn(STATUSES, status)) return unknownCode(status);
+    const strange = status === 'not_salesman';
+    const code = strange ? status : 'not_ready';
+    return { ok: true, value: { outcome: 'not_ready', status }, code, strange };
+  }
+  return unknownCode(outcome);
+}
+
+export function parseTurn(json: unknown): Parsed<PollAnswer> {
+  const e = envelope(json);
+  if (!e.ok) return e;
+  const { status, state, answerCode } = e.o;
+  if (state === undefined && isIn(CLOSED, status)) return statusAlone(status);
+  const odd = strangeTurn(e.o);
+  return fits<PollAnswer>(polledTurn, json, odd ?? shown(answerCode ?? state), odd !== null);
+}
+
+export function parseDone(json: unknown): Parsed<DoneAnswer> {
+  const e = envelope(json);
+  if (!e.ok) return e;
+  const { status, ok, already } = e.o;
+  if (ok === undefined && isIn(CLOSED, status)) return statusAlone(status);
+  return fits<DoneAnswer>(done, json, already === true ? 'already' : 'done');
+}

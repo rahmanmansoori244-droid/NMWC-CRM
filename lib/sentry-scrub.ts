@@ -15,6 +15,7 @@
  * and e-mail addresses. On top of them this file removes what only telemetry
  * carries: the search term in a query string, and the values of the on-screen
  * labels (aria-label, title, alt) the browser SDK copies into click selectors.
+ * Since Qareen (2026-12) it also removes what a salesman writes and reads there.
  */
 import type { Breadcrumb, Event, EventHint, spanToJSON } from '@sentry/nextjs';
 import { digestHash, isErrorDigest, scrubString } from './scrub';
@@ -137,9 +138,153 @@ function appPasswordForms(): string[] {
   return [...out].sort((a, b) => b.length - a.length);
 }
 
-/** Every configured credential this file knows by value: the webhook URL and the app password. */
+/**
+ * Qareen (2026-12). A salesman's questions, the answers, his notes and who he is go through this
+ * server to another NMWC system. His words are ordinary words: no pattern can recognise them. So
+ * they are removed by WHERE they stand, never by what they look like:
+ *   1. by key: a request header of that call, and what Sentry's server-action helper records;
+ *   2. by address: what the SDK and Next note about a call to that system keeps its path, its
+ *      method and its status. No host, no query, no header, no body;
+ *   3. by event: an error or a trace of a Qareen page, route or action keeps its type, stack,
+ *      route and Reference, and loses every free text. So does what the browser notes while he
+ *      is on such a page: it waits in memory and can leave with an event of any later page.
+ * That system's address and key are named nowhere here (tests/unit/qareen-guard.test.ts): its
+ * path is enough to know it by. An event never names the action it came from; the five names
+ * are the second line, for a helper that would write them.
+ */
+export const QAREEN_ACTIONS = [
+  'askQareenAction',
+  'pollQareenTurnAction',
+  'loadEarlierChatAction',
+  'closeQareenNoteAction',
+  'setQareenLanguageAction',
+] as const;
+const QAREEN_HEADER = /^x-qareen-/i;
+const QAREEN_KEY = /x[-_]qareen[-_]|^server_action_(?:form_data|result)/i;
+/** Our own pages and route, also as a build names them, with the groups: `/(app)/qareen/page`. */
+const QAREEN_ROUTE =
+  /(?:^|\s|^[a-z]+:\/\/[^/\s]+)(?:\/\([^/()\s]+\))*\/(?:api\/)?qareen(?=[/?#\s]|$)/;
+const ENGINE_PATH = /\/api\/v1\/qareen(?=[/?#\s]|$)/;
+const ENGINE_URL =
+  /https?:\/\/[^\s/"'<>\\]+(\/api\/v1\/qareen(?![\w-])[^\s?#"'<>\\]*)(?:[?#][^\s"'<>\\]*)?/gi;
+const QAREEN_GONE = '[qareen]';
+
+/** In any text: that system's host and query, its headers, who is asking and the proof of it. */
+function redactQareen(s: string): string {
+  if (!/qareen|eyJ2IjoxLCJpZCI6I|v1=/i.test(s)) return s;
+  return s
+    .replace(ENGINE_URL, '[engine]$1')
+    .replace(
+      /x-qareen-(?:key-id|timestamp|actor|signature)[\\"']*\s*[:=,]\s*[\\"'[]*[^\s"'\\,;}\]]+/gi,
+      '[qareen-header]'
+    )
+    .replace(/eyJ2IjoxLCJpZCI6I[\w-]*/g, '[qareen-actor]')
+    .replace(/\bv1=[0-9a-f]{64}\b/g, '[qareen-signature]');
+}
+
+/**
+ * What stays of a call to that system. An allowlist, as for the request headers below: the SDK
+ * and Next write its host into half a dozen fields (server.address, net.peer.name and others).
+ */
+const KEPT_CALL_DATA = new Set([
+  'url',
+  'url.full',
+  'url.path',
+  'http.url',
+  'http.target',
+  'method',
+  'http.method',
+  'http.request.method',
+  'status_code',
+  'http.status_code',
+  'http.response.status_code',
+  'sentry.op',
+  'sentry.origin',
+  '__span',
+]);
+
+/** Rule 2, on a breadcrumb's or a span's data. Any other call is returned as it is. */
+function trimEngineCall(data: Record<string, unknown>): Record<string, unknown> {
+  if (!Object.values(data).some((v) => typeof v === 'string' && ENGINE_PATH.test(v))) return data;
+  const kept = Object.entries(data).filter(([k]) => KEPT_CALL_DATA.has(k));
+  return Object.fromEntries(
+    kept.map(([k, v]) => [k, typeof v === 'string' ? v.split(/[?#]/)[0] : v])
+  );
+}
+
+/**
+ * Known by the page he is on when the event is reported, or by an action's name; a call to the
+ * engine is known by its own path (above). An error of Qareen's page that is reported after he
+ * has gone on to another page is not known as Qareen's.
+ */
+function aboutQareen(event: Event): boolean {
+  const nextjs = event.contexts?.nextjs as Record<string, unknown> | undefined;
+  const places = [event.transaction, event.request?.url, nextjs?.router_path, nextjs?.request_path];
+  return places.some(
+    (s) =>
+      typeof s === 'string' &&
+      (QAREEN_ROUTE.test(s) || QAREEN_ACTIONS.some((name) => s.includes(name)))
+  );
+}
+
+const KEPT_CONTEXTS = new Set([
+  'trace',
+  'nextjs',
+  'runtime',
+  'os',
+  'app',
+  'device',
+  'browser',
+  'culture',
+  'cloud_resource',
+  'react',
+]);
+const KEPT_CRUMB_DATA = new Set([
+  'url',
+  'method',
+  'http.method',
+  'status_code',
+  'from',
+  'to',
+  '__span',
+]);
+
+const onQareenPage = (): boolean =>
+  typeof location !== 'undefined' && QAREEN_ROUTE.test(location.pathname);
+
+/** Of a breadcrumb about Qareen: where it went and how it ended. */
+function dropCrumbWords(b: Breadcrumb): void {
+  delete b.message;
+  if (b.data) {
+    b.data = Object.fromEntries(Object.entries(b.data).filter(([k]) => KEPT_CRUMB_DATA.has(k)));
+  }
+}
+
+/** Rule 3, in place, after the general rules. */
+function dropQareenWords(event: Event): void {
+  for (const v of event.exception?.values ?? []) {
+    v.value = QAREEN_GONE;
+    if (v.mechanism) delete v.mechanism.data;
+    for (const f of v.stacktrace?.frames ?? []) delete f.vars;
+  }
+  if (event.message) event.message = QAREEN_GONE;
+  delete event.logentry;
+  delete event.extra;
+  delete event.tags;
+  delete event.fingerprint;
+  if (event.user) event.user = { id: event.user.id };
+  for (const name of Object.keys(event.contexts ?? {})) {
+    if (!KEPT_CONTEXTS.has(name)) delete event.contexts![name];
+  }
+  event.breadcrumbs?.forEach(dropCrumbWords);
+}
+
+/**
+ * Every configured credential this file knows by value (the webhook URL, the app password), and
+ * what it knows of Qareen's calls by its shape.
+ */
 function redactCredentials(s: string): string {
-  let out = redactWebhook(s);
+  let out = redactQareen(redactWebhook(s));
   for (const f of appPasswordForms()) {
     if (out.includes(f)) out = out.split(f).join('[app-password]');
   }
@@ -245,13 +390,19 @@ function scrubDeep(value: unknown, depth = 0, copy = false): unknown {
   if (depth >= MAX_DEPTH) return '[Object]';
   if (Array.isArray(value)) {
     const out: unknown[] = copy ? new Array<unknown>(value.length) : value;
-    for (let i = 0; i < value.length; i++) out[i] = scrubDeep(value[i], depth + 1, copy);
+    for (let i = 0; i < value.length; i++) {
+      const before: unknown = value[i - 1];
+      // A flat header list: the value stands after its name.
+      if (typeof before === 'string' && QAREEN_HEADER.test(before)) out[i] = '[qareen-header]';
+      else out[i] = scrubDeep(value[i], depth + 1, copy);
+    }
     return out;
   }
   const obj = value as Record<string, unknown>;
   const out: Record<string, unknown> = copy ? {} : obj;
   for (const [k, v] of Object.entries(obj)) {
-    if (!TRACE_IDS.has(k)) out[k] = scrubDeep(v, depth + 1, copy);
+    if (QAREEN_KEY.test(k)) delete out[k];
+    else if (!TRACE_IDS.has(k)) out[k] = scrubDeep(v, depth + 1, copy);
     else if (copy) out[k] = v;
   }
   return out;
@@ -311,6 +462,8 @@ function scrubSamplingContext(event: Event): void {
  * different span shape), so span coverage must be re-verified before that lands.
  */
 export function scrubEvent<T extends Event>(event: T, hint?: EventHint): T {
+  // Asked first: the rules below replace the request's own path by the route's name.
+  const qareen = aboutQareen(event);
   if (event.request?.headers && typeof event.request.headers === 'object') {
     event.request.headers = keepAllowedHeaders(event.request.headers);
   }
@@ -361,7 +514,9 @@ export function scrubEvent<T extends Event>(event: T, hint?: EventHint): T {
     for (const span of event.spans) {
       const s = span as { description?: unknown; data?: Record<string, unknown> };
       if (typeof s.description === 'string') s.description = scrubText(s.description);
-      if (s.data && typeof s.data === 'object') scrubDeep(s.data);
+      if (s.data && typeof s.data === 'object') {
+        s.data = trimEngineCall(scrubDeep(s.data) as Record<string, unknown>);
+      }
     }
   }
   if (event.extra && typeof event.extra === 'object') scrubDeep(event.extra);
@@ -375,6 +530,7 @@ export function scrubEvent<T extends Event>(event: T, hint?: EventHint): T {
   }
   // An IP address is personal data and we have no use for it.
   if (event.user) delete event.user.ip_address;
+  if (qareen) dropQareenWords(event);
   tagDigest(event, hint);
   return event;
 }
@@ -400,7 +556,7 @@ export function scrubBreadcrumb(b: Breadcrumb): Breadcrumb {
     // this reads its `__span` to end the fetch span. Rewriting that id in place
     // (a span id holding 968 and eight digits reads as a phone) left the span open
     // until the navigation timed out.
-    const data = scrubDeep(b.data, 0, true) as Record<string, unknown>;
+    const data = trimEngineCall(scrubDeep(b.data, 0, true) as Record<string, unknown>);
     // A console breadcrumb keeps the call's raw arguments in `data.arguments`:
     // after a server error Next calls console.error(' ⨯', err), and the SDK
     // stores the Error's message and stack there unscrubbed. `message` already
@@ -408,6 +564,7 @@ export function scrubBreadcrumb(b: Breadcrumb): Breadcrumb {
     if (b.category === 'console') delete data.arguments;
     b.data = data;
   }
+  if (onQareenPage()) dropCrumbWords(b);
   return b;
 }
 
@@ -432,7 +589,9 @@ export function scrubSpan(span: SpanJSON): SpanJSON {
   return {
     ...span,
     ...(typeof span.description === 'string' && { description: scrubText(span.description) }),
-    data: scrubDeep(span.data ?? {}, 0, true) as SpanJSON['data'],
+    data: trimEngineCall(
+      scrubDeep(span.data ?? {}, 0, true) as Record<string, unknown>
+    ) as SpanJSON['data'],
     ...(Array.isArray(span.links) && { links: scrubDeep(span.links, 0, true) as SpanJSON['links'] }),
   };
 }

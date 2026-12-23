@@ -5,7 +5,7 @@
  * exactly the kind of drift a single tested implementation prevents.
  */
 import { describe, it, expect } from 'vitest';
-import { scrub, scrubBreadcrumb, scrubEvent, scrubSpan } from '@/lib/sentry-scrub';
+import { QAREEN_ACTIONS, scrub, scrubBreadcrumb, scrubEvent, scrubSpan } from '@/lib/sentry-scrub';
 import { isValidPhoneFormat } from '@/lib/phone';
 import { scrubEmails, scrubString } from '@/lib/scrub';
 import { fastestMs, seededStrings } from '../support/seeded-strings';
@@ -963,5 +963,332 @@ describe('the e-mail scrub is linear and redacts what it always did (adversarial
   it.each(HOSTILE)('%s scrubs in under 50 ms', (_name, s) => {
     expect(fastestMs(() => scrubEmails(s))).toBeLessThan(50);
     expect(fastestMs(() => scrubString(s))).toBeLessThan(50);
+  });
+});
+
+/**
+ * Qareen (2026-12): a salesman's questions, the answers, his notes and who he is pass through
+ * this server on their way to and from another NMWC system. They are ordinary words, so no
+ * pattern recognises them: they are removed by where they stand. The whole-envelope proof, with
+ * the real SDK and the real client, is tests/unit/sentry-envelope.test.ts; these pin the rules.
+ */
+describe('Qareen: his words, who he is and the call itself stay out of Sentry', () => {
+  type SpanJSON = ReturnType<typeof spanToJSON>;
+  const HOST = 'engine.example.test';
+  const ENGINE = `https://${HOST}/api/v1/qareen`;
+  const W = {
+    question: 'How much does Blue Door owe me',
+    answer: 'Blue Door owes you the July bill',
+    note: 'bring the cooler key to Blue Door',
+    keyId: 'made-up-id-01',
+    timestamp: '1766102400000',
+    actor: Buffer.from(JSON.stringify({ v: 1, id: 'cqareenfixture0000000001' })).toString('base64url'),
+    signature: `v1=${'c5'.repeat(32)}`,
+    host: HOST,
+  };
+  const HEADERS = {
+    'X-Qareen-Key-Id': W.keyId,
+    'x-qareen-timestamp': W.timestamp,
+    'X-QAREEN-Actor': W.actor,
+    'X-Qareen-Signature': W.signature,
+  };
+  const left = (out: unknown) => {
+    const text = JSON.stringify(out);
+    return Object.entries(W).filter(([, v]) => text.includes(v)).map(([k]) => k);
+  };
+  /** One event with his words in every place an event has for words. */
+  const everywhere = (): SentryEvent =>
+    structuredClone({
+      message: W.answer,
+      logentry: { message: W.question, params: [W.note] },
+      request: { headers: { ...HEADERS, 'user-agent': 'u' }, data: W.question },
+      extra: {
+        'server_action_form_data.text': W.question,
+        server_action_result: { body: { answer: W.answer } },
+        note: W.note,
+      },
+      tags: { q: W.question },
+      fingerprint: [W.question],
+      user: { id: 'u1', username: W.note, segment: W.answer },
+      contexts: { trace: { trace_id: 't', span_id: 's' }, state: { draft: W.question } },
+      exception: {
+        values: [
+          {
+            type: 'Error',
+            value: `${W.question} ${W.answer} ${W.note}`,
+            mechanism: { type: 'x', handled: false, data: { said: W.note } },
+            stacktrace: { frames: [{ filename: 'a.ts', lineno: 7, function: 'f', vars: { text: W.question } }] },
+          },
+        ],
+      },
+      breadcrumbs: [
+        {
+          category: 'http',
+          level: 'info',
+          message: W.question,
+          data: {
+            url: `${ENGINE}/me/chat?lang=en`,
+            'http.query': `?lang=${W.keyId}`,
+            'http.method': 'POST',
+            status_code: 200,
+            headers: HEADERS,
+            request_body: { text: W.question },
+            response_body: W.answer,
+          },
+        },
+        { category: 'console', level: 'error', message: W.answer, data: { logger: 'console', extra: W.note } },
+        { category: 'navigation', data: { from: '/today', to: '/qareen', said: W.note } },
+      ],
+    }) as unknown as SentryEvent;
+
+  const PLACES: Array<[string, Partial<SentryEvent>]> = [
+    ['a page, as a build names it', { contexts: { nextjs: { router_path: '/(app)/qareen/page', route_type: 'render' } } }],
+    ['a page in a group of its own', { contexts: { nextjs: { router_path: '/(app)/qareen/(day)/page' } } }],
+    ['the chat page', { contexts: { nextjs: { router_path: '/(app)/qareen/chat/page', route_type: 'action' } } }],
+    ['only the address that was asked for', { contexts: { nextjs: { request_path: '/qareen/chat?_rsc=1' } } }],
+    ['the route', { contexts: { nextjs: { router_path: '/api/qareen/[op]' } } }],
+    ['a trace of a page', { type: 'transaction', transaction: 'POST /(app)/qareen/page' } as Partial<SentryEvent>],
+    ['a trace of a page, by its short name', { transaction: 'RSC GET /qareen' }],
+    ['a trace of the route', { transaction: 'POST /api/qareen/[op]' }],
+    ['the browser, on the page', { request: { url: 'https://crm.example.test/qareen?x=1' } }],
+    ['the browser, by the name of the page', { transaction: '/qareen/chat' }],
+    ...QAREEN_ACTIONS.map((name): [string, Partial<SentryEvent>] => [
+      `${name}, if a helper writes its name`,
+      { transaction: `serverAction/${name}` },
+    ]),
+  ];
+
+  it.each(PLACES)('%s: every place an event has for words is empty', (_name, place) => {
+    const event = everywhere();
+    const e = scrubEvent({
+      ...event,
+      ...place,
+      request: { ...event.request, ...place.request },
+      contexts: { ...event.contexts, ...place.contexts },
+    } as SentryEvent);
+    expect(left(e)).toEqual([]);
+    expect(JSON.stringify(e)).not.toMatch(/x-qareen-|server_action_/i);
+  });
+
+  it('so it is in an event that is only a warning', () => {
+    const e = scrubEvent({ ...everywhere(), level: 'warning', transaction: 'POST /(app)/qareen/page' });
+    expect(left(e)).toEqual([]);
+  });
+
+  it('what is worth having stays: the kind of error, where, on which page, its Reference, and how the call ended', () => {
+    const event = everywhere();
+    event.transaction = 'POST /(app)/qareen/chat/page';
+    event.contexts!.nextjs = { router_path: '/(app)/qareen/chat/page', request_path: '/qareen/chat?_rsc=1', route_type: 'action' };
+    const e = scrubEvent(event as ErrorEvent, {
+      originalException: Object.assign(new Error('x'), { digest: '2847590223' }),
+    });
+    expect(e).toEqual({
+      transaction: 'POST /(app)/qareen/chat/page',
+      message: '[qareen]',
+      request: { headers: { 'user-agent': 'u' } },
+      tags: { digest: '2847590223' },
+      user: { id: 'u1' },
+      contexts: {
+        trace: { trace_id: 't', span_id: 's' },
+        nextjs: { router_path: '/(app)/qareen/chat/page', request_path: '/(app)/qareen/chat/page', route_type: 'action' },
+      },
+      exception: {
+        values: [
+          {
+            type: 'Error',
+            value: '[qareen]',
+            mechanism: { type: 'x', handled: false },
+            stacktrace: { frames: [{ filename: 'a.ts', lineno: 7, function: 'f' }] },
+          },
+        ],
+      },
+      breadcrumbs: [
+        {
+          category: 'http',
+          level: 'info',
+          data: { url: '[engine]/api/v1/qareen/me/chat', 'http.method': 'POST', status_code: 200 },
+        },
+        { category: 'console', level: 'error', data: {} },
+        { category: 'navigation', data: { from: '/today', to: '/qareen' } },
+      ],
+    });
+  });
+
+  it('what Sentry’s server-action helper records goes from any event, whatever page it names', () => {
+    const e = scrubEvent({
+      extra: { 'server_action_form_data.text': W.question, server_action_result: { answer: W.answer }, kept: 'yes' },
+    } as unknown as ErrorEvent);
+    expect(e.extra).toEqual({ kept: 'yes' });
+  });
+
+  it('on another page’s event, a call to the engine keeps its path, method and status, and nothing else', () => {
+    const crumb = {
+      url: `${ENGINE}/me/chat?before=${W.keyId}`,
+      'http.query': `?before=${W.keyId}`,
+      'http.method': 'GET',
+      status_code: 200,
+      headers: HEADERS,
+      request_body: W.question,
+      response_body: W.answer,
+      'server.address': HOST,
+    };
+    const e = scrubEvent({ transaction: 'GET /customers', breadcrumbs: [{ category: 'http', data: crumb }] } as unknown as ErrorEvent);
+    const kept = { url: '[engine]/api/v1/qareen/me/chat', 'http.method': 'GET', status_code: 200 };
+    expect(e.breadcrumbs?.[0]?.data).toEqual(kept);
+    // As recorded in the browser too, where it waits for whatever event comes next.
+    expect(scrubBreadcrumb({ category: 'http', data: crumb }).data).toEqual(kept);
+  });
+
+  /** The two spans one call makes: the SDK's own, and Next's around it. */
+  const SPANS = [
+    {
+      description: `POST ${ENGINE}/me/chat`,
+      data: {
+        'sentry.op': 'http.client',
+        'sentry.origin': 'auto.http.otel.node_fetch',
+        'http.request.method': 'POST',
+        'url.full': `${ENGINE}/me/chat?lang=en`,
+        'url.path': '/api/v1/qareen/me/chat',
+        'url.query': '?lang=en',
+        'server.address': HOST,
+        'server.port': 443,
+        'network.peer.address': '192.0.2.7',
+        'http.request.header.x-qareen-actor': [W.actor],
+        'http.request.header.x_qareen_signature': [W.signature],
+        'http.response.status_code': 202,
+      },
+    },
+    {
+      description: `fetch POST ${ENGINE}/me/chat?lang=en`,
+      data: {
+        'http.url': `${ENGINE}/me/chat?lang=en`,
+        'http.method': 'POST',
+        'net.peer.name': HOST,
+        'next.span_name': `fetch POST ${ENGINE}/me/chat?lang=en`,
+      },
+    },
+  ];
+  const CLEAN = [
+    {
+      description: 'POST [engine]/api/v1/qareen/me/chat',
+      data: {
+        'sentry.op': 'http.client',
+        'sentry.origin': 'auto.http.otel.node_fetch',
+        'http.request.method': 'POST',
+        'url.full': '[engine]/api/v1/qareen/me/chat',
+        'url.path': '/api/v1/qareen/me/chat',
+        'http.response.status_code': 202,
+      },
+    },
+    {
+      description: 'fetch POST [engine]/api/v1/qareen/me/chat',
+      data: { 'http.url': '[engine]/api/v1/qareen/me/chat', 'http.method': 'POST' },
+    },
+  ];
+
+  it('so do its spans, inside a trace and on their own', () => {
+    const e = scrubEvent({ type: 'transaction', transaction: 'GET /customers', spans: structuredClone(SPANS) } as unknown as SentryEvent);
+    expect(e.spans).toEqual(CLEAN);
+    expect(SPANS.map((s) => scrubSpan(structuredClone(s) as unknown as SpanJSON))).toEqual(CLEAN);
+  });
+
+  it('the headers go wherever they are written out: in a text, in a text inside a text, in a list, by name', () => {
+    const object = JSON.stringify(HEADERS);
+    const texts = [
+      `sent X-Qareen-Key-Id: ${W.keyId}, x-qareen-timestamp=${W.timestamp} and x-qareen-actor: ${W.actor}`,
+      `bad headers ${object}`,
+      `bad request ${JSON.stringify({ init: object })}`,
+      `${W.actor} did not match ${W.signature}`,
+      `cannot reach https://${HOST}/api/v1/qareen/me/day?lang=en now`,
+    ];
+    const flat = Object.entries(HEADERS).flat();
+    const e = scrubEvent({
+      transaction: 'GET /customers',
+      message: texts.join(' | '),
+      exception: { values: texts.map((value) => ({ type: 'Error', value })) },
+      breadcrumbs: [{ message: texts[0], data: { url: 'https://other.example.test/', list: flat, pairs: Object.entries(HEADERS) } }],
+      extra: {
+        flat,
+        call: { headers: HEADERS, kept: 1 },
+        attributes: { 'http.request.header.x_qareen_key_id': W.keyId },
+      },
+    } as unknown as ErrorEvent);
+    expect(left(e)).toEqual([]);
+    expect(e.extra?.call).toEqual({ headers: {}, kept: 1 });
+    expect(e.extra?.attributes).toEqual({});
+    expect(e.exception?.values?.[4]?.value).toBe('cannot reach [engine]/api/v1/qareen/me/day now');
+    expect(e.breadcrumbs?.[0]?.data?.url).toBe('https://other.example.test/');
+  });
+
+  it('what the browser notes on a page of Qareen loses its words at once: it may leave with a later page’s event', () => {
+    const noted = () => [
+      scrubBreadcrumb({ category: 'console', level: 'error', message: W.question, data: { logger: 'console', said: W.answer } }),
+      scrubBreadcrumb({ category: 'fetch', data: { method: 'POST', url: '/api/qareen/ask', status_code: 200, body: W.note, __span: 'a1' } }),
+    ];
+    try {
+      window.history.replaceState(null, '', '/qareen/chat?x=1');
+      expect(noted()).toEqual([
+        { category: 'console', level: 'error', data: {} },
+        { category: 'fetch', data: { method: 'POST', url: '/api/qareen/ask', status_code: 200, __span: 'a1' } },
+      ]);
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+    // On any other page a breadcrumb is as it was.
+    expect(noted()[0]).toEqual({ category: 'console', level: 'error', message: W.question, data: { logger: 'console', said: W.answer } });
+  });
+
+  it('an event of any other page loses nothing, even one whose name looks alike', () => {
+    const plain = {
+      message: 'v1=abc and a kept message',
+      extra: { kept: 'yes', list: ['a', 'b'], server_action: 'kept' },
+      tags: { a: 'b' },
+      fingerprint: ['x'],
+      user: { id: 'u1', segment: 's' },
+      contexts: { custom: { a: 'b' }, trace: { trace_id: 't', data: { 'server.address': 'db.example.test' } } },
+      exception: {
+        values: [
+          {
+            type: 'Error',
+            value: 'kept',
+            mechanism: { type: 'x', data: { a: 1 } },
+            stacktrace: { frames: [{ filename: 'a.ts', vars: { a: 1 } }] },
+          },
+        ],
+      },
+      breadcrumbs: [
+        { category: 'console', message: 'kept', data: { logger: 'console' } },
+        { category: 'http', data: { url: 'https://photos.example.test/x', 'http.query': '?x=1', 'server.address': 'a' } },
+      ],
+      spans: [
+        {
+          description: 'GET https://other.example.test/api/v1/other',
+          data: { 'url.full': 'https://other.example.test/api/v1/other?a=1', 'server.address': 'other.example.test' },
+        },
+        {
+          description: 'GET https://other.example.test/api/v1/qareenish',
+          data: { 'url.path': '/api/v1/qareenish', 'server.address': 'other.example.test' },
+        },
+      ],
+    };
+    const others = ['GET /customers', 'GET /(app)/today/page', 'GET /qareenish', 'GET /customers/qareen'];
+    for (const transaction of [...others, 'POST /api/forms/[form]']) {
+      const event = { ...structuredClone(plain), transaction } as unknown as SentryEvent;
+      const before = structuredClone(event);
+      expect(scrubEvent(event), transaction).toEqual(before);
+    }
+  });
+
+  it.each([
+    ['a header that never ends', `x-qareen-actor: ${'b'.repeat(200_000)}`],
+    ['a header name again and again', 'x-qareen-key-id'.repeat(13_000)],
+    ['a header name and quotes', `x-qareen-actor${'\\"'.repeat(100_000)}`],
+    ['a signature that never ends', `v1=${'a'.repeat(200_000)}`],
+    ['an address that never ends', `qareen https://${'a'.repeat(200_000)}`],
+    ['addresses without a path', `qareen ${'https://a'.repeat(22_000)}`],
+    ['groups that never close', `/qareenish ${' /(a)'.repeat(40_000)}`],
+  ])('reads %s in no time', (_name, text) => {
+    const event = () => scrubEvent({ transaction: text, message: text } as unknown as SentryEvent);
+    expect(fastestMs(event)).toBeLessThan(250);
   });
 });

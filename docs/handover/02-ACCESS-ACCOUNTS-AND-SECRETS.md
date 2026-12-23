@@ -98,6 +98,14 @@ Vercel, then redeploy — [CREDENTIAL-ROTATION](../CREDENTIAL-ROTATION.md)), or 
 that the owner keeps it ([SECRETS-INVENTORY §1](../SECRETS-INVENTORY.md)). Whether the
 variables are set, and on which environments, is private.
 
+**Qareen: a key to another NMWC system (2026-12).** The salesman's companion is drawn from
+the NMWC sales dashboard, a system of its own that is not part of this handover. When it is
+on, the CRM holds a signing key for it in Vercel, `NMWC_ENGINE_KEY`, beside
+`NMWC_ENGINE_KEY_ID` and `NMWC_ENGINE_URL` ([OPERATIONS §5o](../OPERATIONS.md)). The
+dashboard's administrators, its hosting account and its AI provider's account are the
+owner's to name ([DATA-RESIDENCY-REGISTER](../compliance/DATA-RESIDENCY-REGISTER.md) P10,
+P11). Whether the variables are set is private.
+
 The smallest set that lets someone keep production running is GitHub, Vercel, Neon
 and the age private key ([SECRETS-INVENTORY §4](../SECRETS-INVENTORY.md)). Hand those
 over first. The age private key is the one of the four that no account invite can
@@ -346,6 +354,8 @@ documentation on project transfer before you do that. Billing is a separate step
 | Alerts | `ALERT_WEBHOOK_URL` (not set yet) | Yes |
 | Notification e-mail (F1; optional, absent until the owner turns e-mail on, [OPERATIONS §5i](../OPERATIONS.md)) | `GMAIL_APP_PASSWORD` (opens the whole sending mailbox) | Yes |
 | Notification e-mail (F1; optional, as above) | `NOTIFY_EMAIL_ENABLED`, `GMAIL_ADDRESS`, `EMAIL_LINK_ORIGIN`; `EMAIL_REDIRECT_TO` belongs on Preview, not Production | No |
+| Qareen (2026-12; optional, absent until the owner switches it on, [OPERATIONS §5o](../OPERATIONS.md)) | `NMWC_ENGINE_KEY` (asks the engine as any linked salesman) | Yes |
+| Qareen (as above). **Never on Preview or Development** | `NMWC_ENGINE_URL`, `NMWC_ENGINE_KEY_ID` | No |
 | Errors | `NEXT_PUBLIC_SENTRY_DSN` (sent to the browser by design) | No |
 | Switches | `DEMO_ACCOUNTS_DISABLED`, `MAINTENANCE_MODE`, `INSIGHTS_DASHBOARD_DISABLED`, `SALESMAN_SUBMIT_GATE`, `RATE_LIMIT_BACKEND`, `LOG_LEVEL` | No |
 | Tuning | `PROMOTE_SLICE_BUDGET_MS`, `BULK_BUDGET_MS`, `WORK_TZ_OFFSET_MIN`, `WORK_DAYS`, `WORK_HOUR_START`, `WORK_HOUR_END`, `SLA_SUPERVISOR_MIN`, `SLA_ACCOUNTANT_MIN`, `SLA_MANAGER_MIN`, `SLA_FINANCE_MIN`, `SLA_GM_MIN`, `SLA_SALES_DIRECTOR_MIN`, `SLA_SIGNED_FORM_MIN` (the credit chain’s Sales Director and signed-application steps, owner decisions 2026-10-11; defaults 16 working hours and 3 working days) | No |
@@ -624,9 +634,11 @@ they are.
   never pushes `main`. It reads [AGENTS.md](../../AGENTS.md).
   `tests/unit/agents-md-guard.test.ts` keeps the shared rules in the two files
   identical.
-- **No AI key is a project secret.** Nothing in the app or the workflows calls an
-  Anthropic or OpenAI API. Both subscriptions are the owner's own. The new person
-  uses their own accounts.
+- **No AI key is a project secret.** Nothing in the app or the workflows calls an AI
+  provider. Since Qareen (2026-12) the CRM can pass a salesman's questions to the NMWC sales
+  dashboard, which does use one: that key is on the dashboard, never here
+  ([DATA-RESIDENCY-REGISTER](../compliance/DATA-RESIDENCY-REGISTER.md) P10, P11). The Claude
+  Code and Codex subscriptions are the owner's own. The new person uses their own accounts.
 - **Claude's production-write permission** ([HANDOVER §4](../HANDOVER.md)):
   - The owner gave it to Claude for operator scripts, under the safeguards in
     [HANDOVER §5](../HANDOVER.md).
