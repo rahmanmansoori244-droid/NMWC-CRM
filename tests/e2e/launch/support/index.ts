@@ -33,6 +33,7 @@ export {
   workingMinutesAgo,
   workingMinutesBetween,
 } from './oman';
+export { planQareen, seenByQareen } from './qareen-helpers';
 export { requireLaunchEnv, installLaunchHooks } from './guard';
 export { LAUNCH_FINAL, NOT_RUN_ON_UAT, notRunHere } from './not-run';
 export {

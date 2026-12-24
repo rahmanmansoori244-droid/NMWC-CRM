@@ -206,6 +206,7 @@ a second seat, so settle ownership and billing too (step 9).
 | Sentry | Error reports | The free plan has one user | Soon |
 | cron-job.org | Being retired ([OPERATIONS §5d](docs/OPERATIONS.md)) | Not needed after it is retired | Only to retire it |
 | Alert destination (`ALERT_WEBHOOK_URL`) | Where failed-job and SLA alerts land | Not set yet. Point it at a channel that two people read ([OPERATIONS §5f](docs/OPERATIONS.md)). | When you set it up |
+| NMWC sales dashboard (Qareen's engine) | Another NMWC system with its own accounts. The CRM only holds a signing key for it (`NMWC_ENGINE_KEY`, in Vercel) | Not part of this handover. Ask the owner who runs it | When Qareen is switched on |
 | Anthropic (Claude Code) and OpenAI (Codex) | The agents | Use your own accounts if you continue with the agents. Codex works in its own clone, without any `.env` file or `golive-data/`. | When you need them |
 
 `npm run ops:print-secrets` lists every GitHub Actions secret and variable. For each, it

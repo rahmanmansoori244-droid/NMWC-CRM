@@ -43,6 +43,8 @@ const FILES = [
   // Profile, sign-in, and the users page a Manager works on.
   'app/(app)/profile/change-password/ChangePasswordForm.tsx',
   'components/nmwc/LoginForm.tsx',
+  // Qareen's chat (2026-12).
+  'components/qareen/ChatView.tsx',
   'app/(app)/users/CreateUserForm.tsx',
   'app/(app)/users/EditAccount.tsx',
   'app/(app)/users/UserRowActions.tsx',

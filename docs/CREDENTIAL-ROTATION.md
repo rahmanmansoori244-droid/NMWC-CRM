@@ -204,8 +204,9 @@ never logs it, and `lib/sentry-scrub.ts` redacts its exact value from error repo
 `NMWC_ENGINE_KEY` signs every call the CRM server makes to Qareen's engine, on another
 NMWC system (docs/OPERATIONS.md §5o). That system holds the same key under the same id
 (`NMWC_ENGINE_KEY_ID`). Whoever holds it can ask the engine as any linked salesman: his
-figures, what his customers owe, his notes and his chat. Rotate it when it may have been
-seen, and when someone who held it leaves.
+figures, what his customers owe, his notes, his chat, and the shops near his last position of
+that day, so roughly where he is. They can also send false positions in his name. Rotate it
+when it may have been seen, and when someone who held it leaves.
 
 The engine accepts two keys at a time, so nothing stops while you change it, as long as
 the engine goes first.

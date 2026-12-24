@@ -21,11 +21,13 @@ import {
   parseChat,
   parseDay,
   parseDone,
+  parseNearby,
   parseTurn,
   type AskAnswer,
   type ChatAnswer,
   type DayAnswer,
   type DoneAnswer,
+  type NearbyAnswer,
   type Parsed,
   type PollAnswer,
   type QareenResult,
@@ -95,7 +97,7 @@ export function sign(input: {
   };
 }
 
-type Op = 'day' | 'chat' | 'ask' | 'poll' | 'done';
+type Op = 'day' | 'chat' | 'ask' | 'poll' | 'done' | 'location' | 'nearby';
 type Call<T> = {
   op: Op;
   method: 'GET' | 'POST';
@@ -206,7 +208,7 @@ export async function getQareenDay(
   lang: QareenLang
 ): Promise<QareenResult<DayAnswer>> {
   const today = omanDateISO(); // before the call, which can cross midnight
-  return plain(
+  const r = plain(
     await call({
       op: 'day',
       method: 'GET',
@@ -215,6 +217,13 @@ export async function getQareenDay(
       parse: (json) => parseDay(json, today),
     })
   );
+  // Something on the page has no Arabic yet. It is drawn as it came and he is told nothing; whoever
+  // keeps the engine is.
+  const day = r.state === 'answered' && r.body.status === 'ready' ? r.body : null;
+  if (lang === 'ar' && day && !day.briefing.arComplete) {
+    logger.warn({ evt: 'qareen', op: 'day', code: 'ar_incomplete' }, 'qareen.ar_incomplete');
+  }
+  return r;
 }
 
 /** `before`: the `nextBefore` the engine sent with a page, for the page before it. */
@@ -272,4 +281,31 @@ export async function closeQareenNote(
     parse: parseDone,
   });
   return r.state === 'unreachable' && r.code === 'not_found' ? { state: 'gone' } : plain(r);
+}
+
+/** His position goes into the body of this one call: not an address, a log line or a result. */
+export async function sendQareenLocation(
+  actor: QareenActor,
+  at: { lat: number; lon: number; accuracyM: number },
+  lang: QareenLang
+): Promise<QareenResult<NearbyAnswer>> {
+  const { lat, lon, accuracyM } = at;
+  return plain(
+    await call({
+      op: 'location',
+      method: 'POST',
+      path: '/me/location',
+      actor,
+      body: { lat, lon, accuracyM, lang },
+      parse: parseNearby,
+    })
+  );
+}
+
+export async function getQareenNearby(
+  actor: QareenActor,
+  lang: QareenLang
+): Promise<QareenResult<NearbyAnswer>> {
+  const path = `/me/nearby?lang=${lang}`;
+  return plain(await call({ op: 'nearby', method: 'GET', path, actor, parse: parseNearby }));
 }

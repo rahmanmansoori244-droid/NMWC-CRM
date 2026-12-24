@@ -99,3 +99,97 @@ describe('the menu offers Export to exactly the roles the export page admits', (
     );
   });
 });
+
+/**
+ * Qareen (2026-12), the salesman's companion: first in his menus, and there only while its engine is
+ * connected. Without the three settings (every deployment but production, and production until the
+ * owner sets them) no menu of anybody differs from what it was.
+ */
+describe('Qareen in the menus', () => {
+  const linksOf = (root: ParentNode) =>
+    [...root.querySelectorAll('a')].map((a) => `${a.textContent} ${a.getAttribute('href')}`);
+  const drawn = (screenOf: React.ReactElement) => {
+    const { container } = render(screenOf);
+    const links = linksOf(container);
+    const classes = container.querySelector('nav')?.className.split(/\s+/) ?? [];
+    cleanup();
+    return { links, classes };
+  };
+  const OTHERS = ROLES.filter((r) => r !== 'SALESMAN');
+
+  it('the side menu of a salesman begins with it while it is connected; the rest of the menu is the same without it', () => {
+    const [first, ...rest] = drawn(<Sidebar role="SALESMAN" qareen />).links;
+    expect(first).toBe('Qareen /qareen');
+    expect(rest[0]).toBe('Today /today');
+    expect(rest.length).toBeGreaterThan(4);
+    expect(drawn(<Sidebar role="SALESMAN" qareen={false} />).links).toEqual(rest);
+    expect(drawn(<Sidebar role="SALESMAN" />).links).toEqual(rest);
+  });
+
+  it('his phone bar has five tabs in five columns with it, four in four without it, and the same height', () => {
+    const four = ['Today /today', 'Customers /customers', 'Work /work', 'Me /profile'];
+    const withIt = drawn(<MobileTabBar role="SALESMAN" qareen />);
+    expect(withIt.links).toEqual(['Qareen /qareen', ...four]);
+    expect(withIt.classes).toEqual(expect.arrayContaining(['grid', 'grid-cols-5', 'h-14']));
+    expect(withIt.classes).not.toContain('grid-cols-4');
+    for (const without of [drawn(<MobileTabBar role="SALESMAN" qareen={false} />), drawn(<MobileTabBar role="SALESMAN" />)]) {
+      expect(without.links).toEqual(four);
+      expect(without.classes).toEqual(expect.arrayContaining(['grid', 'grid-cols-4', 'h-14']));
+      expect(without.classes).not.toContain('grid-cols-5');
+    }
+  });
+
+  it.each(OTHERS)('%s never has it: not in his list, not in his side menu, not on his phone', (role) => {
+    expect(NAV_BY_ROLE[role].filter((i) => i.href.startsWith('/qareen'))).toEqual([]);
+    expect(drawn(<Sidebar role={role} qareen />).links.filter((l) => /qareen/i.test(l))).toEqual([]);
+    expect(drawn(<MobileTabBar role={role} qareen />).links).toEqual([]);
+    render(<MobileNavDrawer role={role} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+    expect(linksOf(document).filter((l) => /qareen/i.test(l))).toEqual([]);
+  });
+
+  describe('the page around every page', () => {
+    const SET = {
+      NMWC_ENGINE_URL: 'https://engine.example.test',
+      NMWC_ENGINE_KEY_ID: 'made-up',
+      NMWC_ENGINE_KEY: 'k'.repeat(43),
+      VERCEL_ENV: '',
+    };
+    const network = vi.fn();
+    /** The real layout, for this role and with these settings. */
+    async function around(role: string, settings: Record<string, string>) {
+      h.role = role;
+      for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
+      vi.stubGlobal('fetch', network);
+      vi.doMock('@/app/actions/auth', () => ({ logoutAction: async () => {} }));
+      const { prisma } = await import('@/lib/db');
+      Object.assign(prisma, { notification: { groupBy: async () => [] } });
+      const { default: AppLayout } = await import('@/app/(app)/layout');
+      return render(await AppLayout({ children: <p>The page itself</p> })).container;
+    }
+    afterEach(() => {
+      network.mockReset();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+      vi.doUnmock('@/app/actions/auth');
+    });
+
+    it.each<[string, string, Record<string, string>, string[]]>([
+      // The side menu and the phone bar: both, or neither.
+      ['a salesman, connected', 'SALESMAN', SET, ['Qareen /qareen', 'Qareen /qareen']],
+      ['a salesman, not connected', 'SALESMAN', { ...SET, NMWC_ENGINE_KEY: '' }, []],
+      ['a salesman, on a preview', 'SALESMAN', { ...SET, VERCEL_ENV: 'preview' }, []],
+      ['a Manager, connected', 'MANAGER', SET, []],
+      ['a Manager, not connected', 'MANAGER', { ...SET, NMWC_ENGINE_KEY: '' }, []],
+    ])(
+      '%s: it reads the settings and asks no engine',
+      async (_name, role, settings, want) => {
+        const root = await around(role, settings);
+        expect(screen.getByText('The page itself')).toBeTruthy();
+        expect(linksOf(root).filter((l) => /qareen/i.test(l))).toEqual(want);
+        expect(network).not.toHaveBeenCalled();
+      },
+      30_000 // the first one loads the layout
+    );
+  });
+});

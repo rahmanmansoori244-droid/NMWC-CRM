@@ -446,6 +446,7 @@ describe('every route handler that acts for a user refuses a flagged session wit
     ['GET /api/exports/customers', async () => (await import('@/app/api/exports/customers/route')).GET(req('/api/exports/customers'))],
     ['GET /api/exports/changes', async () => (await import('@/app/api/exports/changes/route')).GET(req('/api/exports/changes'))],
     ['GET /api/perf-probe', async () => (await import('@/app/api/perf-probe/route')).GET()],
+    ['POST /api/qareen/[op]', async () => (await import('@/app/api/qareen/[op]/route')).POST(req('/api/qareen/ask', { method: 'POST', body: {} }), params({ op: 'ask' }))],
   ];
 
   beforeAll(async () => {
@@ -459,6 +460,7 @@ describe('every route handler that acts for a user refuses a flagged session wit
       import('@/app/api/exports/customers/route'),
       import('@/app/api/exports/changes/route'),
       import('@/app/api/perf-probe/route'),
+      import('@/app/api/qareen/[op]/route'),
     ]);
   }, LOAD_TIMEOUT);
 

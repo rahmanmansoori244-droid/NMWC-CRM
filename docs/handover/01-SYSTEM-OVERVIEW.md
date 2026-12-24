@@ -79,7 +79,8 @@ These four rules protect production. Each has a real incident behind it
 - **New customers** go through a multi-step approval chain (cash or credit).
 - **The Data Steward** imports the masters, resolves duplicates and runs the Temix
   batches.
-- **Language and time:** the UI is English. Business logic runs on Oman time
+- **Language and time:** the UI is English; a salesman can read Qareen's two screens in
+  Arabic (2026-12, §4.19). Business logic runs on Oman time
   (UTC+4, fixed offset). The workweek is Sunday to Thursday, 08:00–17:00
   (`lib/working-hours.ts`, `lib/tz.ts`). Scheduled jobs are written in UTC.
 - **Where it runs:** the production app is `https://nmwc-cm.vercel.app`; its health
@@ -122,6 +123,7 @@ flowchart LR
     lib -- "S3 API" --> photos
     lib -.->|scrubbed errors| sentry["Sentry"]
     lib -.->|ops alerts| hook["ALERT_WEBHOOK_URL"]
+    lib -.->|"signed; off until configured"| engine["Qareen's engine<br/>(NMWC sales dashboard)"]
 
     build["Vercel build<br/>prisma migrate deploy"] -- "DIRECT_URL (owner)" --> db
     ops["Operator scripts<br/>scripts/ops, scripts/golive"] -- "DIRECT_URL (owner)" --> db
@@ -135,8 +137,9 @@ flowchart LR
 |---|---|---|
 | Web app | Next.js 15.5 App Router, React 19, TypeScript, Tailwind 3.4. Server components and server actions. `typedRoutes` is on. | `app/`, `components/nmwc/`, `next.config.ts` |
 | Server logic | `'use server'` modules export the server actions. Shared domain and infrastructure code lives in `lib/`. | `services/*.ts`, `lib/*.ts` |
-| HTTP routes | 17 route handlers: auth, field-form submits, photos, exports, health, crons, ops, a perf probe. | `app/api/**/route.ts` |
+| HTTP routes | 19 route handlers: auth, field-form submits, photos, exports, health, crons, ops, a perf probe, Qareen. | `app/api/**/route.ts` |
 | Auth | next-auth 5 (beta.32), Credentials provider, JWT sessions; a sign-in lasts at most 8 hours from signing in, however active (`lib/sign-in-limit.ts`, since 2026-11-11), `__Host-` cookie. | `auth.config.ts`, `lib/auth.ts`, `lib/session.ts`, `middleware.ts` |
+| Salesman's companion | Qareen (2026-12): the CRM server asks an engine on another NMWC system, each call signed. No new dependency; absent unless its three variables are set. | `lib/qareen/`, `services/qareen-actions.ts`, `app/(app)/qareen/`, `app/api/qareen/[op]`, `components/qareen/` |
 | Database | Prisma 6 on PostgreSQL hosted by Neon. 24 models, 23 migrations. | `prisma/schema.prisma`, `prisma/migrations/`, `lib/db.ts` |
 | Files | Cloudflare R2, two buckets: `nmwc-photos` (photos and documents) and `nmwc-backups` (encrypted nightly database dumps). Separate credentials per bucket. | `lib/r2.ts`, `.github/workflows/db-backup.yml` |
 | Hosting | Vercel Pro, functions in region `iad1`, `maxDuration` 60 s. | `vercel.json` |
@@ -311,7 +314,7 @@ the owner decisions of 2026-10-11, branch `claude/credit-flow`). Checks live in
 
 | Role | Sees | Lands on | Can do |
 |---|---|---|---|
-| `SALESMAN` | His own route only | `/today` | Enrich customers on his route (update requests). The **only** role that starts a new-customer request, a close-shop request or a reactivation request. Uploads and attaches photos he captured. `legalName` is always locked for him; `crNumber` is locked on CREDIT customers. On a credit request he holds the **signed-application step**: he uploads the customer's signed and stamped credit application (`services/signed-form.ts`). Sends renewed credit papers of the credit customers on his route (4.18). The only role that cannot print. |
+| `SALESMAN` | His own route only | `/today` | Enrich customers on his route (update requests); since 2026-12 also Qareen, when it is switched on (§4.19). The **only** role that starts a new-customer request, a close-shop request or a reactivation request. Uploads and attaches photos he captured. `legalName` is always locked for him; `crNumber` is locked on CREDIT customers. On a credit request he holds the **signed-application step**: he uploads the customer's signed and stamped credit application (`services/signed-form.ts`). Sends renewed credit papers of the credit customers on his route (4.18). The only role that cannot print. |
 | `SUPERVISOR` | His direct reports' routes | `/approvals` | Approves the **Supervisor step** for his reports. Sees "My team". Exports his team's routes. Cannot edit customers. |
 | `MANAGER` | His managed regions | `/dashboard` | **Direct write**: his edits apply at once, with no approval (audited). A renewed credit paper he sends is the exception: the region's Accountant approves it (4.18). Acts as the **fallback approver on the Supervisor step** for any request whose branches overlap his regions. The **only** role that decides reactivations. Archives a customer when every live branch is in his regions. Administers `SALESMAN` and `SUPERVISOR` accounts, and routes, in his regions. Exports, reads the audit log, the Service status page and the dashboard of his regions (4.17). |
 | `STEWARD` (Data Steward) | Everything | `/import` | Imports, duplicates and merge, Temix batches, direct write, archive. Creates regions and routes. Administers every role. Exports, audit log, Service status, the dashboard (from the menu). |
@@ -874,6 +877,24 @@ refuses every decision on one; before going back to it, read
 [OPERATIONS §4](../OPERATIONS.md). What the owner was not asked is in
 [04 A10](04-PENDING-WORK.md).
 
+### 4.19 Qareen, the salesman's companion
+
+`/qareen` and `/qareen/chat` (2026-12) are a salesman's first tab, and only a salesman's, once
+the owner has switched it on ([OPERATIONS §5o](../OPERATIONS.md)). The app still opens on
+`/today`.
+
+- **Where the answers come from.** The CRM server asks an engine on the NMWC sales dashboard,
+  another system, and signs each call (`lib/qareen/client.ts`). The browser never calls it: a
+  page that is alive talks to `app/api/qareen/[op]`, which runs the server actions. The CRM
+  works out no figure and keeps none of the answers.
+- **Who is asking** is his CRM account id, read again from the database at each call
+  (`lib/qareen/identity.ts`). The dashboard's administrator links the accounts.
+- **Language.** English or Arabic, for these two screens only (`lib/qareen/i18n.ts`).
+- **Shops near him.** After he has pressed "Use my location" on the screen, his position goes
+  to the dashboard each time he opens it on a working day between 06:00 and 20:00, and whenever
+  he presses. The CRM keeps none; the audit log says that he agreed, and when.
+- **When the engine does not answer,** the screen says so and the rest of the CRM goes on.
+
 ---
 
 ## 5. Data model essentials
@@ -935,12 +956,13 @@ from `lib/compliance/pii-classification.ts`.
 
 | Path | What lives there |
 |---|---|
-| `app/(app)/` | The signed-in pages: `home` (redirects to the role's landing page), `today`, `customers` (list, detail, edit, new, history, renew-papers), `approvals`, `reactivations`, `work`, `rejected`, `team`, `dashboard`, `users`, `routes`, `import`, `export`, `temix`, `temix-daily`, `duplicates`, `audit`, `status`, `notifications`, `profile`. `layout.tsx` redirects signed-out users to `/login`. |
+| `app/(app)/` | The signed-in pages: `home` (redirects to the role's landing page), `today`, `customers` (list, detail, edit, new, history, renew-papers), `approvals`, `reactivations`, `work`, `rejected`, `team`, `dashboard`, `users`, `routes`, `import`, `export`, `temix`, `temix-daily`, `duplicates`, `audit`, `status`, `notifications`, `profile`, `qareen`. `layout.tsx` redirects signed-out users to `/login`. |
 | `app/(auth)/`, `app/actions/auth.ts` | The sign-in page and the login and logout server actions. |
-| `app/api/` | Route handlers: `auth`, `forms/[form]`, `photos/*`, `exports/*`, `health`, `cron/*`, `ops/backup-report`, `perf-probe`. |
+| `app/api/` | Route handlers: `auth`, `forms/[form]`, `photos/*`, `exports/*`, `health`, `cron/*`, `ops/backup-report`, `perf-probe`, `qareen/[op]`. |
 | `components/nmwc/` | Shared UI components (photo slot, GPS button, sidebar, cards, modals). |
+| `components/qareen/` | The two screens of Qareen (§4.19). |
 | `lib/` | Domain and infrastructure: `access`, `permissions`, `session`, `auth`, `audit`, `csp`, `rate-limit`, `approval-chains`, `escalation`, `working-hours`, `submission*`, `excel`, `temix`, `r2`, `heartbeat`, `health`, `logger`, `scrub`. Sub-folders: `validation/` (zod schemas), `ops/` (go-live account and route lists, and `required-secrets.ts`), `compliance/` (PII classification). |
-| `services/` | The server actions (`'use server'`): `edits`, `creates`, `signed-form`, `paper-renewals`, `photos`, `prints`, `reactivations`, `imports`, `import-fixes`, `import-review`, `temix-daily*`, `exports`, `customer-export`, `duplicates`, `temix`, `users`, `routes`, `customers`, `password`, `saved-views`, `notifications-actions`. |
+| `services/` | The server actions (`'use server'`): `edits`, `creates`, `signed-form`, `paper-renewals`, `photos`, `prints`, `reactivations`, `imports`, `import-fixes`, `import-review`, `temix-daily*`, `exports`, `customer-export`, `duplicates`, `temix`, `users`, `routes`, `customers`, `password`, `saved-views`, `notifications-actions`, `qareen-actions`. |
 | `prisma/` | `schema.prisma`, `migrations/`, the seeds (which write as soon as they run) and `inspect-pending-edit.ts`. The historical `test-*.ts` and `inject-test-edits.ts` were deleted on 2026-10-11 (owner decision; git history keeps them). Every script here refuses production unless `--expect-host` names it ([OPERATIONS §5j](../OPERATIONS.md)). Read [AUDITOR-BRIEF §2](../../AUDITOR-BRIEF.md#2-ground-rules-for-you-the-auditor) before running anything here. |
 | `scripts/ops/` | Operator tools: `smoke.ts`, `verify-load.ts`, `app-role.ts`, `restore-verify.ts`, R2 checks (`r2-photos-versioning.ts`), and one-off production fixes (for example `requeue-untracked.ts`, `zero-credit-limits.ts`, `rescore-completeness.ts`, `visitdays-from-sheets.ts`) that take `--expect-host` and write only with `--apply` (`visitdays-from-sheets.ts` also with `--reverse <runId> --confirm`, which undoes one of its own runs). Owner-run; see [`docs/HANDOVER.md` §5](../HANDOVER.md#5-production-how-to-read-and-write-safely). |
 | `scripts/golive/` | `build-masters.ts` (builds the go-live master files from the business sources), `bootstrap-accounts.ts`, `audit-accounts.ts`, `verify-credentials.ts`. They read or write `golive-data/`, which is gitignored and private. |

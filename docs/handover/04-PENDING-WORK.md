@@ -421,6 +421,28 @@ Built on the branch: the rules the app keeps added to the database NOT VALID, wi
 - **The guides** say nothing about renewed papers, and `docs/guide/` has none for the Accountant (B1.6).
 - **The first production night** is the first proof that the app's storage key may delete (C6).
 
+### A11. Qareen (branches `claude/qareen-engine` and `claude/qareen-screens`): open questions
+
+Built: a salesman's day, his chat and the shops near him, drawn from an engine on the NMWC sales dashboard ([OPERATIONS §5o](../OPERATIONS.md)). Off until the owner sets its three variables (C16).
+
+| Question | Default built | P |
+|---|---|---|
+| **The register's blanks** (DATA-RESIDENCY-REGISTER P10, P11 and action 4c): where the dashboard runs, under which agreements, how long it keeps a salesman's words, who besides BI reads them and sees where he was, whether the salesmen were told. | [marked **[OWNER]**] | P1 |
+| **The words.** The privacy notice and seven more lines are approved, in English only (`lib/qareen/i18n.ts` names them). All the other wording is the owner's draft until he has seen sample pages, and the Arabic waits for a native reader. Two remarks for that reader: in the privacy notice "it can be wrong" can be read as said of the BI team, and "switched off for you" does not sound natural. | [the drafts, word for word] | P1 |
+| **The contract text** of the engine's two location calls; above all whether its list can be "near his last position" after he switched location off, because the line "Location is off" is then not true. | [read with tolerance: only the list and whether it is his route's] | P2 |
+| **Lines without an approved text:** his sign-in has ended while he writes; the phone is looking for his position; a title for the location card where the day has no such list; his position was not found; he has no signal; the language could not be changed; his last question was not sent, and the chat is closed now. | [the nearest approved line, or none: "Location is off" also when no position was found in time, "Qareen cannot be reached just now" for a missing signal and for the language; for the last one only why the chat is closed, and his words are in the box again once it has one] | P2 |
+| **May a phone's browser translate Qareen's pages?** Then what stands on them goes to the company that makes the browser. | [nothing stops it; the registers do not name it] | P2 |
+| **The invitation to ask in an empty chat,** also while the chat is closed? | [yes, above the line that says when he can ask again] | P2 |
+| **The round button to the chat:** its white sign is too faint on amber for the contrast rule (WCAG AA). A dark sign? | [white, as in the owner's picture] | P2 |
+
+**Decided by the owner on 2026-12-23,** and built: a position goes out without a touch only between 06:00 and 20:00, each time the day's page opens on a working day (also when he comes back from the chat, when a page that waited turns into his day, and when he looks in the morning at a page left open over night; on an iPhone only after a press at each opening: read, not tried on one). The audit log records that he agreed and that this ended. No button for taking it back: he can block Location for the whole CRM, which also stops **Capture GPS**; when he next opens Qareen on a working day his agreement ends, and it stays ended until he presses again.
+
+**Known and left.** The first two are Next's own behaviour: look at them again at its next upgrade, and once the waiting branches that change `lib/leave-guard.ts` are merged.
+
+- A page he tapped long ago and that fails to load late can still take him out of the chat, and the words in the box are gone. This is older than Qareen.
+- A page that arrives after he has already gone Back is kept unseen, and shown later as if it were new. A note he has told Qareen meanwhile is then missing on his day until it is looked at again. And if another man has signed in in a second tab of the same phone, the first man's page can stand there until something is tapped; no position is asked for from it.
+- When his page has to be loaded anew (his sign-in has ended) and the line is very slow, that load can take him away from a page he has opened meanwhile. The waiting branch `claude/forms-keep-work` ends such a load at his next tap.
+
 ## B. Engineering follow-ups
 
 Unless a row says otherwise, the Engineer does these and no business decision is needed.
@@ -500,7 +522,7 @@ The source is AUDITOR-BRIEF Appendix A. HANDOVER §6.3 has the historical size e
 | 21, 23 | Not installable; no offline queue; no offline photos. Today there are drafts in browser storage only (an owner decision) | L each | P3 |
 | 24 | Nothing measures plan adherence | L | P3 |
 | 25 | Today covers only part of the route. `/today?view=no-day` (2026-10-04) lists branches with no visit day; whether that closes the item is the owner's call | S | P3 |
-| 26 | Arabic exists only in the guides: the stale `docs/guide/` set and the 2026-10-04 set in the private pack (B1.6). The app's own screens have none | L | P2 |
+| 26 | Arabic: Qareen's two screens have it (2026-12, A11); no other screen of the app does. Besides them only the guides: the stale `docs/guide/` set and the 2026-10-04 set in the private pack (B1.6) | L | P2 |
 | 27 | Notifications are in-app only → A1.11 (built 2026-10-05, not merged; e-mail off until the owner switches it on) | — | P2 |
 | 29, 30, 31 | No API, no machine accounts, no feature flags or staging | M–L each | P3 |
 | 32 | Five integration suites do not run in CI's database job, each for the reason `tests/unit/ci-gates-guard.test.ts` gives (`build-chain-data`, `uat-load`, `golive-rehearsal`, `clean-start-flow`, `clean-start-watch`). `golive-rehearsal` reads `golive-data/` and cannot run there | S–M | P3 |
@@ -727,6 +749,13 @@ These need account access or an owner decision, not code. Whether each one is al
 - **Who:** Owner. **Effort:** S.
 
 ---
+
+### C16. Switch Qareen on — P2
+
+- **What.** Set `NMWC_ENGINE_URL`, `NMWC_ENGINE_KEY_ID` and `NMWC_ENGINE_KEY` on Vercel **Production** only and redeploy, in the order of [OPERATIONS §5o](../OPERATIONS.md), once the P1 questions of A11 are answered: the register's blanks, and the words with their Arabic. The sales dashboard's administrator then links the salesmen; until that is done, a salesman reads "Qareen is not set up for you yet".
+- **Why it matters.** Until then nobody has the tab and nothing is sent.
+- **Where.** OPERATIONS §5o; CREDENTIAL-ROTATION.md, "The Qareen key"; DATA-RESIDENCY-REGISTER P10, P11 and its action 4c.
+- **Who:** Owner, with the sales dashboard's administrator. **Effort:** S.
 
 ## D. Data and ERP work in progress
 

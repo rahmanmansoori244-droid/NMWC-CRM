@@ -29,6 +29,9 @@ that differ from the app (B1.6), the Arabic text is older than the English (re-b
 item 26), and the screenshots in `img/` were captured from production during the May 2026
 pilot (AUDITOR-BRIEF §14).
 
+No guide here covers Qareen (2026-12) yet, and the sentences that say every action is logged do
+not hold for it.
+
 To rebuild, see "Rebuilding the guides in `docs/guide/`" under B1.6. Note that
 `npm run guide:roles` writes every role guide's HTML from the script before it renders the
 PDFs, so review the HTML diff it leaves, not only the PDFs.

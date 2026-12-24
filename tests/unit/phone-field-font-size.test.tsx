@@ -185,7 +185,11 @@ describe('the other fields a salesman types into', () => {
   });
 
   // Too many server props to render here; every field in them names its own size.
-  it.each(['app/(app)/customers/[id]/edit/EnrichmentForm.tsx', 'components/nmwc/BranchStatusActions.tsx'])(
+  it.each([
+    'app/(app)/customers/[id]/edit/EnrichmentForm.tsx',
+    'components/nmwc/BranchStatusActions.tsx',
+    'components/qareen/ChatView.tsx',
+  ])(
     '%s',
     async (file) => {
       const els = jsxElements(readFileSync(file, 'utf8'), file).filter(

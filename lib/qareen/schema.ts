@@ -94,7 +94,6 @@ const chip = z.object({
 const item = z.object({
   /** Can be missing: '' here, and what stands under it is drawn. */
   name: text.nullish().transform((v) => v ?? ''),
-  customerNo: maybe,
   sub: maybeEach(text),
   amount: maybe,
   chips: maybeEach(chip),
@@ -169,12 +168,17 @@ const banner = z.object({
   dates: maybe,
 });
 
-/** The one reader of `figures`: see the header. In the engine's order; null when in doubt. */
+/**
+ * The one reader of `figures`: see the header. In the engine's order; null when in doubt. A bar is
+ * 0 to 100 wide and no more than that goes to the phone: where the card says "below 0%", or rounds,
+ * the page must not hold the number itself.
+ */
 function classBars(figures: unknown): number[] | null {
   const board = objectOf(objectOf(figures)?.board);
   if (board?.available !== true || !Array.isArray(board.rows)) return null;
   const bars = board.rows.map((row) => objectOf(row)?.pct);
-  return bars.every((n): n is number => typeof n === 'number' && Number.isFinite(n)) ? bars : null;
+  if (!bars.every((n): n is number => typeof n === 'number' && Number.isFinite(n))) return null;
+  return bars.map((n) => Math.round(Math.max(0, Math.min(100, n))));
 }
 
 const readyDay = z
@@ -267,6 +271,14 @@ const chatPage = z.object({
 const taken = z.object({ outcome: z.enum(['started', 'replay']), day: isoDay, turn: count });
 const notTaken = z.object({ outcome: z.enum(NOT_TAKEN) });
 const done = z.object({ ok: z.literal(true), already: z.boolean().catch(false) });
+/**
+ * The shops near him. The contract text of the two location calls is not here yet (2026-12-23),
+ * so the reader takes the list and one word, `source`, and nothing else can fail it. The raw
+ * shops, the time and the channel beside the list stay on the server: no screen needs them.
+ */
+const nearby = z
+  .object({ section: orNull(section), source: orNull(text) })
+  .transform(({ section, source }) => ({ section, ofRoute: source === 'route' }));
 
 export type Chip = z.output<typeof chip>;
 export type Item = z.output<typeof item>;
@@ -289,6 +301,11 @@ export type AskAnswer =
   | { outcome: 'not_ready'; status: QareenStatus };
 export type PollAnswer = PolledTurn | ClosedAnswer;
 export type DoneAnswer = z.output<typeof done> | ClosedAnswer;
+/**
+ * `ofRoute`: the engine says that this is his route's list, not one near a position. A status that
+ * comes alone: the page it was asked from is out of date.
+ */
+export type NearbyAnswer = z.output<typeof nearby> | ClosedAnswer | { status: 'no_page_today' };
 
 /**
  * `code`: what the log line says. `strange`: a code we do not know, or a page of another day
@@ -401,4 +418,20 @@ export function parseDone(json: unknown): Parsed<DoneAnswer> {
   const { status, ok, already } = e.o;
   if (ok === undefined && isIn(CLOSED, status)) return statusAlone(status);
   return fits<DoneAnswer>(done, json, already === true ? 'already' : 'done');
+}
+
+/** POST /me/location and GET /me/nearby. */
+export function parseNearby(json: unknown): Parsed<NearbyAnswer> {
+  const e = envelope(json);
+  if (!e.ok) return e;
+  const { status, outcome } = e.o;
+  if (isIn(CLOSED, status)) return statusAlone(status);
+  // His day off, declared after his page was drawn: no shops near him are shown and no position is
+  // asked for (owner, 2026-12-22), whatever was sent.
+  if (status === 'no_page_today') {
+    return { ok: true, value: { status }, code: status, strange: false };
+  }
+  const odd = outcome != null && !isIn(['stored', 'outside_oman'], outcome);
+  const code = odd ? `unknown:${shown(outcome)}` : shown(outcome ?? status ?? 'list');
+  return fits<NearbyAnswer>(nearby, json, code, odd);
 }

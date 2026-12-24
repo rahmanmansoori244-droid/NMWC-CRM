@@ -9,8 +9,8 @@
  * his words in it. So this file pins who may name what.
  *
  * Every check reads comment-stripped source or the parser's tree, and every detector is run on a
- * made-up bad line and a made-up good one first: the screens are not built yet (part 2), and a
- * check that finds nothing to read must still be able to fail.
+ * made-up bad line and a made-up good one first: a check that finds nothing to read must still be
+ * able to fail.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -31,7 +31,7 @@ const TIMEOUT = 60_000;
 const ACTIONS = 'services/qareen-actions.ts';
 /** The modules that run on the server only: one calls the engine, one asks for the key, one says who asks. */
 const SERVER_ONLY = ['lib/qareen/client.ts', 'lib/qareen/config.ts', 'lib/qareen/identity.ts'];
-/** Where the screens and their route stand (part 2). */
+/** Where the screens and their route stand. */
 const SCREENS = ['components/qareen', 'app/(app)/qareen', 'app/api/qareen'];
 
 function filesOf(dir: string, kind: RegExp): string[] {
@@ -258,11 +258,16 @@ describe('who may call the engine', () => {
     expect(isClientFile("import x from 'y';\n'use client';")).toBe(false);
   });
 
-  it('only the actions do: not the layout, so an engine that is slow or down slows no other page', () => {
-    expect(APP.filter((f) => imports.get(f)!.includes('lib/qareen/client'))).toEqual([ACTIONS]);
+  it('only its two pages and the actions do: not the layout, so an engine that is slow or down slows no other page', () => {
+    expect(APP.filter((f) => imports.get(f)!.includes('lib/qareen/client'))).toEqual([
+      'app/(app)/qareen/(day)/page.tsx',
+      'app/(app)/qareen/chat/page.tsx',
+      ACTIONS,
+    ]);
     const layout = imports.get('app/(app)/layout.tsx')!;
     expect(layout.length).toBeGreaterThan(3);
-    expect(layout.filter((m) => /qareen/i.test(m))).toEqual([]);
+    // A yes or no from the settings, for the menu.
+    expect(layout.filter((m) => /qareen/i.test(m))).toEqual(['lib/qareen/config']);
   });
 
   it('nobody outside Qareen’s own screens does it through an action either', () => {
@@ -324,8 +329,9 @@ describe('who may call the engine', () => {
 
     const found = APP.filter((f) => imports.get(f)!.includes('lib/qareen/client')).flatMap((f) => askers(f, src(f)));
     expect(found.length).toBeGreaterThan(3);
-    expect([...new Set(found)]).toEqual(['salesman']);
-    // And that one adds nothing of its own.
+    expect([...new Set(found)]).toEqual(['qareenVisitor', 'salesman']);
+    // And those two add nothing of their own.
+    expect(src('lib/qareen/page.ts')).toMatch(/let actor: QareenActor;\s*try \{\s*actor = await qareenIdentity\(\);\s*\}/);
     expect(src(ACTIONS)).toMatch(/async function salesman\(\): Promise<QareenActor> \{\s*await requireActor\(\);\s*return qareenIdentity\(\);\s*\}/);
   });
 
@@ -380,7 +386,32 @@ describe('an answer is his alone', () => {
   it('nothing of Qareen’s keeps one between two requests', () => {
     expect(keeps('x.ts', "'use cache';\nconst m = new Map();\nlet last = null;")).toEqual(["'use cache", 'new Map', 'a module variable']);
     expect(keeps('x.ts', "import { cache } from 'react';\nexport const f = cache(async () => { let n = 1; return n; });")).toEqual([]);
-    expect(QAREEN.flatMap((f) => keeps(f, src(f)).map((k) => `${f}: ${k}`))).toEqual([]);
+    const found = QAREEN.flatMap((f) => keeps(f, src(f)).map((k) => `${f}: ${k}`));
+    // One module remembers something, in the browser's own tab and for as long as the document
+    // lives: which page objects it has shown and when, how often it has changed something at the
+    // engine, the language picked last, that the browser refused the location, and which question
+    // was sent last (its day and number). No answer, no name, no place.
+    // And one text of his, `unheard`: a question that was on its way when he left the chat, or that
+    // the chat had closed over, with his account. If it was not taken, a chat puts his words back
+    // as soon as it has a box; without it a note he believes is saved would be lost without a word.
+    // It is handed out once, to that account only, and gone when it was taken, at Sign out and with
+    // the document (qareen-browser.test.ts, qareen-chat-return.test.tsx).
+    // That drawing on the server writes none of all this: qareen-fresh-day.test.tsx.
+    const TAB = 'lib/qareen/browser.ts';
+    expect(found.filter((k) => !k.startsWith(TAB))).toEqual([]);
+    const own = parse(TAB, src(TAB)).statements.filter(ts.isVariableStatement).flatMap((s) => s.declarationList.declarations.map((d) => d.name.getText()));
+    expect(own.filter((n) => !/^[A-Z_]+$/.test(n))).toEqual([
+      'changes',
+      'shownOn',
+      'isKeptCopy',
+      'picked',
+      'langOf',
+      'refused',
+      'sends',
+      'sending',
+      'lastQuestion',
+      'unheard',
+    ]);
   });
 
   /** The constants of a module that begin empty: such a one is there to be filled. */
@@ -467,7 +498,7 @@ describe('nothing of Qareen’s reports by itself', () => {
   }, TIMEOUT);
 });
 
-describe('the screens (part 2: these folders are empty until then)', () => {
+describe('the screens', () => {
   /** The utility a class word applies, without its variants (a colon in brackets is not one). */
   function base(word: string): string {
     let depth = 0;
@@ -523,6 +554,44 @@ describe('the screens (part 2: these folders are empty until then)', () => {
 
   it('no markup from a text, and no side that Arabic would not turn round', () => {
     const files = ['components/qareen', 'app/(app)/qareen'].flatMap(walk);
+    expect(files.length).toBeGreaterThan(20);
     expect(files.flatMap((f) => problems(f, src(f)).map((p) => `${f}: ${p}`))).toEqual([]);
+  });
+});
+
+describe('what a page may do on the phone', () => {
+  const inBrowser = () =>
+    QAREEN.filter((f) => ![...SERVER_ONLY, ACTIONS, 'lib/qareen/page.ts'].includes(f) && !f.startsWith('app/api/'));
+  const found = (r: RegExp, code: string) => [...code.matchAll(r)].map((m) => m[0]);
+
+  it('keeps nothing on it, watches no position, repeats nothing on a timer of its own', () => {
+    const WAYS = /\b(?:localStorage|sessionStorage|indexedDB|watchPosition|setInterval)\b|\bcaches\.|\bdocument\.cookie\b/g;
+    expect(found(WAYS, "localStorage.setItem('x', text); navigator.geolocation.watchPosition(f);")).toEqual(['localStorage', 'watchPosition']);
+    expect(inBrowser().length).toBeGreaterThan(20);
+    expect(inBrowser().flatMap((f) => found(WAYS, src(f)).map((w) => `${f}: ${w}`))).toEqual([]);
+    expect(inBrowser().filter((f) => /\bgetCurrentPosition\b/.test(src(f)))).toEqual(['components/qareen/NearbyCard.tsx']);
+  });
+
+  it('every call of a live page goes through the route; only two plain forms name an action', () => {
+    expect(QAREEN.filter((f) => f.startsWith('components/') && imports.get(f)!.includes('services/qareen-actions'))).toEqual([
+      'components/qareen/LanguageSwitch.tsx',
+      'components/qareen/Notes.tsx',
+    ]);
+    expect(QAREEN.filter((f) => /\bfetch\(/.test(src(f))).sort()).toEqual(['lib/qareen/browser.ts', 'lib/qareen/client.ts']);
+  });
+
+  it('only the day has its page drawn again: a redraw without an answer would take his words from the chat', () => {
+    expect(QAREEN.filter((f) => /\brouter\.refresh\(/.test(src(f)))).toEqual(['components/qareen/FreshDay.tsx']);
+    for (const f of ['ChatView', 'ChatLog']) {
+      expect(src(`components/qareen/${f}.tsx`)).not.toMatch(/\buse(?:Router|Transition|ActionState)\b/);
+    }
+  });
+
+  it('the day has its loading screen for itself; a page drawn for another man keeps nothing of the first', () => {
+    expect(existsSync('app/(app)/qareen/loading.tsx')).toBe(false);
+    for (const p of ['(day)', 'chat']) {
+      expect(existsSync(`app/(app)/qareen/${p}/loading.tsx`), p).toBe(true);
+      expect(src(`app/(app)/qareen/${p}/page.tsx`), p).toContain('key={actor.id}');
+    }
   });
 });

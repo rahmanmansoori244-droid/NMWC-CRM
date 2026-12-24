@@ -44,6 +44,10 @@ const EVENT_ONLY: Record<string, { count: number; why: string }> = {
     count: 1,
     why: 'PRINT of a customer form (owner decisions 2026-10-11, part C): records a read, nothing else is written, and fails closed — the print is not started without its row. The credit application PRINT row commits in the transaction that reads the alert it answers',
   },
+  'services/qareen-actions.ts': {
+    count: 1,
+    why: 'that a salesman agreed to share his location with Qareen, and that this ended (owner decision 2026-12-23): the yes itself is a cookie on his phone, nothing else is written here, and it fails closed — without its row no position is sent',
+  },
   'services/duplicates.ts': {
     count: 2,
     why: 'Mark distinct and its undo: the audit row IS the record (an append-only ledger read by the detector); there is no other write',

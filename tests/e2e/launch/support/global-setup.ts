@@ -36,6 +36,8 @@ import {
   redact,
 } from './env';
 import { OMAN_TODAY, RUN_OMAN_DATE } from './oman';
+import { startFakeQareen } from './fake-qareen';
+import { QAREEN_PORT } from './qareen-env';
 import { seedPhoto } from './photos';
 import { smallHash } from './ids';
 import { r2BucketName } from './r2';
@@ -58,13 +60,18 @@ function log(msg: string): void {
   console.log(`[launch setup] ${msg}`);
 }
 
-export default async function globalSetup(_config: FullConfig): Promise<void> {
+export default async function globalSetup(
+  _config: FullConfig
+): Promise<void | (() => Promise<void>)> {
   if (!launchEnabled()) {
     log('RUN_LAUNCH_E2E is not 1 — nothing to prove; every launch test will skip.');
     return;
   }
   assertNotProduction();
   const t0 = Date.now();
+  // Qareen's own step: a stand-in for its engine. Playwright runs what is returned here at the end.
+  const engine =
+    process.env.E2E_STEP === 'qareen' ? await startFakeQareen(QAREEN_PORT, RUN_OMAN_DATE) : null;
   log(
     `run ${RUN_ID} · Oman date ${RUN_OMAN_DATE} (${OMAN_TODAY}) · server ${SERVER_MODE} at ${BASE_URL} · ` +
       `R2 bucket ${hasR2 ? r2BucketName() : '(not configured — photo tests skip)'}`
@@ -193,6 +200,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
     throw new Error(`[launch setup] the probe world left rows behind: ${JSON.stringify(probeLeftovers)}`);
   }
   log(`probes ${JSON.stringify({ ...results, aliasResolved: process.env.E2E_ALIAS_OK === '1' })} · ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  return engine?.stop;
 }
 
 let probeLeftovers: Record<string, number> = {};

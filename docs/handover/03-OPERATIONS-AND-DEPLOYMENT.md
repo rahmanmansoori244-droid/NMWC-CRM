@@ -50,6 +50,7 @@ and it says where they are out of date ([§2.5](#25-read-first-and-what-is-stale
 | Errors and traces | Sentry (`NEXT_PUBLIC_SENTRY_DSN`) | See [§10](#10-health-and-monitoring). |
 | CI, backups, drills, checks | GitHub Actions in this repository ([`.github/workflows/`](../../.github/workflows)) | See [§4.4](#44-what-ci-does-and-what-green-means) and [§9](#9-scheduled-jobs). |
 | Schedules | Vercel cron, GitHub Actions schedules, and cron-job.org (being retired) | See [§9](#9-scheduled-jobs). |
+| Salesman's companion (Qareen) | An engine on the NMWC sales dashboard, another system; the CRM server calls it | Off unless three Production variables are set. The CRM keeps nothing of it ([OPERATIONS §5o](../OPERATIONS.md)). |
 
 Console links for each provider are in [OPERATIONS §2](../OPERATIONS.md#2-where-data-lives).
 [SECRETS-INVENTORY §2](../SECRETS-INVENTORY.md#2-runtime-variables-vercel--production--environment-variables)
@@ -522,6 +523,7 @@ The procedure is [OPERATIONS §4](../OPERATIONS.md#4-deploy). In short:
 |---|---|
 | Bad application code, no migration | Instant Rollback, then a revert PR. |
 | The insights dashboard (`/dashboard`) is slow or broken | `INSIGHTS_DASHBOARD_DISABLED=true` in Vercel Production, then **Redeploy**: the page shows a notice and links and runs no dashboard query. Or Instant Rollback (F2 has no migration). |
+| Qareen shows something wrong, or has to stop | In Vercel: Instant Rollback to a deployment made before its variables were set, or delete them and **Redeploy**; or the sales dashboard's administrator removes the key there. Which way when: [OPERATIONS §5o](../OPERATIONS.md). It has no migration. |
 | Bad code that shipped with a migration, and the old build works on the new schema | Instant Rollback. Revert the code but keep the migration (step 3). |
 | The migration itself broke production, or the old build cannot run on the new schema | **Not a rollback.** Reverting a migration is a separate, deliberate database change. Stop and plan it. Never revert a migration without the Tier B review ([HANDOVER §2](../HANDOVER.md#2-how-a-change-is-made-verified-and-merged-here) step 8). A fix-forward through [§4.2](#42-the-gates-in-order) may be the only cure. |
 | Bad data written (an import, a script, a mistake) | A database recovery, not an app rollback. Neon point-in-time recovery reaches back 7 days ([OPERATIONS §6.4](../OPERATIONS.md#64-runbook-a--neon-point-in-time-recovery)). |
@@ -1121,6 +1123,7 @@ start:
 | **DB Backup** is green, but `db-backup` is `stale` or `never` | The warning from the run's "Report the outcome" step | `PROD_CRON_SECRET` is unset or does not match Vercel's `CRON_SECRET` ([SECRETS-INVENTORY §5](../SECRETS-INVENTORY.md#5-rotation-dependencies)) |
 | **R2 bucket settings** run is red | Which of its two checks failed | Expected until the admin tokens exist. The photo-versioning check stays red after that too, because R2 does not support versioning, until F02's backup half is decided ([§8](#8-backups-and-restores)). It never means a backup failed. |
 | A user quotes an error Reference | Vercel Logs and a Sentry search | [OPERATIONS §5g](../OPERATIONS.md#5g-finding-what-happened--logs-and-the-error-reference-item-10-2026-09-27) |
+| Every salesman reads "Qareen cannot be reached" | The `qareen.call` lines in Vercel's logs: the status and the `ref` | [OPERATIONS §5o](../OPERATIONS.md). The rest of the CRM is not affected |
 | A script fails with `B4: DELETE on "AuditLog" is forbidden` | Nothing is wrong: the audit tables are append-only | [OPERATIONS §5e](../OPERATIONS.md#5e-opening-an-audit-maintenance-window-owner-only) |
 | Bad data written | Stop the cause first | [OPERATIONS §6.2](../OPERATIONS.md#62-recovery-objectives), path A |
 

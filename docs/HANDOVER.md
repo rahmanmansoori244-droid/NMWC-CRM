@@ -316,8 +316,21 @@ back; PDF files.
 - **Language.** He can switch Qareen's screens between English and Arabic; no other screen of
   the CRM has Arabic. This narrows the answer of May 2026, "English only" (`docs/BUILD-REPORT.md`).
 - **Never old figures as today's.** Until the day's page is made, he is told that it is not.
+  Yesterday's figures go off the screen a minute after midnight, also in front of him.
 - **The chat.** He sees his last 30 days, and a changed link starts empty. The notice on the
-  screen stands word for word as the owner approved it.
+  screen stands word for word as the owner approved it. No chat text is stored on the phone:
+  a question that did not get through after he had left the chat waits in the open page's
+  memory, for his account only, and stands in the box again as soon as the chat has one for him.
+- **Where he is (2026-12-22).** Asked for on Qareen's screen only, once he pressed the button
+  there; then sent each time he opens it on a working day between 06:00 and 20:00 (owner,
+  2026-12-23), also when he comes back from the chat; at any other hour only when he presses.
+  Never in the background and never on his day off. On an iPhone he has to press at each
+  opening. When the browser or the phone refuses the location, his agreement ends; a button for
+  that is not wanted (same day). The dashboard keeps it for 90 days, where BI can read it; the
+  CRM keeps none, only that he agreed and when (`/audit`).
+- **The look (2026-12-22).** "As in the picture": today's plan with its coloured line and filter
+  buttons, the class list with thin bars. The CRM counts shops under the dashboard's own labels
+  and sets widths; every printed figure is still the dashboard's.
 - **His class.** He sees the salesmen of his class by name, with their place and the percentage
   of their own target, never what they sold or were to sell. For Qareen only: the insights
   dashboard goes on showing no person's figures (04-PENDING A6).
@@ -471,7 +484,8 @@ From the 41-item benchmark list (2026-09-24): **32** three integration suites
 partly done; **15** duplicate scan on open; **17** a merge cannot be undone; **18** no
 data-quality history; **19** the score counts "Address pending"; **21** installable /
 offline; **23** offline photos; **24** plan adherence; **25** Today covers a third of the
-route; **26** Arabic only in old PDFs; **27** notifications are in-app only (built 2026-10-05
+route; **26** Arabic only in Qareen's two screens (2026-12, §4) and in old PDFs;
+**27** notifications are in-app only (built 2026-10-05
 on `claude/notify-email`, not merged; e-mail off until the owner switches it on); **29** no API;
 **30** no machine accounts; **31** no feature flags or staging; **33–35** months-scale
 (visits/orders/surveys/coolers, multi-company, order capture). Item 14's engineering part is

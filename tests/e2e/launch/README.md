@@ -50,7 +50,18 @@ suite refuses that folder and any URL containing `ep-sweet-haze`).
    own server (set `DATABASE_URL`/`DIRECT_URL` to the branch for that run).
    The suite never puts data into the real Temix queue to make them runnable.
 
-4. The final run of the launch build: run both steps (and `--project=iphone`)
+   Qareen (2026-12) has a step of its own, alone as well:
+
+   ```bash
+   RUN_LAUNCH_E2E=1 node scripts/qa/run-with-env.mjs playwright test -c playwright.launch.config.ts --project=qareen
+   ```
+
+   Only there does the server know an engine: a stand-in on this machine
+   (`support/fake-qareen.ts`), which checks every signature, refuses a browser and
+   answers each salesman as his test asks (`planQareen`, `seenByQareen`). In every
+   other step Qareen is off, so those specs also prove that nothing changes without it.
+
+4. The final run of the launch build: run both steps, Qareen's step (and `--project=iphone`)
    with `LAUNCH_FINAL=1` as well (PowerShell: `$env:LAUNCH_FINAL = '1'`).
    Every test the environment keeps from running — no R2, real customers in
    the UAT Temix queue, a real overdue request in the SLA sweep's way, another
@@ -164,6 +175,7 @@ streams back through `/api/photos/<id>`; a **minted** cookie opens a home page;
 | `E2E_CHROMIUM` | newest installed headless shell | browser executable |
 | `E2E_WORKERS` | 4 | parallel files |
 | `E2E_PORT` | 3000 | server port (must be free) |
+| `E2E_QAREEN_PORT` | 55616 | where Qareen's stand-in engine listens, in the step `qareen` only |
 | `E2E_SERVER` | prod | `dev` = `next dev` while authoring (CSP/hydration/perf tests skip themselves) |
 | `E2E_SERVER_DB_CONNECTIONS` | 10 | the server's Prisma pool (`connection_limit`, with `pool_timeout=30`) |
 | `E2E_RUN_BUDGET_MIN` | 120 | how long the run may take, for the clock guard |
@@ -181,6 +193,7 @@ minted cookie and `page.request` all reach the server.
 The server always gets: `TZ=UTC`, `AUTH_URL=NEXTAUTH_URL=http://localhost:<port>`,
 `NOTIFY_EMAIL_ENABLED=''`, `EMAIL_REDIRECT_TO=''`, `ALERT_WEBHOOK_URL=''`,
 `NEXT_PUBLIC_SENTRY_DSN=''`, `MAINTENANCE_MODE=''`, `INSIGHTS_DASHBOARD_DISABLED=''`,
+Qareen's three settings empty (`support/qareen-env.ts`; in the step `qareen` those of the stand-in),
 `DEMO_ACCOUNTS_DISABLED=true`; `BULK_BUDGET_MS` and `RATE_LIMIT_BACKEND` are unset.
 
 ## What it touches

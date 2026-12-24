@@ -26,6 +26,7 @@ import {
   Activity,
   KeyRound,
   FileSpreadsheet,
+  Compass,
 } from 'lucide-react';
 
 type NavItem = {
@@ -51,10 +52,17 @@ const CHANGE_PASSWORD: NavItem = { href: '/profile/change-password', label: 'Cha
  */
 const EXPORT: NavItem = { href: '/export', label: 'Export', icon: Download };
 
+/**
+ * Qareen (2026-12), the salesman's companion: first in his menu, and there only while its engine
+ * is connected (app/(app)/layout.tsx passes `qareen`). The app still opens on Today.
+ */
+const QAREEN: NavItem = { href: '/qareen', label: 'Qareen', icon: Compass };
+
 // Exported for tests/unit/status-page.test.tsx: a page is only reachable if the
 // menu offers it, and nothing else ties the two together.
 export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
   SALESMAN: [
+    QAREEN,
     { href: '/today', label: 'Today', icon: CalendarCheck },
     { href: '/customers', label: 'Customers', icon: Search },
     { href: '/customers/new', label: 'New customer', icon: UserPlus },
@@ -144,9 +152,9 @@ export const NAV_BY_ROLE: Record<Role, NavItem[]> = {
   ],
 };
 
-export function Sidebar({ role }: { role: Role }) {
+export function Sidebar({ role, qareen = false }: { role: Role; qareen?: boolean }) {
   const pathname = usePathname();
-  const items = NAV_BY_ROLE[role] ?? [];
+  const items = (NAV_BY_ROLE[role] ?? []).filter((i) => qareen || i !== QAREEN);
   return (
     <nav className="hidden w-56 shrink-0 border-r border-slate-200 bg-white py-4 md:block">
       <ul className="flex flex-col gap-1 px-2">
@@ -175,11 +183,12 @@ export function Sidebar({ role }: { role: Role }) {
   );
 }
 
-export function MobileTabBar({ role }: { role: Role }) {
+export function MobileTabBar({ role, qareen = false }: { role: Role; qareen?: boolean }) {
   const pathname = usePathname();
   // Salesman gets the bottom tab bar; other roles use the desktop sidebar (and hamburger TBD)
   if (role !== 'SALESMAN') return null;
   const items: NavItem[] = [
+    ...(qareen ? [QAREEN] : []),
     { href: '/today', label: 'Today', icon: CalendarCheck },
     { href: '/customers', label: 'Customers', icon: Search },
     { href: '/work', label: 'Work', icon: Inbox },
@@ -189,7 +198,13 @@ export function MobileTabBar({ role }: { role: Role }) {
   // --nmwc-tabbar-h to 3.5rem for this bar, and the forms' sticky Submit bars
   // stand on it (tests/unit/mobile-submit-bar.test.ts).
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-30 grid h-14 grid-cols-4 border-t border-slate-200 bg-white md:hidden">
+    <nav
+      className={cn(
+        'fixed inset-x-0 bottom-0 z-30 grid h-14 border-t border-slate-200 bg-white md:hidden',
+        // Both written out: Tailwind makes no class that is built from pieces.
+        qareen ? 'grid-cols-5' : 'grid-cols-4'
+      )}
+    >
       {items.map((item) => {
         const active = pathname === item.href || pathname.startsWith(item.href + '/');
         const Icon = item.icon;

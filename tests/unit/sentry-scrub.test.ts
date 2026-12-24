@@ -1321,3 +1321,50 @@ describe('Qareen: his words, who he is and the call itself stay out of Sentry', 
     expect(fastestMs(event)).toBeLessThan(250);
   });
 });
+
+/**
+ * Part 2 (2026-12): "Shops near you". A salesman's position passes through one call of his phone
+ * and one of this server, and must not stay in an error report of either. It goes by the names of
+ * its parts and never by the look of a number: shop positions are written in texts and under names
+ * of their own, and a report about a shop must stay readable.
+ */
+describe('Qareen: where a salesman stands stays out of Sentry', () => {
+  const AT = { lat: 20.123456, lon: 57.654321, accuracyM: 12 };
+  /** As a browser hands it over. */
+  const FIX = { coords: { latitude: 20.123456, longitude: 57.654321, accuracy: 12 }, timestamp: 1 };
+  const NUMBERS = /20\.1234|57\.6543/;
+
+  it('it is gone from an event of any page, however deep it lies, and what stands beside it is not', () => {
+    const e = scrubEvent({
+      transaction: 'GET /customers',
+      contexts: { geo: { ...FIX, kept: 1 }, state: { list: [{ at: AT, kept: 2 }] } },
+      extra: { position: AT, kept: 'yes', deep: { deeper: [[{ ...AT, name: 'x' }]] } },
+      breadcrumbs: [{ category: 'app', data: { ...AT, kept: 3, nested: [FIX] } }],
+      spans: [{ description: 'locate', data: { ...AT, kept: 4 } }],
+    } as unknown as SentryEvent);
+    expect(JSON.stringify(e)).not.toMatch(NUMBERS);
+    expect(e.contexts).toEqual({ geo: { timestamp: 1, kept: 1 }, state: { list: [{ at: {}, kept: 2 }] } });
+    expect(e.extra).toEqual({ position: {}, kept: 'yes', deep: { deeper: [[{ name: 'x' }]] } });
+    expect(e.breadcrumbs?.[0]?.data).toEqual({ kept: 3, nested: [{ timestamp: 1 }] });
+    expect(e.spans?.[0]?.data).toEqual({ kept: 4 });
+  });
+
+  it.each(['lat', 'lon', 'accuracyM', 'coords'])('each part goes by itself: %s', (name) => {
+    const e = scrubEvent({ extra: { [name]: 20.123456, kept: 1 } } as unknown as SentryEvent);
+    expect(e.extra).toEqual({ kept: 1 });
+  });
+
+  it('it is gone from a breadcrumb as it is recorded, and from a span that travels on its own', () => {
+    const crumb: Breadcrumb = { category: 'fetch', data: { url: '/api/customers', body: AT, last: [FIX] } };
+    expect(scrubBreadcrumb(crumb).data).toEqual({ url: '/api/customers', body: {}, last: [{ timestamp: 1 }] });
+    const span = { description: 'locate', data: { ...AT, 'sentry.op': 'task' } } as unknown as ReturnType<typeof spanToJSON>;
+    expect(scrubSpan(span).data).toEqual({ 'sentry.op': 'task' });
+  });
+
+  it('a shop’s position in a text, or under a name of its own, stays as it was', () => {
+    const shop = { gpsLat: 23.588, gpsLng: 58.3829, latest: 'a', flat: 'b', long: 'c', lonely: 'd', coordsSource: 'e' };
+    const e = scrubEvent({ message: 'lat 23.5880 lng 58.3829', extra: { ...shop } } as unknown as SentryEvent);
+    expect(e.message).toBe('lat 23.5880 lng 58.3829');
+    expect(e.extra).toEqual(shop);
+  });
+});

@@ -8,7 +8,7 @@
  * joiner who is given that name (lib/account-edit.ts). Nobody but an active salesman with his own
  * password gets as far as a call.
  *
- * The five actions (services/qareen-actions.ts) are public endpoints like every server action: a
+ * The eight actions (services/qareen-actions.ts) are public endpoints like every server action: a
  * hand-made request reaches them with any argument. So everything that goes into an address or a
  * body is checked first, and a refusal never repeats what was sent.
  *
@@ -31,6 +31,8 @@ const h = vi.hoisted(() => ({
   session: null as null | { user: Record<string, unknown> },
   users: new Map<string, Record<string, unknown>>(),
   dbDown: false,
+  /** The audit log alone takes nothing. */
+  auditDown: false,
   /** Every database call, whatever the table. */
   db: [] as Array<{ call: string; args: unknown }>,
   /** Every page dropped from the cache. */
@@ -53,6 +55,10 @@ vi.mock('@/lib/db', () => {
         get: (_t, method) => async (args: Find) => {
           h.db.push({ call: `${name}.${String(method)}`, args });
           if (h.dbDown) throw new Error("Can't reach database server at `127.0.0.1:5432`");
+          if (name === 'auditLog') {
+            if (h.auditDown) throw new Error('the row was not written');
+            return {};
+          }
           const row = h.users.get(args.where.id);
           // Only what was asked for, as Prisma answers.
           return row ? Object.fromEntries(Object.keys(args.select).map((k) => [k, row[k]])) : null;
@@ -65,18 +71,25 @@ vi.mock('@/lib/db', () => {
 // The limit for each man is tested in qareen-client.test.ts; this file asks more than a man does.
 vi.mock('@/lib/rate-limit', () => ({ checkLimitLocal: () => ({ ok: true }) }));
 vi.mock('next/cache', () => ({ revalidatePath: (p: string) => void h.paths.push(p) }));
-vi.mock('next/headers', () => ({ cookies: async () => h.jar }));
+vi.mock('next/headers', () => ({
+  cookies: async () => h.jar,
+  headers: async () => new Headers({ 'user-agent': 'a made-up phone' }),
+}));
 
 import {
   askQareenAction,
   closeQareenNoteAction,
   loadEarlierChatAction,
+  loadQareenNearbyAction,
   pollQareenTurnAction,
+  readQareenChatAction,
+  sendQareenLocationAction,
   setQareenLanguageAction,
 } from '@/services/qareen-actions';
 import { qareenIdentity } from '@/lib/qareen/identity';
 import { QAREEN_LANG_COOKIE } from '@/lib/qareen/lang';
 import { scrubEvent } from '@/lib/sentry-scrub';
+import { omanDateISO } from '@/lib/tz';
 
 const ID = 'cqareenfixture0000000001';
 const OTHER = 'cqareenfixture0000000002';
@@ -122,6 +135,7 @@ beforeEach(() => {
     ownedRoute: { code: 'E2X-8' },
   } satisfies StoredUser);
   h.dbDown = false;
+  h.auditDown = false;
   h.db = [];
   h.paths = [];
   h.log = [];
@@ -152,13 +166,16 @@ afterEach(() => {
 type AnyAction = (input: unknown) => Promise<{ ok: boolean } & Record<string, unknown>>;
 const any = (f: unknown) => f as AnyAction;
 
-/** Each action with an argument it accepts. */
+/** Each action with an argument it accepts. A day is read when the test runs: midnight may lie between. */
 const ACTIONS: Array<{ name: string; act: AnyAction; good: unknown; calls: boolean }> = [
   { name: 'ask', act: any(askQareenAction), good: { requestId: REQUEST_ID, text: 'hello' }, calls: true },
   { name: 'poll', act: any(pollQareenTurnAction), good: { day: '2031-03-04', turn: 2 }, calls: true },
   { name: 'earlier', act: any(loadEarlierChatAction), good: { before: '2031-03-01.12' }, calls: true },
   { name: 'close a note', act: any(closeQareenNoteAction), good: { id: '15' }, calls: true },
   { name: 'language', act: any(setQareenLanguageAction), good: 'ar', calls: false },
+  { name: 'read the chat again', act: any(readQareenChatAction), good: undefined, calls: true },
+  { name: 'his position', act: any(sendQareenLocationAction), get good() { return { day: omanDateISO(), lat: 20.5, lon: 57.5, accuracyM: 12.4 }; }, calls: true },
+  { name: 'shops near him', act: any(loadQareenNearbyAction), get good() { return { day: omanDateISO() }; }, calls: true },
 ];
 const nothingHappened = () => {
   expect(sent).toEqual([]);
@@ -220,7 +237,7 @@ describe('who is asking', () => {
 
   it.each(ACTIONS.filter((a) => a.calls))(
     '$name: an id or a name planted in the argument changes nothing',
-    async ({ act, good }) => {
+    async ({ name, act, good }) => {
       const planted = {
         id: OTHER,
         userId: OTHER,
@@ -234,7 +251,10 @@ describe('who is asking', () => {
       expect(sent[0]!.actor).toMatchObject({ v: 1, id: ID, username: 'e2x-9', role: 'SALESMAN' });
       expect(JSON.stringify(sent[0])).not.toContain(OTHER);
       expect(JSON.stringify(sent[0])).not.toMatch(/e2x-8/i);
-      expect(h.db.map((c) => c.call)).toEqual(['user.findUnique']);
+      // One of them writes: that he agreed to share his location, in his own name.
+      const writes = name === 'his position' ? ['auditLog.create'] : [];
+      expect(h.db.map((c) => c.call)).toEqual(['user.findUnique', ...writes]);
+      expect(JSON.stringify(h.db)).not.toMatch(new RegExp(`${OTHER}|e2x-8`, 'i'));
     }
   );
 
@@ -571,6 +591,262 @@ describe('when both screens are read again', () => {
         expect(await act(good), `${what}, ${name}`).toEqual({ ok: true, data: { state } });
       }
     }
+    expect(h.paths).toEqual([]);
+  });
+});
+
+/**
+ * Part 2 (2026-12): his position, the shops near him, and the chat that reads itself again. His
+ * position is signed, sent and forgotten: what stays on his phone is that he pressed the button,
+ * never where he was. On working days only (owner, 2026-12-22), so a page of another day sends
+ * nothing: the new day may be his day off.
+ */
+describe('his position, and what is read without changing anything', () => {
+  const LIST = {
+    id: 'nearby',
+    title: 'Shops of the fixture',
+    blocks: [{ t: 'list', items: [{ name: 'Blue Door Shop', sub: ['90 m'] }] }],
+  };
+  const DAY = '2031-03-04';
+  const AT = { day: DAY, lat: 20.123456, lon: 57.654321, accuracyM: 12.4 };
+  const NUMBERS = /20\.1234|57\.6543/;
+  const COOKIE = 'nmwc_qareen_loc';
+  const position = any(sendQareenLocationAction);
+  const nearby = any(loadQareenNearbyAction);
+  /** Each call is answered with the next of these; more calls than answers find no network. */
+  const engineSays = (...list: Array<{ status?: number; body: Record<string, unknown> }>) => {
+    const left = [...list];
+    vi.stubGlobal('fetch', async (url: URL, init: RequestInit) => {
+      sent.push({ url: url.pathname + url.search, actor: {}, body: init.body ? new TextDecoder().decode(init.body as Uint8Array) : null });
+      const next = left.shift();
+      if (!next) throw new TypeError('fetch failed');
+      return new Response(JSON.stringify({ api: 'qareen.v1', ...next.body }), { status: next.status ?? 200 });
+    });
+  };
+  const stored = { body: { status: 'ready', outcome: 'stored', source: 'phone', section: LIST } };
+  const routeList = { body: { status: 'ready', source: 'route', section: LIST } };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2031-03-04T06:00:00Z')); // 10:00 in Oman
+    engineSays(stored);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each<[string, unknown]>([
+    ['nothing', null],
+    ['no numbers', { day: DAY }],
+    ['a latitude that is a text', { ...AT, lat: '20.123456' }],
+    ['a longitude that is no number', { ...AT, lon: NaN }],
+    ['a place without an end', { ...AT, lon: Infinity }],
+    ['no accuracy', { day: DAY, lat: AT.lat, lon: AT.lon }],
+    ['an accuracy without an end', { ...AT, accuracyM: Infinity }],
+    ['an accuracy below nothing', { ...AT, accuracyM: -1 }],
+    ['beyond the pole', { ...AT, lat: 90.001 }],
+    ['once round the world', { ...AT, lon: -180.001 }],
+    ['a form', new FormData()],
+  ])('%s is no position: refused, nothing is sent and nothing is kept', async (_name, input) => {
+    const r = await position(input);
+    expect(r).toMatchObject({ ok: false, code: 'VALIDATION_FAILED' });
+    expect(JSON.stringify(r)).not.toMatch(NUMBERS);
+    nothingHappened();
+  });
+
+  it('the ends of the world and an accuracy of nothing are positions', async () => {
+    engineSays(stored, stored);
+    expect(await position({ day: DAY, lat: -90, lon: 180, accuracyM: 0 })).toMatchObject({ ok: true });
+    expect(await position({ day: DAY, lat: 90, lon: -180, accuracyM: 0 })).toMatchObject({ ok: true });
+    expect(sent.map((s) => s.body)).toEqual([
+      '{"lat":-90,"lon":180,"accuracyM":0,"lang":"en"}',
+      '{"lat":90,"lon":-180,"accuracyM":0,"lang":"en"}',
+    ]);
+  });
+
+  it('is sent once, as it is, with the accuracy in whole metres; and it stands nowhere else', async () => {
+    h.jar.set(QAREEN_LANG_COOKIE, 'ar');
+    const r = await position(AT);
+    expect(r).toMatchObject({ ok: true, data: { state: 'answered', body: { ofRoute: false, section: { title: LIST.title } } } });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe('/api/v1/qareen/me/location');
+    expect(sent[0]!.body).toBe('{"lat":20.123456,"lon":57.654321,"accuracyM":12,"lang":"ar"}');
+    expect(h.log.length).toBeGreaterThan(0);
+    expect(JSON.stringify([r, h.log, sent[0]!.url, h.jar.getAll(), h.db])).not.toMatch(NUMBERS);
+  });
+
+  it('what stays on his phone is a cookie that says who pressed the button, for a year, out of the reach of a script', async () => {
+    await position(AT);
+    expect(h.jar.getAll().map((c) => c.name)).toEqual([COOKIE]);
+    expect(h.jar.get(COOKIE)).toMatchObject({ value: ID, path: '/', httpOnly: true, sameSite: 'lax', maxAge: 31_536_000 });
+  });
+
+  it('his browser refuses the location: that takes his yes back, and only a press brings it again', async () => {
+    engineSays(stored, routeList, routeList, routeList, stored);
+    const yes = () => h.jar.get(COOKIE)?.value || null;
+    await position(AT);
+    // The list alone, or anything but a plain true: no word about his browser.
+    await nearby({ day: DAY });
+    await nearby({ day: DAY, refused: 'true' });
+    expect(yes()).toBe(ID);
+    expect(await nearby({ day: DAY, refused: true })).toMatchObject({ ok: true, data: { state: 'answered', body: { ofRoute: true } } });
+    expect(yes()).toBeNull();
+    // Taken off the phone, not only emptied on the way.
+    expect(new Date(h.jar.get(COOKIE)!.expires!).getTime()).toBe(0);
+    expect(sent.map((s) => s.url).slice(1)).toEqual(Array(3).fill('/api/v1/qareen/me/nearby?lang=en'));
+    await position(AT);
+    expect(yes()).toBe(ID);
+    // Said by a page of another day: that is refused before anything is touched.
+    expect(await nearby({ day: '2031-03-03', refused: true })).toMatchObject({ ok: false, code: 'ANOTHER_DAY' });
+    expect(yes()).toBe(ID);
+  });
+
+  /** What was written into the audit log. */
+  const records = () =>
+    h.db.filter((c) => c.call === 'auditLog.create').map((c) => (c.args as { data: Record<string, unknown> }).data);
+
+  it('that he agreed is written down, once for this phone: who, on what, and never where', async () => {
+    engineSays(stored, stored);
+    await position(AT);
+    await position({ ...AT, lat: 21.123456 });
+    expect(records()).toEqual([
+      {
+        actorId: ID,
+        action: 'UPDATE',
+        entityType: 'User',
+        entityId: ID,
+        before: { qareenLocation: false },
+        after: { qareenLocation: true },
+        reason: 'agreed to share the location of this phone with Qareen',
+        ip: null,
+        userAgent: 'a made-up phone',
+      },
+    ]);
+  });
+
+  it('it is written before anything is sent: without the record there is no position, and no yes on his phone', async () => {
+    h.auditDown = true;
+    await expect(position(AT)).rejects.toThrow('the row was not written'); // reported, as every fault
+    expect(sent).toEqual([]);
+    expect(h.jar.getAll()).toEqual([]);
+    // The next press begins anew.
+    h.auditDown = false;
+    expect(await position(AT)).toMatchObject({ ok: true });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('another man had agreed on this phone: that is no yes of this one, and his own is written down', async () => {
+    h.jar.set(COOKIE, OTHER);
+    await position(AT);
+    expect(records().map((r) => [r.actorId, r.entityId, r.after])).toEqual([[ID, ID, { qareenLocation: true }]]);
+    expect(h.jar.get(COOKIE)!.value).toBe(ID);
+  });
+
+  it('that it ended is written down as well, once; and not in the name of a man who had not agreed', async () => {
+    engineSays(stored, routeList, routeList, routeList);
+    await position(AT);
+    await nearby({ day: DAY, refused: true });
+    await nearby({ day: DAY, refused: true });
+    expect(records().map((r) => [r.before, r.after])).toEqual([
+      [{ qareenLocation: false }, { qareenLocation: true }],
+      [{ qareenLocation: true }, { qareenLocation: false }],
+    ]);
+    expect(records()[1]!.reason).toBe('no longer shares the location with Qareen: the browser or the phone refused it');
+    // The same browser refuses it for everybody: the other man's yes goes too.
+    h.jar.set(COOKIE, OTHER);
+    await nearby({ day: DAY, refused: true });
+    expect(h.jar.get(COOKIE)!.value).toBe('');
+    expect(records()).toHaveLength(2);
+  });
+
+  it('that cookie travels over https only in production', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.resetModules();
+    const fresh = await import('@/services/qareen-actions');
+    await fresh.sendQareenLocationAction(AT);
+    expect(h.jar.get(COOKIE)!.secure).toBe(true);
+    vi.resetModules();
+  });
+
+  it('asking for the shops alone says nothing about a button: no cookie', async () => {
+    engineSays(routeList);
+    expect(await nearby({ day: DAY })).toMatchObject({ ok: true, data: { state: 'answered', body: { ofRoute: true } } });
+    expect(sent.map((s) => s.url)).toEqual(['/api/v1/qareen/me/nearby?lang=en']);
+    expect(h.jar.getAll()).toEqual([]);
+  });
+
+  it('a position the engine did not take: the list of his route is asked for, once', async () => {
+    engineSays({ status: 404, body: { error: { code: 'not_found' } } }, routeList);
+    h.jar.set(QAREEN_LANG_COOKIE, 'ar');
+    expect(await position(AT)).toMatchObject({ ok: true, data: { state: 'answered', body: { ofRoute: true } } });
+    expect(sent.map((s) => s.url)).toEqual(['/api/v1/qareen/me/location', '/api/v1/qareen/me/nearby?lang=ar']);
+  });
+
+  it('that fails too: it cannot be reached, after two calls and not one more', async () => {
+    engineSays();
+    expect(await position(AT)).toEqual({ ok: true, data: { state: 'unreachable' } });
+    expect(sent).toHaveLength(2);
+  });
+
+  it('an answer without a list is an answer: nothing more is asked', async () => {
+    for (const body of [{ status: 'ready', section: null }, { status: 'not_linked' }]) {
+      sent = [];
+      engineSays({ body }, routeList);
+      expect(await position(AT)).toMatchObject({ ok: true, data: { state: 'answered' } });
+      expect(sent).toHaveLength(1);
+    }
+  });
+
+  it('not connected: nothing is asked', async () => {
+    vi.stubEnv('NMWC_ENGINE_KEY', '');
+    expect(await position(AT)).toEqual({ ok: true, data: { state: 'not_connected' } });
+    expect(sent).toEqual([]);
+    // Nothing was sent, so there is nothing he agreed to.
+    expect([records(), h.jar.getAll()]).toEqual([[], []]);
+  });
+
+  it.each<[string, unknown]>([
+    ['yesterday', '2031-03-03'],
+    ['tomorrow', '2031-03-05'],
+    ['no day', undefined],
+    ['an empty day', ''],
+    ['a word', 'today'],
+    ['something that only reads like today', { toString: () => DAY }],
+  ])('a page of another day (%s) sends no position and asks for no shops: refused before the cookie and before any call', async (_name, day) => {
+    for (const r of [await position({ ...AT, day }), await nearby({ day })]) {
+      expect(r).toMatchObject({ ok: false, code: 'ANOTHER_DAY' });
+      expect(JSON.stringify(r)).not.toMatch(NUMBERS);
+    }
+    nothingHappened();
+  });
+
+  it('that day ends at midnight in Oman, by this server’s clock', async () => {
+    vi.setSystemTime(new Date('2031-03-04T19:59:59Z'));
+    expect(await position(AT)).toMatchObject({ ok: true });
+    vi.setSystemTime(new Date('2031-03-04T20:00:00Z'));
+    expect(await position(AT)).toMatchObject({ ok: false, code: 'ANOTHER_DAY' });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('the chat reads itself again: its newest page, in the language of the screen', async () => {
+    engineSays({ body: CHAT });
+    h.jar.set(QAREEN_LANG_COOKIE, 'ar');
+    expect(await readQareenChatAction()).toMatchObject({ ok: true, data: { state: 'answered', body: { status: 'ready', messages: [] } } });
+    expect(sent.map((s) => s.url)).toEqual(['/api/v1/qareen/me/chat?lang=ar']);
+  });
+
+  it('the shops of his route come in the language of the screen', async () => {
+    engineSays(routeList);
+    h.jar.set(QAREEN_LANG_COOKIE, 'ar');
+    expect(await nearby({ day: DAY })).toMatchObject({ ok: true, data: { state: 'answered' } });
+    expect(sent.map((s) => s.url)).toEqual(['/api/v1/qareen/me/nearby?lang=ar']);
+  });
+
+  it('none of the three has a page read again: they change nothing', async () => {
+    engineSays(stored, routeList, { body: CHAT });
+    expect(await position(AT)).toMatchObject({ ok: true, data: { state: 'answered' } });
+    expect(await nearby({ day: DAY })).toMatchObject({ ok: true, data: { state: 'answered' } });
+    expect(await readQareenChatAction()).toMatchObject({ ok: true, data: { state: 'answered' } });
     expect(h.paths).toEqual([]);
   });
 });

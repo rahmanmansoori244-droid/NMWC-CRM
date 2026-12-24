@@ -8,6 +8,7 @@
  *   bash:  RUN_LAUNCH_E2E=1 node scripts/qa/run-with-env.mjs playwright test -c playwright.launch.config.ts --project=phone --project=desktop
  *   then:  … --project=exclusive --workers=1
  *   iPhone (WebKit, @iphone): … --project=iphone   (once: npx playwright install webkit)
+ *   Qareen (@qareen): … --project=qareen   (the only step whose server knows an engine: a stand-in on this machine)
  *   The final run of the launch build: add LAUNCH_FINAL=1 to each step — the
  *   "not run on UAT" summary (test-results/launch-not-run.json) is then always
  *   printed, so every test the environment kept from running is named.
@@ -38,6 +39,7 @@ import {
 } from './tests/e2e/launch/support/base';
 import { clockGuard } from './tests/e2e/launch/support/clock';
 import { makeRunId } from './tests/e2e/launch/support/ids';
+import { QAREEN_ENGINE, QAREEN_OFF } from './tests/e2e/launch/support/qareen-env';
 import { holdRunLock } from './tests/e2e/launch/support/runlock';
 
 const enabled = process.env.RUN_LAUNCH_E2E === '1';
@@ -50,6 +52,8 @@ function stepFromArgv(argv: string[]): string {
   // The iPhone (WebKit) project run on its own keeps its own report and results
   // folders, so it does not wipe step 1's (Playwright empties outputDir per run).
   const iphone = /--project[= ]iphone\b/.test(a);
+  // Qareen (2026-12) alone: its server has an engine, and with it every salesman has a fifth tab.
+  if (/--project[= ]qareen\b/.test(a)) return exclusive || main || iphone ? 'mixed' : 'qareen';
   if (exclusive) return main || iphone ? 'mixed' : 'exclusive';
   return iphone && !main ? 'iphone' : 'main';
 }
@@ -272,6 +276,20 @@ export default defineConfig({
     { name: 'desktop', grep: /@desktop/, grepInvert: /@exclusive/, use: desktop },
     { name: 'exclusive', grep: /@exclusive/, use: desktop },
     {
+      // Qareen (2026-12): tests tagged @qareen (tests/e2e/launch/qareen.spec.ts).
+      // Run alone: … -c playwright.launch.config.ts --project=qareen
+      name: 'qareen',
+      grep: /@qareen/,
+      use: {
+        ...devices['Pixel 5'],
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        geolocation: MUSCAT,
+        permissions: ['geolocation'],
+      },
+    },
+    {
       // iPhone / Safari: Playwright's WebKit with the iPhone 15 profile (393×659,
       // touch, Safari UA), GPS at Muscat — tests tagged @iphone
       // (tests/e2e/launch/iphone.spec.ts). Needs `npx playwright install webkit`.
@@ -318,6 +336,7 @@ export default defineConfig({
           DEMO_ACCOUNTS_DISABLED: 'true',
           NEXT_TELEMETRY_DISABLED: '1',
           DATABASE_URL: serverDatabaseUrl(),
+          ...(STEP === 'qareen' ? QAREEN_ENGINE : QAREEN_OFF),
         },
       }
     : undefined,

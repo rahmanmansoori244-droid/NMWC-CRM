@@ -481,12 +481,12 @@ Never e-mailed: a Steward, a Viewer or a salesman (an allowlist of roles, checke
 
 ## 5o. Qareen: the connection to the sales dashboard (2026-12)
 
-**What it is.** A salesman's Qareen screens are drawn from answers that the CRM server fetches, signed, from an engine on the NMWC sales dashboard. The browser never calls it, and the CRM stores nothing of it. Everything else in the CRM works without it. (The screens are part 2, branch `claude/qareen-screens`. Until they are merged, the three settings change nothing anybody can see.)
+**What it is.** A salesman's Qareen screens are drawn from answers that the CRM server fetches, signed, from an engine on the NMWC sales dashboard. The browser never calls it, and the CRM stores nothing of it. Everything else in the CRM works without it.
 
 **Three settings, on Production only:** `NMWC_ENGINE_URL`, `NMWC_ENGINE_KEY_ID` and `NMWC_ENGINE_KEY` (SECRETS-INVENTORY.md section 2). With all three set Qareen is there. With any one missing there is no tab and no call, and nothing else changes. On a preview the code ignores them. Never put them into a local `.env`: a test sign-in would ask the live engine about a real salesman, and neither `scripts/dev/env-check.cjs` nor `scripts/qa/run-with-env.mjs` would stop it, because they know the databases only.
 
 **Switching it on** (owner, in this order):
-1. The blanks of DATA-RESIDENCY-REGISTER.md P10 and P11, and its action 4c, are answered.
+1. The P1 questions of [04-PENDING A11](handover/04-PENDING-WORK.md) are answered. The blanks of DATA-RESIDENCY-REGISTER.md P10 and P11, and its action 4c, are among them.
 2. Make the key and its id in the form of CREDENTIAL-ROTATION.md, "The Qareen key", step 1: with any other form the engine refuses every call. The dashboard's administrator adds them on that side, and that system is deployed again.
 3. Vercel → Settings → Environment Variables → **Production**: the three names, the key as a **Secret** (Vercel called this Sensitive before). Then **Redeploy**, and `npm run smoke`.
 4. Open Qareen as a salesman. Any answer except "cannot be reached" proves the address, the key and the clock; "Qareen is not set up for you yet" is an answer. A `zz.test.*` salesman will do.
@@ -518,6 +518,8 @@ A page that is already open keeps its tab until it is loaded again.
 | 429 with `rate_limited` | Too many calls in a short time | It passes. If it comes back, report it |
 | `too_many`, without a status | One salesman's screen asked more than 120 times at once, or more than twice a second after that. The CRM itself refused, and nothing was sent | It passes. If it comes back, report it |
 | 200 with a `ref` and `bad_shape`, `wrong_api`, `too_large` or `unknown:…` | The answer is not the agreed one | Both teams, with the `ref` |
+| 404 with `not_found`, on `location` or `nearby` only | The dashboard does not have that part yet | Wait for its release; the page works without it |
+| A line of its own, `qareen.ar_incomplete` | The engine had no Arabic form for one of its sentences. The page is drawn as it came | Tell the dashboard's team, with the time |
 | 200 with `other_day` | The engine sent the page of an earlier day as today's. It is not shown | Both teams, with the `ref` |
 | 200 with `left_out` | He sees his page. Something on it did not fit and is missing: a card, a shop, a note, a line | Both teams, with the `ref` |
 
@@ -1501,6 +1503,8 @@ The Data Steward does this on `/users` (owner decision 8, 2026-10-07). A Manager
 
 The account-master import can do the same, with the same rules (`services/imports.ts`): a `Users` row takes a route from a **disabled** salesman as it is, and from an **active** one only when its `change_route` cell is `yes` (that salesman is then left with no route unless his own row gives him one, so put both rows of a swap in one file). While that salesman has new-customer requests only he can send or close — drafts, sent back to him, or waiting for his upload of a signed credit application — the row is held back, naming him, and nothing is written (bug hunt round 2, F2: he would be left with no route and could never send them); ask him to send or withdraw them, or change his account on `/users` first. Because the import finds accounts by username, a salesman's row whose `full_name` differs from the account's is held back unless `change_name` is `yes`: after a hand-over on `/users`, an older sheet would otherwise put the leaver's name on the joiner's account. The import has no review step, and it cannot withdraw anyone's requests.
 
+**Qareen after a hand-over.** The link between a salesman and his Qareen page is on his account, not on the route and not on the sign-in name. The joiner reads "Qareen is not set up for you yet" until the sales dashboard's administrator links his account: tell the administrator. The leaver's page never passes to the joiner. A salesman who only moves to another route keeps his link.
+
 ### A route never changes region (owner, 2026-10-11)
 Routes never move to another region, are never renamed, split or merged. A route's customers can move to other routes, and a route can be closed (switched off on `/routes`); a route for another region is a **new** route. The database refuses any change of a route's region (trigger `route_region_fixed`, migration `20261015100100_route_region_fixed`) for every user, script and the table owner — there is no maintenance-window override — and the account-master import holds back a `Routes` row whose `region_code` differs from the route's: *"Routes never move to another region. Close this route and open a new one in the other region."* The row's new `name` (the route's label) is still saved.
 
@@ -2061,6 +2065,25 @@ What users report in their first days, and the control in the app that answers e
 | An error page showing a **Reference** | Ask for the Reference exactly as shown and the time it happened, then look it up as §5g describes. |
 | Who can reset or disable whom | **Manager**: Salesman and Supervisor accounts in his own regions. **Steward**: every account except his own, and only the Steward has **Edit** (role, route, supervisor, regions, phone, e-mail). Nobody can disable the only active Manager until another Manager account is active. Nobody changes their own password from `/users`; that is `/profile`. |
 
+### Qareen (2026-12)
+
+| The salesman says or sees | Action |
+|---|---|
+| "I have no Qareen tab" | The tab is for salesmen only, and only while the connection is on (§5o). One salesman without it: on `/users` check that his role is Salesman, then have him load the page again (a page opened before the release still has the old bar). Nobody has it: the connection is off, perhaps on purpose; ask the owner. Nothing else in the CRM depends on it. |
+| "Qareen is not set up for you yet" | His CRM account is not linked yet. The sales dashboard's administrator does that; nobody can see or do it in the CRM. Send the administrator his sign-in name and his full name. Expected for a new account, and for the salesman who takes over a route. |
+| "Qareen is not open for you yet", "does not cover your work yet" or "is switched off for you" | An answer of the sales dashboard, not a fault. Ask its administrator. |
+| "Your page for today is not ready yet" | Normal until the day's sales are loaded on the dashboard, which can be late in the morning. His notes and his earlier chats are there; the chat box is closed. The page looks again by itself when he comes back to it. If all salesmen still read it in the afternoon, tell the dashboard's team. |
+| "No page today" | His day off: Qareen makes pages for working days only, and does not ask where he is on such a day. If he does work that day, the dashboard's administrator can say why. |
+| "Qareen cannot be reached just now" | One person, once: his signal; **Try again**. Everybody, or for more than a few minutes: §8. The rest of the CRM works, so they go on with **Today**. |
+| A figure or a shop in Qareen is wrong, or its plan names other shops than **Today** | The CRM shows what the dashboard sends and can correct none of it. **Today** lists the shops by the CRM's visit days; Qareen's plan comes from the journey plan. Note the shop, the figure and the time, and pass them to the dashboard's team. |
+| "That is all for today" | He has asked all his questions of the day. They come back with tomorrow's page; nobody can add one in the CRM. If he says that he asked only a few, ask the dashboard's administrator. |
+| "Qareen's chat is resting just now" | The sales dashboard has paused the chat. His page still works. If it lasts, ask the dashboard's administrator. |
+| "Could not send. Your words are still in the box" | No answer came, most often because of his signal. He taps **Send** again; the same words are not asked twice. If he reads it when he opens the chat, his last question did not get through after he had left. If the second tap leads to the sign-in page, his sign-in had ended: he signs in and writes it again. |
+| "Tap to check again" | His question has arrived, but the answer takes longer than usual. He taps it, or opens the chat again later. He need not ask again. |
+| "Location is off", or no shops near him | One of three things. **The browser said no:** its settings for this site, Location, Allow. **The phone's own location switch is off:** turn it on. **No position was found in time,** as happens indoors: go outside. Then press **Use my location** again. Until then he sees the shops for his route, or those near his last position of that day. The same permission serves **Capture GPS**. On an iPhone he has to press at each opening. |
+| He no longer wants to share his location | Today only by blocking Location for this site in his browser, which also stops **Capture GPS**. Then he opens Qareen once on a working day, so that the card about his location is there: it reads the refusal and forgets that he had agreed. If he allows the location again later, for Capture GPS, Qareen sends nothing until he presses **Use my location** there. There is no button for it, by the owner's decision (2026-12-23). What was sent before stays on the dashboard for its 90 days. |
+| Somebody asks who agreed to share his location, and when | `/audit`, entity **User**: the reason says "agreed to share the location of this phone with Qareen", or that he no longer does. One line for each phone he agreed on. Where he was is not in the CRM. |
+
 ## 8. Incident playbook
 
 ### Symptom: an "Integrity alert" (in-app "Data check", or webhook `integrity.failed`)
@@ -2169,6 +2192,11 @@ curl -fsSL -H "Authorization: Bearer $HEALTH_BEARER" https://nmwc-cm.vercel.app/
 - Verify the customer has a branch on the salesman's `ownedRouteId` (Manager can check from `/users`).
 - If the customer is multi-route, only branches on his route show up; he should still be able to open the customer profile.
 
+### Symptom: every salesman reads "Qareen cannot be reached just now"
+- Nothing else in the CRM is affected: say so first, and send them to **Today**.
+- Read one log line before anything else (§5o, "When it cannot be reached"): 401 is a key changed on one side only; `timeout` or `network` means the dashboard is down.
+- To stop it for everybody: §5o, "Turning it off".
+
 ### Symptom: "This request's stored approval steps cannot be read, so nothing was done."
 For a renewed credit paper (2026-12-19) this means that the page came from a build that does not have renewed papers: a browser tab that was open before the deployment, or production put back to an older build (§4, "Renewed credit papers"). Nothing is wrong with the request.
 1. Reload the page. In the current build it opens as "Renewed paper: …" and can be decided.
@@ -2202,7 +2230,7 @@ credential-state observations here.
 - [ ] Run real Customer master import (current ERP export).
 - [ ] Verify each Manager has the right regions assigned.
 - [ ] Verify each Salesman has the right route.
-- [ ] Tell salesmen to enable "Use my location" in their browser when prompted.
+- [ ] Tell salesmen to allow the location for the CRM when the browser asks (for **Capture GPS**).
 - [ ] Train Supervisor on the approval queue (5 minutes).
 - [ ] Pilot with 2 routes for a week before full rollout.
 - [ ] Watch Sentry for unhandled errors; watch Manager dashboard for stale approvals.

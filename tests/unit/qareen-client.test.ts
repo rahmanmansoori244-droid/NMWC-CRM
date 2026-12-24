@@ -45,7 +45,9 @@ import {
   closeQareenNote,
   getQareenChat,
   getQareenDay,
+  getQareenNearby,
   pollQareenTurn,
+  sendQareenLocation,
   sign,
 } from '@/lib/qareen/client';
 import { qareenConfigured } from '@/lib/qareen/config';
@@ -156,6 +158,21 @@ const CALLS: Array<{
     method: 'POST',
     path: '/api/v1/qareen/me/notes/15/done',
     body: {},
+  },
+  {
+    name: 'his position',
+    op: 'location',
+    run: () => sendQareenLocation(ACTOR, { lat: 20.5, lon: 57.5, accuracyM: 12 }, 'ar'),
+    method: 'POST',
+    path: '/api/v1/qareen/me/location',
+    body: { lat: 20.5, lon: 57.5, accuracyM: 12, lang: 'ar' },
+  },
+  {
+    name: 'the shops near him',
+    op: 'nearby',
+    run: () => getQareenNearby(ACTOR, 'en'),
+    method: 'GET',
+    path: '/api/v1/qareen/me/nearby?lang=en',
   },
 ];
 
@@ -299,6 +316,8 @@ describe('the request', () => {
       '/me/chat/turns/',
       '/me/chat?lang=',
       '/me/day?lang=',
+      '/me/location',
+      '/me/nearby?lang=',
       '/me/notes/',
     ]);
   });
@@ -970,7 +989,9 @@ describe('what never leaves the client', () => {
       'closeQareenNote',
       'getQareenChat',
       'getQareenDay',
+      'getQareenNearby',
       'pollQareenTurn',
+      'sendQareenLocation',
       'sign',
     ]);
     const headers = sign({
@@ -1110,13 +1131,14 @@ describe('a day', () => {
     const r = await readyDay({
       sections: [{ id: 'nearby', title: 'Shops', blocks: [{ t: 'list', items, showFirst: 2 }, { t: 'list', items: [], showFirst: 0 }] }],
     });
-    const none = { customerNo: null, sub: [], amount: null, chips: [], tone: null, mapsUrl: null };
+    // Not the number of a shop: no screen draws it, so it is not read.
+    const none = { sub: [], amount: null, chips: [], tone: null, mapsUrl: null };
     expect(r.sections[0]!.blocks).toEqual([
       {
         t: 'list',
         showFirst: 2,
         items: [
-          { ...none, name: 'Blue Door Shop', customerNo: 'ZZ-4407', sub: ['one', 'two', 'three'], amount: '12', tone: 'bad' },
+          { ...none, name: 'Blue Door Shop', sub: ['one', 'two', 'three'], amount: '12', tone: 'bad' },
           { ...none, name: '', sub: ['behind the school'], mapsUrl: maps },
           { ...none, name: 'Wooden Spoon', chips: [{ label: 'soon', tone: 'warn' }] },
         ],
@@ -1226,12 +1248,20 @@ describe('a day', () => {
       plan: { items: [{ owesOverdue: 9903, name: 'COLLEAGUESHOP' }] },
     };
 
-    it('are the percentages as the engine sends them, in order, and nothing else of its figures', async () => {
+    it('are the percentages in the engine’s order, as wide as a bar can be, and nothing else of its figures', async () => {
       const r = await readyDay({ figures });
-      expect(r.boardBars).toEqual([131, 64, 12.5]);
+      expect(r.boardBars).toEqual([100, 64, 13]);
       expect(r).not.toHaveProperty('figures');
       expect({ ...r, boardBars: null }).toEqual(await readyDay({ figures: undefined }));
       expect(JSON.stringify(r)).not.toMatch(/COLLEAGUE|CLASSCODE|44\d\d|77\d\d|88\d\d|99\d\d|"you"|"rank"/);
+    });
+
+    it('say no more than the cards do: a month under nothing is 0, and no decimals go to the phone', async () => {
+      const pcts = [71.3846, 50, 0.4, -0.2, -37.25, -1e6, 131, 1e6];
+      const r = await readyDay({ figures: { board: { ...board, rows: pcts.map((pct) => ({ pct })) } } });
+      // Plain 0, never -0, which would be another number to whoever reads the page.
+      expect(r.boardBars!.map((n) => Object.is(n, -0) ? '-0' : n)).toEqual([71, 50, 0, 0, 0, 0, 100, 100]);
+      expect(JSON.stringify(r)).not.toMatch(/71\.|37|1000000/);
     });
 
     it.each([
@@ -1433,7 +1463,6 @@ describe('what does not fit costs itself, not his page, and the log says so', ()
     ['a text that is a number', card([{ t: 'text', text: 7 }]), card([])],
     ['a shop', shop({ name: 7 }), shops({ name: 'Blue Door Shop' })],
     ['the amount of a shop', shop({ amount: 120.5 }), shop({ amount: null })],
-    ['the number of a shop', shop({ customerNo: 4407 }), shop({ customerNo: null })],
     ['the map link of a shop', shop({ mapsUrl: ['x'] }), shop({ mapsUrl: null })],
     ['one line of a shop', shop({ sub: ['one', 2] }), shop({ sub: ['one'] })],
     ['the lines of a shop, sent as one text', shop({ sub: 'one' }), shop({ sub: [] })],
@@ -1584,6 +1613,7 @@ describe('over a real connection', () => {
       if (r.url.startsWith('/api/v1/qareen/me/day')) send(res, 200, READY_DAY);
       else if (r.url.startsWith('/api/v1/qareen/me/chat/turns/')) send(res, 200, { api: 'qareen.v1', ...TURN });
       else if (r.url.startsWith('/api/v1/qareen/me/notes/')) send(res, 200, { api: 'qareen.v1', ok: true });
+      else if (/\/me\/(?:location|nearby)/.test(r.url)) send(res, 200, { api: 'qareen.v1', status: 'ready', section: null });
       else if (r.method === 'GET') send(res, 200, CHAT);
       else send(res, 202, { api: 'qareen.v1', outcome: 'started', day: '2031-03-04', turn: 4 });
     });
@@ -1646,5 +1676,149 @@ describe('over a real connection', () => {
     expect(await getQareenDay(ACTOR, 'en')).toEqual({ state: 'unreachable' });
     expect(logged()[0]).toMatchObject({ level: 'warn', line: { http: null, code: 'network' } });
     expect(JSON.stringify(logged())).not.toContain('127.0.0.1');
+  });
+});
+
+/**
+ * Part 2 (2026-12): the two calls about shops near him, and the one warning about his Arabic. The
+ * contract's text of the two calls is not here yet, so what is held here is our own reading of
+ * them (lib/qareen/schema.ts parseNearby): the list, and whether it is his route's. Nothing else
+ * beside the list is read, so nothing else can fail it.
+ */
+describe('the calls of part 2', () => {
+  const AT = { lat: 20.123456, lon: 57.654321, accuracyM: 12 };
+  const NUMBERS = /20\.1234|57\.6543/;
+  const MAPS = 'https://www.google.com/maps/search/?api=1&query=1,2';
+  const LIST = {
+    id: 'nearby',
+    title: 'Shops of the fixture',
+    blocks: [{ t: 'list', items: [{ name: 'Blue Door Shop', sub: ['90 m'], mapsUrl: MAPS }] }],
+  };
+  /** That card as the screens get it. */
+  const CARD = {
+    id: 'nearby',
+    title: 'Shops of the fixture',
+    badge: null,
+    tone: null,
+    blocks: [
+      {
+        t: 'list',
+        showFirst: null,
+        items: [{ name: 'Blue Door Shop', sub: ['90 m'], amount: null, chips: [], tone: null, mapsUrl: MAPS }],
+      },
+    ],
+  };
+  const locate = () => sendQareenLocation(ACTOR, AT, 'en');
+  const nearby = () => getQareenNearby(ACTOR, 'en');
+
+  it('his position goes into the body of one call, with the language and nothing more: no day, not a word about his channel', async () => {
+    const more = { ...AT, day: '2031-03-04', channel: 'CHANNELWORD', routeCode: 'E2X-9' };
+    await sendQareenLocation(ACTOR, more, 'ar');
+    await getQareenNearby(ACTOR, 'ar');
+    expect(sent.map((s) => `${s.method} ${s.url}`)).toEqual([
+      `POST ${ENGINE}/api/v1/qareen/me/location`,
+      `GET ${ENGINE}/api/v1/qareen/me/nearby?lang=ar`,
+    ]);
+    expect(new TextDecoder().decode(sent[0]!.init.body as Uint8Array)).toBe(
+      '{"lat":20.123456,"lon":57.654321,"accuracyM":12,"lang":"ar"}'
+    );
+    expect(sent[1]!.init.body).toBeUndefined();
+  });
+
+  it('the log says which call it was and how it ended, never where he is', async () => {
+    answer = says({ status: 'ready', outcome: 'stored', section: LIST });
+    await locate();
+    answer = says({ status: 'ready', outcome: 'outside_oman', section: LIST });
+    await locate();
+    answer = says({ status: 'ready', source: 'route', section: LIST });
+    await nearby();
+    answer = says({ section: LIST });
+    await nearby();
+    answer = () => reply(404, { api: 'qareen.v1', error: { code: 'not_found', message: '20.123456, 57.654321' } });
+    await locate();
+    expect(logged().map((l) => [l.level, l.line.op, l.line.code])).toEqual([
+      ['info', 'location', 'stored'],
+      ['info', 'location', 'outside_oman'],
+      ['info', 'nearby', 'ready'],
+      ['info', 'nearby', 'list'],
+      ['warn', 'location', 'not_found'],
+    ]);
+    expect(JSON.stringify([logged(), sent.map((s) => s.url)])).not.toMatch(NUMBERS);
+    expect(new TextDecoder().decode(sent[0]!.init.body as Uint8Array)).toMatch(NUMBERS);
+  });
+
+  it('the list is drawn like any card; the raw shops, the time and the channel beside it are not handed on', async () => {
+    answer = says({
+      status: 'ready',
+      outcome: 'stored',
+      source: 'phone',
+      at: '2031-03-04T05:00:00Z',
+      channel: 'CHANNELWORD',
+      radiusM: 500,
+      section: LIST,
+      items: [{ name: 'RAWSHOPWORD' }],
+    });
+    const answered = { state: 'answered', body: { section: CARD, ofRoute: false } };
+    expect(await locate()).toEqual(answered);
+    expect(await nearby()).toEqual(answered);
+  });
+
+  /** `odd`: something of it did not fit and is left out, which the log says as of any answer. */
+  it.each<[string, Record<string, unknown>, { section: unknown; ofRoute: boolean } | { status: string }, odd?: true]>([
+    ['his route’s list says so', { status: 'ready', source: 'route', section: LIST }, { section: CARD, ofRoute: true }],
+    ['from outside Oman too', { status: 'ready', outcome: 'outside_oman', source: 'route', section: LIST }, { section: CARD, ofRoute: true }],
+    ['another word for where it is from', { status: 'ready', source: 'van', section: LIST }, { section: CARD, ofRoute: false }],
+    ['no word for where it is from', { status: 'ready', section: LIST }, { section: CARD, ofRoute: false }],
+    ['a number for where it is from', { status: 'ready', source: 5, section: LIST }, { section: CARD, ofRoute: false }, true],
+    ['before his page is made', { status: 'not_ready', source: 'route', section: LIST }, { section: CARD, ofRoute: true }],
+    ['no list', { status: 'ready', source: 'route' }, { section: null, ofRoute: true }],
+    ['no list, said so', { status: 'ready', section: null }, { section: null, ofRoute: false }],
+    ['a list of another shape', { status: 'ready', section: 7 }, { section: null, ofRoute: false }, true],
+    // Not "no list": the page it was asked from is out of date, and has to go.
+    ['on his day off, whatever was sent', { status: 'no_page_today', source: 'route', section: LIST }, { status: 'no_page_today' }],
+  ])('what else may come: %s', async (_name, body, want, odd) => {
+    answer = says(body);
+    expect(await nearby()).toEqual({ state: 'answered', body: want });
+    expect(await locate()).toEqual({ state: 'answered', body: want });
+    expect(logged().map((l) => l.level)).toEqual(odd ? ['warn', 'warn'] : ['info', 'info']);
+    expect(logged().filter((l) => l.line.code === 'left_out')).toHaveLength(odd ? 2 : 0);
+  });
+
+  it('an outcome nobody has heard of: the list is drawn all the same, and it is an error in the log', async () => {
+    answer = says({ status: 'ready', outcome: 'later', section: LIST });
+    expect(await locate()).toMatchObject({ state: 'answered', body: { section: CARD } });
+    expect(logged()).toHaveLength(1);
+    expect(logged()[0]).toMatchObject({ level: 'error', line: { op: 'location', code: 'unknown:later' } });
+  });
+
+  it('a status that comes alone is an answer here too, without a list; one nobody has heard of is none', async () => {
+    for (const status of CLOSED) {
+      answer = says({ status, lang: 'en', section: LIST });
+      expect(await locate(), status).toEqual({ state: 'answered', body: { status } });
+      expect(await nearby(), status).toEqual({ state: 'answered', body: { status } });
+    }
+    answer = says({ status: 'paused', section: LIST });
+    expect(await nearby()).toEqual({ state: 'unreachable' });
+  });
+
+  it('an Arabic day with a sentence that had no Arabic is drawn as it came, and one line warns whoever keeps the engine', async () => {
+    const lines = async (body: Record<string, unknown>, lang: 'en' | 'ar') => {
+      h.log.length = 0;
+      answer = () => reply(200, body);
+      const r = await getQareenDay(ACTOR, lang);
+      return { r, warned: logged().filter((l) => l.message !== 'qareen.call') };
+    };
+    const half = { ...READY_DAY, briefing: { arComplete: false } };
+    const { r, warned } = await lines(half, 'ar');
+    expect(r).toMatchObject({ state: 'answered', body: { status: 'ready', briefing: { arComplete: false } } });
+    expect(warned).toEqual([
+      { level: 'warn', message: 'qareen.ar_incomplete', line: { evt: 'qareen', op: 'day', code: 'ar_incomplete' } },
+    ]);
+    // Beside the one line of the call, not in its place.
+    expect(logged()).toHaveLength(2);
+    expect((await lines(half, 'en')).warned, 'an English screen').toEqual([]);
+    expect((await lines(READY_DAY, 'ar')).warned, 'a day that is all Arabic').toEqual([]);
+    expect((await lines({ ...WAITING_DAY, briefing: { arComplete: false } }, 'ar')).warned, 'not ready').toEqual([]);
+    expect((await lines({ ...half, sections: 7 }, 'ar')).warned, 'not an answer').toEqual([]);
   });
 });

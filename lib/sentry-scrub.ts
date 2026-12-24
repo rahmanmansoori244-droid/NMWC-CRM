@@ -149,7 +149,7 @@ function appPasswordForms(): string[] {
  *      route and Reference, and loses every free text. So does what the browser notes while he
  *      is on such a page: it waits in memory and can leave with an event of any later page.
  * That system's address and key are named nowhere here (tests/unit/qareen-guard.test.ts): its
- * path is enough to know it by. An event never names the action it came from; the five names
+ * path is enough to know it by. An event never names the action it came from; the eight names
  * are the second line, for a helper that would write them.
  */
 export const QAREEN_ACTIONS = [
@@ -158,9 +158,14 @@ export const QAREEN_ACTIONS = [
   'loadEarlierChatAction',
   'closeQareenNoteAction',
   'setQareenLanguageAction',
+  'readQareenChatAction',
+  'sendQareenLocationAction',
+  'loadQareenNearbyAction',
 ] as const;
 const QAREEN_HEADER = /^x-qareen-/i;
-const QAREEN_KEY = /x[-_]qareen[-_]|^server_action_(?:form_data|result)/i;
+/** The last four: where a salesman stands. By key only: a pattern would hide shop data in texts. */
+const QAREEN_KEY =
+  /x[-_]qareen[-_]|^server_action_(?:form_data|result)|^(?:lat|lon|accuracyM|coords)$/i;
 /** Our own pages and route, also as a build names them, with the groups: `/(app)/qareen/page`. */
 const QAREEN_ROUTE =
   /(?:^|\s|^[a-z]+:\/\/[^/\s]+)(?:\/\([^/()\s]+\))*\/(?:api\/)?qareen(?=[/?#\s]|$)/;

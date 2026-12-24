@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { TopBar } from '@/components/nmwc/TopBar';
 import { splitBellCounts } from '@/lib/notification-bell';
+import { qareenConfigured } from '@/lib/qareen/config';
 import { Sidebar, MobileTabBar } from '@/components/nmwc/Sidebar';
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -23,6 +24,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     session.user.role
   );
 
+  // Qareen (2026-12): a yes or no from this server's settings. Its engine is never asked here, so
+  // it can never slow another page (tests/unit/qareen-guard.test.ts).
+  const qareen = session.user.role === 'SALESMAN' && qareenConfigured();
+
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
       <TopBar
@@ -36,7 +41,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         infoCount={bell.information}
       />
       <div className="mx-auto flex w-full max-w-screen-2xl flex-1">
-        <Sidebar role={session.user.role} />
+        <Sidebar role={session.user.role} qareen={qareen} />
         {/* --nmwc-tabbar-h is how much of the screen bottom MobileTabBar covers
             (its h-14 below md, nothing from md). The forms' sticky Submit bars
             sit at bottom-[var(--nmwc-tabbar-h,0px)]: at bottom-0 a salesman's
@@ -49,7 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           {children}
         </div>
       </div>
-      <MobileTabBar role={session.user.role} />
+      <MobileTabBar role={session.user.role} qareen={qareen} />
     </div>
   );
 }

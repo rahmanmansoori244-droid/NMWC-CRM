@@ -4,22 +4,42 @@
  * Qareen (2026-12): what a salesman's screen may ask this server. Each action refuses a session
  * that must change its password before it looks at its argument, works only for the signed-in
  * active salesman, checks what goes into an address or a body, makes at most one call to the
- * engine, and hands the engine's own codes back.
+ * engine (the location: two), and hands the engine's own codes back.
  * An engine that does not answer is a result, not an error.
+ *
+ * A live page reaches them through app/api/qareen/[op]; the forms of Done and of the language
+ * switch post straight to theirs while the page is not alive yet.
  */
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { authConfig } from '@/auth.config';
-import { ValidationError, runAction, type SafeAction } from '@/lib/errors';
+import { getAuditEnvelope, writeAudit } from '@/lib/audit';
+import { AppError, ValidationError, runAction, type SafeAction } from '@/lib/errors';
 import { requireActor } from '@/lib/session';
-import { askQareen, closeQareenNote, getQareenChat, pollQareenTurn } from '@/lib/qareen/client';
+import { omanDateISO } from '@/lib/tz';
+import {
+  askQareen,
+  closeQareenNote,
+  getQareenChat,
+  getQareenNearby,
+  pollQareenTurn,
+  sendQareenLocation,
+} from '@/lib/qareen/client';
+import { qareenConfigured } from '@/lib/qareen/config';
 import { qareenIdentity, type QareenActor } from '@/lib/qareen/identity';
-import { ONE_YEAR_S, QAREEN_LANG_COOKIE, asQareenLang, type QareenLang } from '@/lib/qareen/lang';
+import {
+  ONE_YEAR_S,
+  QAREEN_LANG_COOKIE,
+  QAREEN_LOCATION_COOKIE,
+  asQareenLang,
+  type QareenLang,
+} from '@/lib/qareen/lang';
 import {
   QUICK_IDS,
   type AskAnswer,
   type ChatAnswer,
   type DoneAnswer,
+  type NearbyAnswer,
   type PollAnswer,
   type QareenResult,
   type QuickId,
@@ -106,6 +126,14 @@ export async function pollQareenTurnAction(input: {
   });
 }
 
+/**
+ * The newest page of his chat, for a chat that is on the screen already: after an answer, when he
+ * comes back to it, and on another day. It changes nothing, so nothing is redrawn.
+ */
+export async function readQareenChatAction(): SafeAction<QareenResult<ChatAnswer>> {
+  return runAction(async () => getQareenChat(await salesman(), await lang()));
+}
+
 /** The page of his chat before the one on the screen. It changes nothing, so nothing is redrawn. */
 export async function loadEarlierChatAction(input: {
   before: string;
@@ -150,5 +178,100 @@ export async function setQareenLanguageAction(to: QareenLang): SafeAction<void> 
       maxAge: ONE_YEAR_S,
     });
     revalidateQareen();
+  });
+}
+
+/**
+ * Working days only (owner, 2026-12-22): the screen has no location card on his day off, and a
+ * page left open past midnight sends nothing, because the new day may be one. `day` is the day
+ * this server drew the page on; the phone's clock is not asked.
+ */
+function sameDayOnly(day: unknown): void {
+  if (day !== omanDateISO()) throw new AppError('ANOTHER_DAY', 'This page is of another day.', 409);
+}
+
+const isCoordinate = (v: unknown, most: number): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= most;
+
+/**
+ * Everything is logged: that he agreed to share the location of this phone, and that this ended
+ * (owner, 2026-12-23). Who and when, never where. /audit shows it to the Data Steward and to his
+ * manager.
+ */
+async function recordAgreement(me: QareenActor, agreed: boolean): Promise<void> {
+  await writeAudit(null, await getAuditEnvelope(me.id), {
+    action: 'UPDATE',
+    entityType: 'User',
+    entityId: me.id,
+    before: { qareenLocation: !agreed },
+    after: { qareenLocation: agreed },
+    reason: agreed
+      ? 'agreed to share the location of this phone with Qareen'
+      : 'no longer shares the location with Qareen: the browser or the phone refused it',
+  });
+}
+
+/**
+ * His position, once per opening or refresh, only after he pressed "Use my location" on Qareen's
+ * own screen. It is signed, sent and forgotten: no table, log line, result or address holds it.
+ * If the engine does not take it, the list for his route is asked for once.
+ */
+export async function sendQareenLocationAction(input: {
+  day: string;
+  lat: number;
+  lon: number;
+  accuracyM: number;
+}): SafeAction<QareenResult<NearbyAnswer>> {
+  return runAction(async () => {
+    const me = await salesman();
+    const { day, lat, lon, accuracyM } = fieldsOf(input);
+    if (
+      !isCoordinate(lat, 90) ||
+      !isCoordinate(lon, 180) ||
+      !isCoordinate(accuracyM, Number.MAX_SAFE_INTEGER) ||
+      accuracyM < 0
+    ) {
+      throw new ValidationError({ position: 'Not a position.' });
+    }
+    sameDayOnly(day);
+    if (!qareenConfigured()) return { state: 'not_connected' };
+    const jar = await cookies();
+    // A new yes. Written down before anything is sent: without the record, no position.
+    if (jar.get(QAREEN_LOCATION_COOKIE)?.value !== me.id) await recordAgreement(me, true);
+    // That he pressed it, on this phone and as himself; never where he was.
+    jar.set({
+      name: QAREEN_LOCATION_COOKIE,
+      value: me.id,
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: authConfig.cookies.sessionToken.options.secure,
+      maxAge: ONE_YEAR_S,
+    });
+    const inLang = await lang();
+    const r = await sendQareenLocation(me, { lat, lon, accuracyM: Math.round(accuracyM) }, inLang);
+    return r.state === 'unreachable' ? getQareenNearby(me, inLang) : r;
+  });
+}
+
+/**
+ * The shops for his route, or near his last position of today, when he sends none. `refused`: his
+ * browser says no to the location. That takes his yes back: allowed again later, for the CRM's own
+ * forms, it is none for Qareen until he presses the button there once more.
+ */
+export async function loadQareenNearbyAction(input: {
+  day: string;
+  refused?: boolean;
+}): SafeAction<QareenResult<NearbyAnswer>> {
+  return runAction(async () => {
+    const me = await salesman();
+    const { day, refused } = fieldsOf(input);
+    sameDayOnly(day);
+    if (refused === true) {
+      const jar = await cookies();
+      if (jar.get(QAREEN_LOCATION_COOKIE)?.value === me.id) await recordAgreement(me, false);
+      jar.delete(QAREEN_LOCATION_COOKIE);
+    }
+    return getQareenNearby(me, await lang());
   });
 }

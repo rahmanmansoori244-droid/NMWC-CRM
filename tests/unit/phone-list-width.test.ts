@@ -39,6 +39,11 @@ const FILES = [
   'app/(app)/duplicates/page.tsx',
   // Already one zero-minimum column: kept that way.
   'app/(app)/approvals/BulkApprovalQueue.tsx',
+  // Qareen's day (2026-12).
+  'components/qareen/Guide.tsx',
+  'components/qareen/Notes.tsx',
+  'components/qareen/SectionCard.tsx',
+  'components/qareen/ShopList.tsx',
 ];
 
 /** An element's classes: a plain string, or every string inside a `cn(…)` or template. */

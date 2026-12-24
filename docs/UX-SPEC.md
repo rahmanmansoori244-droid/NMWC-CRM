@@ -71,7 +71,7 @@ This document specifies the visual system, layout primitives, navigation, and sc
 └──────────────────────────────────┘
 ```
 - Top bar: brand mark (left) · notifications bell with count badge · profile avatar (right)
-- Bottom tabs (Salesman only, 4 items): `Today`, `Customers`, `Work`, `Me`
+- Bottom tabs (Salesman only, 4 items): `Today`, `Customers`, `Work`, `Me`; with Qareen switched on (2026-12) a fifth, `Qareen`, stands first
 - Sticky action footer: appears on form pages with primary action ("Submit") + secondary ("Save Draft")
 
 ### 2.2 Desktop (Manager/Steward primary, Supervisor co-primary)
