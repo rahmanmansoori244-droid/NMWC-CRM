@@ -22,6 +22,7 @@ import {
   chat,
   closedLine,
   idToSend,
+  notSent,
   onItsWay,
   startChat,
   type ChatEvent,
@@ -72,9 +73,11 @@ const tap = (question = 'Why is that?'): ChatEvent => ({ type: 'tap', question }
 const answer = (body: AskAnswer, sentAt = 1_000): ChatEvent => ({ type: 'asked', reply: { kind: 'answered', body }, sentAt });
 const started = (n = 2, day = DAY): ChatEvent => answer({ outcome: 'started', day, turn: n });
 const noAnswer = (kind: Lost = 'failed', sentAt = 0): ChatEvent => ({ type: 'asked', reply: { kind }, sentAt });
+/** The same, and his phone says that it has no signal, or that it has one. */
+const lostWhile = (noSignal: boolean): ChatEvent => ({ type: 'asked', reply: { kind: 'failed' }, sentAt: 0, noSignal });
 const closed = (t: Turn): ChatEvent => ({ type: 'closed', turn: { ...t, pollAfterMs: null } });
 const checked = (t: Turn | null): ChatEvent => ({ type: 'checked', turn: t && { ...t, pollAfterMs: null } });
-const turnedAway = (why: 'signed_out' | 'other_account', his: boolean): ChatEvent => ({ type: 'turned_away', why, his });
+const turnedAway = (why: 'signed_out' | 'other_account', his: boolean, place?: 'notice' | 'earlier'): ChatEvent => ({ type: 'turned_away', why, his, place });
 
 const after = (s: ChatState, ...events: ChatEvent[]): ChatState => events.reduce(chat, s);
 /** His chat of this morning: one turn, and he may write. */
@@ -177,9 +180,13 @@ describe('Send', () => {
     expect(chat(s, tap()).notice).toBeNull();
   });
 
-  it.each<Lost>(['failed', 'unreachable', 'signed_out'])('no answer (%s): the words stay, and so does their id, so the next tap cannot ask twice', (kind) => {
+  it.each<[Lost, ChatState['notice']]>([
+    ['failed', 'sendFailed'],
+    ['unreachable', 'sendFailed'],
+    ['signed_out', 'signedOut'],
+  ])('no answer (%s): the words stay, and so does their id, so the next tap cannot ask twice', (kind, notice) => {
     const s = after(sending(' How much? '), noAnswer(kind));
-    expect(s).toMatchObject({ text: ' How much? ', notice: 'sendFailed', phase: { at: 'open' }, leave: false });
+    expect(s).toMatchObject({ text: ' How much? ', notice, phase: { at: 'open' }, leave: false });
     expect(mayWrite(s)).toBe(true);
     expect(onItsWay(s)).toBeNull();
     expect(id(s)).toBe('id-1');
@@ -544,8 +551,74 @@ describe('his sign-in has ended', () => {
   const once = after(sending('a long question'), noAnswer('signed_out'));
 
   it('with words in the box: the first time they stay, the second time in a row leads to the sign-in', () => {
-    expect(once).toMatchObject({ leave: false, text: 'a long question', notice: 'sendFailed' });
+    expect(once).toMatchObject({ leave: false, text: 'a long question', notice: 'signedOut' });
     expect(after(once, send(), noAnswer('signed_out')).leave).toBe(true);
+  });
+
+  /** Where the state says it: under the chat, at "Show earlier messages", where the chat is held shut. */
+  const saidAt = (s: ChatState) => (['notice', 'earlier', 'old'] as const).filter((at) => s[at] === 'signedOut');
+  const typing = after(opened(), typed('my own words'));
+  const stalled = after(typing, tap(), started(), { type: 'time_up' });
+  const night = after(typing, { type: 'again', turned: true });
+  it.each<[what: string, before: ChatState, event: ChatEvent, at: ReturnType<typeof saidAt>]>([
+    ['he sends his words', sending('my own words'), noAnswer('signed_out'), ['notice']],
+    ['he taps a question', after(typing, tap()), noAnswer('signed_out'), ['notice']],
+    ['he looks for an answer again', after(stalled, { type: 'check' }), turnedAway('signed_out', true, 'notice'), ['notice']],
+    ['he asks for older messages', after(typing, { type: 'earlier' }), turnedAway('signed_out', true, 'earlier'), ['earlier']],
+    ['the same in a chat that is held shut', after(night, { type: 'not_read' }, { type: 'earlier' }), turnedAway('signed_out', true, 'earlier'), ['earlier']],
+    ['he looks for an answer again in one', after(stalled, { type: 'again', turned: true }, { type: 'not_read' }, { type: 'check' }), turnedAway('signed_out', true, 'notice'), ['notice']],
+    ['the chat has to be read first, and he waits for it', night, turnedAway('signed_out', true), ['old']],
+    ['he changes the language: that is said beside it', typing, turnedAway('signed_out', true), []],
+    ['the same while the chat is held shut: it is said there', night, turnedAway('signed_out', true), ['old']],
+    ['a poll of our own', after(typing, tap(), started()), turnedAway('signed_out', false, 'notice'), []],
+    ['a reading of our own', typing, turnedAway('signed_out', false), []],
+    ['another man is signed in', typing, turnedAway('other_account', true, 'notice'), []],
+    ['his words cannot be kept: he has none', after(opened(), tap()), noAnswer('signed_out'), []],
+    ['nor the second time', after(once, send()), noAnswer('signed_out'), []],
+  ])('is said where he acted, and only if he stays with his words: %s', (_what, before, event, at) => {
+    const s = chat(before, event);
+    expect(saidAt(s)).toEqual(at);
+    expect(s.text).toBe(before.text);
+    if (at.length > 0) expect(s.leave).toBe(false);
+  });
+
+  it('a poll or a reading of our own leaves the reason that he reads already', () => {
+    for (const noSignal of [true, false]) {
+      const shut = after(night, { type: 'not_read', noSignal });
+      expect(chat(shut, turnedAway('signed_out', false)).old).toBe(shut.old);
+    }
+  });
+
+  it.each<[string, ChatEvent, ChatState['notice']]>([
+    ['he sends once more', send(), null],
+    ['he taps a question', tap(), null],
+    ['he asks for older messages', { type: 'earlier' }, 'sendFailed'],
+    ['the chat has been read: he is signed in again', comes(page([turn(1)])), 'sendFailed'],
+    ['and it had arrived', comes(page([turn(1), turn(2, { question: 'a long question' })])), null],
+    ['the language has changed', { type: 'language' }, 'sendFailed'],
+    ['the chat is read again before anything can be sent', { type: 'again', turned: true }, 'sendFailed'],
+  ])('it goes, and that his words were not sent is said then if it is still so: %s', (_what, event, notice) => {
+    expect(chat(once, event).notice).toBe(notice);
+  });
+
+  it('it goes with an answer too: to a look of his, or to a poll', () => {
+    const looked = after(stalled, { type: 'check' }, turnedAway('signed_out', true, 'notice'), checked(null));
+    expect(looked).toMatchObject({ notice: 'signedOut', leave: false });
+    expect(chat(looked, { type: 'check' }).notice).toBeNull();
+    expect(after(looked, closed(turn(2))).notice).toBeNull();
+    // At "Show earlier messages" it goes with his next tap (below), or when the chat has been read.
+    const older = after(typing, { type: 'earlier' }, turnedAway('signed_out', true, 'earlier'));
+    expect(after(older, comes(page([turn(1)]))).earlier).toBe('idle');
+    // Where the chat is held shut, also when older messages have come; it stays shut.
+    const shut = after(night, turnedAway('signed_out', true));
+    expect(shut.old).toBe('signedOut');
+    const came = after(shut, { type: 'earlier' }, { type: 'earlier_came', page: newest([turn(9, { day: EVE })]) });
+    expect([came.old, boxOff(came)]).toEqual(['told', true]);
+  });
+
+  it('led away, he finds the button for older messages free, should the browser hand him this page again', () => {
+    const led = after(opened(), { type: 'earlier' }, turnedAway('signed_out', true, 'earlier'));
+    expect(led).toMatchObject({ leave: true, earlier: 'idle' });
   });
 
   it('an answer in between, and it counts from the beginning', () => {
@@ -565,6 +638,138 @@ describe('his sign-in has ended', () => {
     const waits = after(opened(), typed('my own words'), tap(), started());
     const s = after(waits, turnedAway('signed_out', false), turnedAway('signed_out', false), turnedAway('signed_out', false));
     expect(s).toMatchObject({ leave: false, text: 'my own words' });
+  });
+});
+
+describe('his phone says that it has no signal when something of his fails', () => {
+  const typing = after(opened(), typed('my own words'));
+  it.each<[what: string, before: ChatState, event: (noSignal: boolean) => ChatEvent, at: 'notice' | 'earlier' | 'old', without: string]>([
+    ['a one-tap question', after(typing, tap()), lostWhile, 'notice', 'tapFailed'],
+    ['older messages', after(typing, { type: 'earlier' }), (noSignal) => ({ type: 'earlier_came', page: null, noSignal }), 'earlier', 'failed'],
+    ['the chat that has to be read first', after(typing, { type: 'again', turned: true }), (noSignal) => ({ type: 'not_read', noSignal }), 'old', 'unread'],
+  ])('%s: he reads it there; with a signal he does not', (_what, before, event, at, otherwise) => {
+    expect(chat(before, event(true))[at]).toBe('noSignal');
+    expect(chat(before, event(false))[at]).toBe(otherwise);
+  });
+
+  it('his own words are in the box, and that is what is said of them, with a signal or without', () => {
+    for (const noSignal of [true, false]) expect(after(sending('How much?'), lostWhile(noSignal)).notice).toBe('sendFailed');
+    expect(after(opened(), tap(), { ...noAnswer('not_connected'), noSignal: true } as ChatEvent).notice).toBe('notConnected');
+  });
+
+  it('it stays as it was noted: a reading that nobody waits for changes nothing', () => {
+    const shut = after(typing, { type: 'again', turned: true }, { type: 'not_read', noSignal: true });
+    expect(chat(shut, { type: 'not_read', noSignal: false })).toBe(shut);
+    const unread = after(typing, { type: 'again', turned: true }, { type: 'not_read', noSignal: false });
+    expect(chat(unread, { type: 'not_read', noSignal: true })).toBe(unread);
+    expect(chat(typing, { type: 'not_read', noSignal: true })).toBe(typing);
+  });
+
+  it('a phone can be wrong: nothing but those words depends on it', () => {
+    const there = turn(2, { question: 'Why is that?' });
+    /** The rest of the state, with the ordinary words in their place. */
+    const but = (s: ChatState) => ({
+      ...s,
+      notice: s.notice === 'noSignal' ? 'tapFailed' : s.notice,
+      earlier: s.earlier === 'noSignal' ? 'failed' : s.earlier,
+      old: s.old === 'noSignal' ? 'unread' : s.old,
+    });
+    const stories: Array<(noSignal: boolean) => ChatEvent[]> = [
+      (noSignal) => [tap(), lostWhile(noSignal), comes(page([turn(1)])), tap(), started()],
+      // The question had arrived all the same.
+      (noSignal) => [tap(), lostWhile(noSignal), comes(page([turn(1), there]))],
+      (noSignal) => [tap(), lostWhile(noSignal), comes(page([turn(1), open(2, 'Why is that?')], waitingFor(2, 100)))],
+      (noSignal) => [typed('How much?'), send(), lostWhile(noSignal), send(), lostWhile(noSignal), comes(page([turn(1)]))],
+      (noSignal) => [{ type: 'earlier' }, { type: 'earlier_came', page: null, noSignal }, comes(page([turn(1)])), { type: 'earlier' }],
+      (noSignal) => [{ type: 'again', turned: true }, { type: 'not_read', noSignal }, { type: 'reread' }, { type: 'again', turned: false }],
+      (noSignal) => [tap(), lostWhile(noSignal), { type: 'earlier' }, { type: 'language' }],
+    ];
+    let differed = 0;
+    for (const story of stories) {
+      let [a, b] = [opened(), opened()];
+      for (const [i, event] of story(true).entries()) {
+        a = chat(a, event);
+        b = chat(b, story(false)[i]!);
+        if (JSON.stringify(a) !== JSON.stringify(b)) differed += 1;
+        expect(but(a), `${stories.indexOf(story)}, ${event.type}`).toEqual(b);
+      }
+    }
+    expect(differed, 'the words did differ').toBeGreaterThan(5);
+  });
+});
+
+describe('why something he tapped had no answer: one line, where he tapped last', () => {
+  const typing = after(opened(), typed('my own words'));
+  const stalled = after(typing, tap(), started(), { type: 'time_up' });
+  const night = after(typing, { type: 'again', turned: true });
+  const shut = after(night, { type: 'not_read' });
+  const olderLost = (noSignal = false): ChatEvent => ({ type: 'earlier_came', page: null, noSignal });
+  const olderCame: ChatEvent = { type: 'earlier_came', page: newest([turn(9, { day: EVE })]) };
+
+  it.each<[what: string, before: ChatState, taps: ChatEvent]>([
+    ['he sends', typing, send()],
+    ['he taps a question', typing, tap()],
+    ['he asks for older messages', typing, { type: 'earlier' }],
+    ['he looks for an answer again', stalled, { type: 'check' }],
+    ['he tries again to have the chat read', shut, { type: 'again', turned: false }],
+    ['he has changed the language', typing, { type: 'language' }],
+  ])('why an older tap had no answer goes with his next one, and from the state, wherever it stood: %s', (_what, before, taps) => {
+    const own = taps.type === 'earlier' ? 'loading' : 'idle';
+    for (const earlier of ['failed', 'noSignal', 'signedOut'] as const) {
+      expect(chat({ ...before, earlier }, taps).earlier, earlier).toBe(own);
+    }
+    for (const notice of ['tapFailed', 'noSignal', 'signedOut'] as const) {
+      expect(chat({ ...before, notice }, taps).notice, notice).toBeNull();
+    }
+    // Older messages that are still on their way go on coming.
+    expect(chat({ ...before, earlier: 'loading' }, taps).earlier).toBe('loading');
+  });
+
+  it('nothing else takes it away: what the page does by itself, or a chat that has been read', () => {
+    const older = after(typing, { type: 'earlier' }, olderLost(true));
+    for (const event of [{ type: 'reread' }, { type: 'not_read' }, comes(page([turn(1)])), typed('more words')] as ChatEvent[]) {
+      expect(chat(older, event).earlier, event.type).toBe('noSignal');
+    }
+  });
+
+  it.each([true, false])('older messages do not come to a chat that is held shut (no signal: %s): it is said there, and no more at its end', (noSignal) => {
+    const s = after(shut, { type: 'earlier' }, olderLost(noSignal));
+    expect(s).toMatchObject({ earlier: noSignal ? 'noSignal' : 'failed', old: 'told' });
+    expect(boxOff(s)).toBe(true);
+    // Not while he tries once more either, nor when they come; "Try again" says it anew.
+    expect(chat(s, { type: 'earlier' })).toMatchObject({ earlier: 'loading', old: 'told' });
+    expect(after(s, { type: 'earlier' }, olderCame)).toMatchObject({ earlier: 'idle', old: 'told' });
+    const again = after(s, { type: 'again', turned: false }, { type: 'not_read', noSignal });
+    expect(again).toMatchObject({ earlier: 'idle', old: noSignal ? 'noSignal' : 'unread' });
+    // Had they come at once, its end would go on saying why it is shut.
+    expect(after(shut, { type: 'earlier' }, olderCame).old).toBe('unread');
+  });
+
+  it('two of them on their way at once: the newer one is told, whichever fails first', () => {
+    const both = after(typing, { type: 'earlier' }, tap());
+    const oneThenOther = after(both, lostWhile(true), olderLost(true));
+    const otherThenOne = after(both, olderLost(true), lostWhile(true));
+    for (const s of [oneThenOther, otherThenOne]) expect(s).toMatchObject({ notice: 'noSignal', earlier: 'idle' });
+  });
+
+  it('and then the chat, which he waits for, does not come either: that is not said a second time', () => {
+    const older = after(typing, { type: 'earlier' }, { type: 'again', turned: true }, olderLost());
+    expect(older).toMatchObject({ earlier: 'failed', old: 'reading' });
+    expect(chat(older, { type: 'not_read' })).toMatchObject({ earlier: 'failed', old: 'told' });
+    const asked = after(typing, tap(), { type: 'again', turned: true }, noAnswer(), { type: 'not_read' });
+    expect(asked).toMatchObject({ notice: 'tapFailed', old: 'told' });
+    // That his own words were not sent is something else: both are said.
+    const sent = after(sending('How much?'), { type: 'again', turned: true }, noAnswer(), { type: 'not_read' });
+    expect(sent).toMatchObject({ notice: 'sendFailed', old: 'unread' });
+  });
+
+  it('the chat closes over it: when it opens again only that his own words were not sent is said', () => {
+    const rests = comes(page([turn(1)], { available: false }));
+    const tapped = after(typing, tap(), noAnswer(), rests);
+    expect(closedLine(tapped)).toBe('notice.rest');
+    expect(after(tapped, comes(page([turn(1)]))).notice).toBeNull();
+    const words = after(sending('How much?'), noAnswer(), tap(), noAnswer(), rests);
+    expect(after(words, comes(page([turn(1)]))).notice).toBe('sendFailed');
   });
 });
 
@@ -832,10 +1037,92 @@ describe('a question that stays open for ever, though the engine takes one at a 
   });
 });
 
+describe('his last question was not sent, and the chat is closed: he is told under the reason why', () => {
+  const SHUT: Partial<ChatPage> = { left: 0 };
+  const WAITS: Attempt = { id: null, text: 'Remember the rack key', after: { day: DAY, turn: 1 } };
+  const lost = after(sending('How much?'), noAnswer());
+  const shuts = (messages = [turn(1)]) => comes(page(messages, SHUT));
+
+  it.each<[why: string, s: ChatState, waits?: Attempt]>([
+    ['none was left', after(sending('How much?'), answer({ outcome: 'limited' }))],
+    ['his page is not ready', after(sending('How much?'), answer({ outcome: 'not_ready', status: 'not_ready' }))],
+    ['it is his day off', after(sending('How much?'), answer({ outcome: 'not_ready', status: 'no_page_today' }))],
+    ['no answer came, and then it closed', after(lost, shuts())],
+    ['it rests', after(sending('How much?'), answer({ outcome: 'resting' }), comes(page([turn(1)], { available: false })))],
+    ['it was too long, and then it closed', after(sending('How much?'), answer({ outcome: 'too_long' }), shuts())],
+    ['Qareen was not connected, and then it closed', after(sending('How much?'), noAnswer('not_connected'), shuts())],
+    ['another one was being answered, and that was the last', after(sending('How much?'), answer({ outcome: 'busy' }), comes(page([turn(1), open(2)], waitingFor(2, 100))), closed(turn(2)), shuts([turn(1), turn(2)]))],
+    ['his sign-in had ended; he has signed in again, and it closed meanwhile', after(sending('How much?'), noAnswer('signed_out'), shuts())],
+    ['a tap after it failed as well', after(lost, tap(), noAnswer(), shuts())],
+    ['a question he tapped after it was not taken either: none was left', after(lost, tap(), answer({ outcome: 'limited' }))],
+    ['he tapped one, had its answer, and sent the same words once more', after(lost, tap(), started(), closed(turn(2)), send(), answer({ outcome: 'limited' }))],
+    ['the chat before this one could not tell him', opened(SHUT), WAITS],
+    ['the same, and what he tapped on his day since was not taken either', opened(SHUT), { ...WAITS, tapped: true }],
+  ])('%s', (_why, s, waits) => {
+    expect(closedLine(s)).not.toBeNull();
+    expect(notSent(s, waits ?? null)).toBe(true);
+    // The box is back: it is said there, and this line goes.
+    const later = after(s, comes(page(s.turns)));
+    expect(boxShown(later)).toBe(true);
+    expect(notSent(later, waits ?? null)).toBe(false);
+  });
+
+  it.each<[why: string, s: ChatState, waits?: Attempt]>([
+    ['he has a box, and reads it there', lost],
+    ['it is only closed: he has asked nothing', opened(SHUT)],
+    ['his words were taken, and they were the last', after(sending('How much?'), started(), closed(turn(2)), shuts([turn(1), turn(2)]))],
+    ['they did arrive', after(lost, shuts([turn(1), turn(2, { question: 'How much?' })]))],
+    ['he has taken them out of the box himself', after(lost, typed(''), shuts())],
+    ['a one-tap question was not taken: there are no words of his', after(opened(), tap(), answer({ outcome: 'limited' }))],
+    ['he has gone on to a one-tap question, and that was answered', after(lost, tap(), started(), closed(turn(2)), shuts([turn(1), turn(2)]))],
+    ['the same, and only its reply was lost', after(lost, tap(), noAnswer(), shuts([turn(1), turn(2)]))],
+    ['the same, and he has asked for older messages since', after(lost, tap(), noAnswer(), { type: 'earlier' }, shuts([turn(1), turn(2)]))],
+    ['Qareen is still writing', after(lost, comes(page([turn(1), open(2, 'Another one')], waitingFor(2, 100))))],
+    ['the chat is being read again: why there is no box is not known', after(lost, shuts(), { type: 'again', turned: true })],
+    ['and could not be read', after(lost, shuts(), { type: 'again', turned: true }, { type: 'not_read' })],
+    ['those of the chat before this one did arrive', opened(SHUT, [turn(1), turn(2, { question: WAITS.text })]), WAITS],
+    ['those of the chat before this one, and he has a box', opened(), WAITS],
+    ['he has tapped a question on his day since, and that was taken', opened(SHUT, [turn(1), turn(2)]), { ...WAITS, tapped: true }],
+    ['the same, and his words had been the first of all', opened(SHUT, [turn(1)]), { ...WAITS, after: null, tapped: true }],
+  ])('but not when %s', (_why, s, waits) => {
+    expect(notSent(s, waits ?? null)).toBe(false);
+  });
+
+  it('the same words of this morning are no proof that they arrived', () => {
+    expect(notSent(opened(SHUT, [turn(1, { question: WAITS.text })]), WAITS)).toBe(true);
+  });
+
+  it('nor is a question from his other phone: it may have been asked before them', () => {
+    expect(notSent(opened(SHUT, [turn(1), turn(2)]), WAITS)).toBe(true);
+  });
+
+  const CARDS: ClosedStatus[] = ['not_linked', 'not_covered', 'switched_off', 'not_in_pilot', 'not_salesman'];
+  it.each(CARDS)('a card has taken the place of the chat (%s): there too, if an answer has refused them', (status) => {
+    const card: Page = { state: 'answered', body: { status } };
+    const refused = after(sending('How much?'), answer({ outcome: 'not_ready', status }));
+    expect(refused.screen).toBe(status);
+    expect(notSent(refused, null)).toBe(true);
+    expect(notSent(startChat(card, 0), WAITS)).toBe(true);
+    // The card shows no turns. So not where nobody knows: no answer came, or he has tapped one since.
+    expect(notSent(after(lost, comes(card)), null)).toBe(false);
+    expect(notSent(startChat(card, 0), { ...WAITS, id: 'id-9' })).toBe(false);
+    expect(notSent(startChat(card, 0), { ...WAITS, tapped: true })).toBe(false);
+    // Nor where he had asked nothing, nor from a kept card before it has been read again.
+    expect(notSent(startChat(card, 0), null)).toBe(false);
+    expect(notSent(startChat(card, 0, 'kept'), WAITS)).toBe(false);
+  });
+
+  it('but not on the card of a chat that could not be reached: it may have a box at the next try', () => {
+    for (const state of ['unreachable', 'not_connected'] as const) expect(notSent(startChat({ state }, 0), WAITS)).toBe(false);
+  });
+});
+
 describe('what a send leaves in memory', () => {
   it('is its words, its id and which turn stood last, never the text of that turn', () => {
     const s = sending('How much?', opened({}, [turn(1, { question: 'his secret', answer: 'her figure' })]));
     expect(s.attempt).toEqual({ id: 'id-1', text: 'How much?', after: { day: DAY, turn: 1 } });
+    // Of a question he taps after that: only that he did.
+    expect(after(s, noAnswer(), tap()).attempt).toEqual({ ...s.attempt, tapped: true });
     expect(sending('How much?', opened({}, [])).attempt!.after).toBeNull();
   });
 });
@@ -949,7 +1236,7 @@ describe('the chat left open over night', () => {
   it('the sign-in has ended: with an empty box to the sign-in; with words they stay, and the next tap leads there', () => {
     expect(chat(morning, turnedAway('signed_out', true)).leave).toBe(true);
     const typing = after(opened(), typed('half a question'), { type: 'again', turned: true }, turnedAway('signed_out', true));
-    expect(typing).toMatchObject({ leave: false, old: 'unread', text: 'half a question' });
+    expect(typing).toMatchObject({ leave: false, old: 'signedOut', text: 'half a question' });
     expect(after(typing, { type: 'again', turned: false }, turnedAway('signed_out', true)).leave).toBe(true);
   });
 });
@@ -961,6 +1248,15 @@ describe('what else happens while the chat is open', () => {
     expect(mayWrite(s)).toBe(true);
     // It is something he did, and it was answered: an ended sign-in counts from the beginning.
     expect(after(sending('x'), noAnswer('signed_out'), { type: 'language' }).signedOut).toBe(0);
+  });
+
+  it('another language for a chat that could not be read: he waits for it once more, and why it did not come is not said again in the other one', () => {
+    const shut = after(opened(), { type: 'again', turned: true }, { type: 'not_read', noSignal: true });
+    const s = chat(shut, { type: 'language' });
+    expect(s).toMatchObject({ old: 'reading', refresh: shut.refresh + 1 });
+    expect(boxOff(s)).toBe(true);
+    expect(chat(s, { type: 'not_read', noSignal: false }).old).toBe('unread');
+    expect(mayWrite(after(s, comes(page([turn(1)]))))).toBe(true);
   });
 
   it('a quiet reading keeps the box on; not beside one that is under way', () => {

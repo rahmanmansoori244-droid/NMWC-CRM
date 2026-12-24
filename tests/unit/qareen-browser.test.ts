@@ -221,6 +221,25 @@ describe('a call always comes to an end', () => {
   });
 });
 
+describe('what his phone says of its signal', () => {
+  it.each([
+    ['that it has none', { onLine: false }, true],
+    ['that it has one', { onLine: true }, false],
+    ['nothing: an older browser', {}, false],
+  ])('%s', (_what, navigator, want) => {
+    vi.stubGlobal('navigator', navigator);
+    expect(tab.noSignal()).toBe(want);
+  });
+
+  it('it can be wrong, so it holds no call back and changes no answer', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(await tab.askServer('ask', ME)).toEqual({ kind: 'answered', body: {} });
+    answer = () => json({ ok: true, data: { state: 'unreachable' } });
+    expect(await tab.askServer('ask', ME)).toEqual({ kind: 'unreachable' });
+    expect(sent).toHaveLength(2);
+  });
+});
+
 describe('a page that this tab has shown before', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -530,6 +549,25 @@ describe('a question of his that was not taken, and he could not be told', () =>
     tab.keepUnheard(ME, attempt);
     expect(tab.takeUnheard(OTHER)).toBeNull();
     expect(tab.takeUnheard(ME)).toBeNull();
+  });
+
+  it('can be looked at while the chat is closed, by him alone, and goes on waiting', () => {
+    expect(tab.unheardOf(ME)).toBeNull();
+    tab.keepUnheard(ME, attempt);
+    expect(tab.unheardOf(OTHER)).toBeNull();
+    expect(tab.unheardOf(ME)).toEqual(attempt);
+    expect(tab.takeUnheard(ME)).toEqual(attempt);
+    expect(tab.unheardOf(ME)).toBeNull();
+  });
+
+  it('knows that he has tapped a question on his day since, taken or not: the chat will tell. Another man’s tap is none of his', async () => {
+    tab.keepUnheard(ME, attempt);
+    await tab.askQuestion(OTHER, { requestId: REQUEST_ID, quick: 'explain' });
+    await tab.askQuestion(ME, { requestId: REQUEST_ID, text: 'His own words' });
+    expect(tab.unheardOf(ME)).toEqual(attempt);
+    answer = () => json({}, 500);
+    await tab.askQuestion(ME, { requestId: REQUEST_ID, quick: 'explain' });
+    expect(tab.takeUnheard(ME)).toEqual({ ...attempt, tapped: true });
   });
 
   it('is one text at most: the last one', () => {

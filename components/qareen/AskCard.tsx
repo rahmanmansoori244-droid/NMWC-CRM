@@ -10,7 +10,7 @@ import { Compass, Sparkle } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
-import { askQuestion } from '@/lib/qareen/browser';
+import { askQuestion, noSignal } from '@/lib/qareen/browser';
 import { t } from '@/lib/qareen/i18n';
 import type { QareenLang } from '@/lib/qareen/lang';
 import type { QuickQuestion } from '@/lib/qareen/schema';
@@ -19,6 +19,13 @@ import { cn } from '@/lib/utils';
 import { CARD } from './parts';
 import { useFreshDay } from './use-fresh-day';
 import { useLive } from './use-return';
+
+/** Why his tap did not take him into the chat. */
+const TOLD = {
+  busy: 'notice.busy',
+  failed: 'state.unreachable.title',
+  no_signal: 'notice.noSignal',
+} as const;
 
 export function AskCard({
   account,
@@ -33,7 +40,7 @@ export function AskCard({
   const day = useFreshDay();
   const router = useRouter();
   const live = useLive();
-  const [state, setState] = useState<'idle' | 'asking' | 'failed' | 'busy'>('idle');
+  const [state, setState] = useState<'idle' | 'asking' | keyof typeof TOLD>('idle');
   /** On the way into the chat. It ends as well when he gives that way up for another. */
   const [going, go] = useTransition();
   // State changes at the next drawing only: a second tap at once would still find it idle.
@@ -56,7 +63,8 @@ export function AskCard({
       return;
     }
     // An earlier question is still being answered: this one was not asked, and he is told here.
-    setState(r.kind === 'answered' ? 'busy' : 'failed');
+    if (r.kind === 'answered') setState('busy');
+    else setState(noSignal() ? 'no_signal' : 'failed');
   }
   const off = state === 'asking' || going;
 
@@ -88,9 +96,9 @@ export function AskCard({
           ))}
         </div>
       )}
-      {(state === 'failed' || state === 'busy') && (
+      {state !== 'idle' && state !== 'asking' && (
         <p role="alert" className="mt-2 text-center text-sm font-semibold text-slate-800">
-          {t(lang, state === 'busy' ? 'notice.busy' : 'state.unreachable.title')}
+          {t(lang, TOLD[state])}
         </p>
       )}
     </section>

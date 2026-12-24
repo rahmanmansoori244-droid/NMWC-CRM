@@ -53,7 +53,7 @@ export function look(page: {
   return page.kept || (page.doubt && (page.opening || aMinute)) ? 'ask' : 'leave_it';
 }
 
-/** The page; "getting your day ready"; or "cannot be reached", with a button to try again. */
+/** The page; "getting your day ready"; or why it does not come, with a button to try again. */
 export type DayView = 'page' | 'getting' | 'unread';
 
 /** Is the page on the screen his, and today's? As far as this server has been asked. */

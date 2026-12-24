@@ -331,6 +331,10 @@ back; PDF files.
 - **The look (2026-12-22).** "As in the picture": today's plan with its coloured line and filter
   buttons, the class list with thin bars. The CRM counts shops under the dashboard's own labels
   and sets widths; every printed figure is still the dashboard's.
+- **Small choices (2026-12-24).** The sign on the round button to the chat is dark, and five more
+  sentences are approved, in English (`lib/qareen/i18n.ts` names them). Two things stay as they
+  were built: a phone's browser is not stopped from translating these pages, and an empty chat
+  invites him to ask also while it is closed.
 - **His class.** He sees the salesmen of his class by name, with their place and the percentage
   of their own target, never what they sold or were to sell. For Qareen only: the insights
   dashboard goes on showing no person's figures (04-PENDING A6).

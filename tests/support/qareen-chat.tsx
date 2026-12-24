@@ -165,6 +165,7 @@ export async function openTab(): Promise<void> {
   vi.useFakeTimers({ now: NINE });
 }
 export function closeTab(): void {
+  ear?.disconnect();
   cleanup();
   document.body.innerHTML = ''; // a page whose script never came
   vi.useRealTimers();
@@ -229,6 +230,34 @@ export const bubbles = (): HTMLElement[] =>
   [...screen.getByRole('log').querySelectorAll<HTMLElement>('div > span.sr-only')].map(
     (who) => who.parentElement!
   );
+/** Everything that is read out to him as a warning, from top to bottom, wherever it stands. */
+export const alerts = (): string[] =>
+  screen.queryAllByRole('alert').map((line) => line.textContent!);
+let ear: MutationObserver | undefined;
+/**
+ * A screen reader, from now on: it says every warning aloud that is put into the page, and every one
+ * whose words change. Each call hands out what it has said since the call before.
+ */
+export function listen(): () => string[] {
+  const said: string[] = [];
+  const hear = (changes: MutationRecord[]) => {
+    for (const { type, target, addedNodes } of changes) {
+      for (const node of type === 'characterData' ? [target] : addedNodes) {
+        const el = node instanceof Element ? node : null;
+        const around = (el ?? node.parentElement)?.closest('[role="alert"]');
+        const lines = around ? [around] : (el?.querySelectorAll('[role="alert"]') ?? []);
+        for (const line of lines) said.push(line.textContent!);
+      }
+    }
+  };
+  ear?.disconnect();
+  const now = (ear = new MutationObserver(hear));
+  now.observe(document.body, { childList: true, subtree: true, characterData: true });
+  return () => {
+    hear(now.takeRecords());
+    return said.splice(0);
+  };
+}
 /** What stands under the chat: why there is no box, a notice, a failure. */
 export const under = (): string[] => {
   const all = [...screen.getByRole('log').parentElement!.children];

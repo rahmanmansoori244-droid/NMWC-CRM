@@ -86,8 +86,9 @@ export function NearbyCard({
 }) {
   const page = useFreshDay();
   const live = useLive();
-  // 'ask': he has not been asked. 'near': a list from his position. 'off': no position to be had.
-  const [mode, setMode] = useState<'ask' | 'near' | 'off'>('ask');
+  // 'ask': nothing is known of where he is. 'near': a list came for his position. 'off': his browser
+  // or his phone refuses it. 'none': the phone has none, or did not find it in time.
+  const [mode, setMode] = useState<'ask' | 'near' | 'off' | 'none'>('ask');
   const [list, setList] = useState<{ section: Section; ofRoute: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
@@ -128,9 +129,11 @@ export function NearbyCard({
       noteRefusal(false);
       const { lat, lon, accuracyM } = here;
       const at = { day, lat, lon, accuracyM };
-      if (take(await askServer<NearbyAnswer>('location', account, at))) setMode('near');
+      const came = take(await askServer<NearbyAnswer>('location', account, at));
+      // He was found: an older "refused" or "not found" is over, also when no list has come for it.
+      setMode((now) => (came || now === 'near' ? 'near' : 'ask'));
     } else if (here?.kind === 'none' && alive.current) {
-      setMode('off');
+      setMode(here.refused ? 'off' : 'none');
       await routeList(here.refused);
     }
     locked.current = false;
@@ -204,8 +207,11 @@ export function NearbyCard({
     </button>
   );
   const notice = t(lang, 'nearby.notice');
-  // His route's list stands here: because there is no position, or because the engine says so.
-  const routes = shown !== null && (mode === 'off' || list?.ofRoute === true);
+  // Why his route's list stands here: this morning's, or one that the engine marks as such. Neither
+  // line would be true under shops near a position of his, nor where nothing was looked for; and
+  // "Location is off" only where it is refused.
+  const ofRoute = list === null || list.ofRoute;
+  const reason = mode === 'off' ? 'nearby.denied' : mode === 'ask' ? null : 'nearby.notFound';
   const top =
     mode === 'ask' ? (
       <div className="my-2 rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-3 text-sm leading-snug text-sky-900">
@@ -215,7 +221,7 @@ export function NearbyCard({
     ) : null;
   const bottom = (
     <>
-      {routes && <SmallLine>{t(lang, 'nearby.denied')}</SmallLine>}
+      {shown && ofRoute && reason && <SmallLine>{t(lang, reason)}</SmallLine>}
       {mode !== 'ask' && (
         <>
           <SmallLine>{notice}</SmallLine>

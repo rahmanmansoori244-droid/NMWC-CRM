@@ -28,6 +28,8 @@ export type StateKind =
   | 'not_ready'
   | 'no_page_today'
   | 'unreachable'
+  /** Never from the server: a page that comes from there did arrive (FreshDay.tsx). */
+  | 'no_signal'
   | 'not_connected'
   /** The day has turned and today's page is on its way (FreshDay.tsx). */
   | 'getting';
@@ -78,6 +80,7 @@ const STATE: Record<StateKind, Words> = {
     icon: WifiOff,
     tint: 'rose',
   },
+  no_signal: { title: 'notice.noSignal', body: null, icon: WifiOff, tint: 'rose' },
   not_connected: { title: 'state.notConnected', body: null, icon: Plug, tint: 'slate' },
   getting: { title: 'day.loading', body: null, icon: Compass, tint: 'amber' },
 };

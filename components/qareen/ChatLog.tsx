@@ -11,7 +11,9 @@ import { Fragment, type ReactNode, type RefObject } from 'react';
 import {
   boxShown,
   closedLine,
+  notSent,
   onItsWay,
+  type Attempt,
   type ChatState,
   type Notice,
 } from '@/lib/qareen/chat-state';
@@ -29,14 +31,23 @@ const NOTICE: Record<Notice, StringKey> = {
   sendFailed: 'notice.sendFailed',
   tapFailed: 'state.unreachable.title',
   notConnected: 'state.notConnected',
+  noSignal: 'notice.noSignal',
+  signedOut: 'notice.signedOut',
 };
+/** Of older messages, and of the whole chat when it had to be read again: why they did not come. */
+const NOT_READ = {
+  failed: 'state.unreachable.title',
+  unread: 'state.unreachable.title',
+  noSignal: 'notice.noSignal',
+  signedOut: 'notice.signedOut',
+} as const satisfies Record<string, StringKey>;
 const ANSWER: Record<NonNullable<Turn['answerCode']>, StringKey> = {
   failed: 'answer.failed',
   refused: 'answer.refused',
   unfinished: 'answer.unfinished',
   unknown: 'state.unreachable.title',
 };
-const LINE =
+export const LINE =
   'mx-auto mt-3 max-w-[92%] rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-center text-sm font-semibold text-amber-800';
 
 /** Said to a screen reader before each bubble, in the screen's own language. */
@@ -159,6 +170,7 @@ function Answer({ lang, turn }: { lang: QareenLang; turn: Turn }) {
 export function ChatLog({
   lang,
   s,
+  waits,
   live,
   quiet,
   logRef,
@@ -168,6 +180,8 @@ export function ChatLog({
 }: {
   lang: QareenLang;
   s: ChatState;
+  /** Words of his that were not taken after he had left the chat; they wait for a box. */
+  waits: Attempt | null;
   live: boolean;
   /** Older turns were put on top last: they are there to be read, not to be read out one by one. */
   quiet: boolean;
@@ -181,6 +195,9 @@ export function ChatLog({
   const closed = closedLine(s);
   // One line at a time, and without a box none that speaks of the words in it. They are kept.
   const notice = closed || (s.notice === 'sendFailed' && !boxShown(s)) ? null : s.notice;
+  const older = s.earlier === 'idle' || s.earlier === 'loading' ? null : s.earlier;
+  /** The chat has to be read again, and he has to say when. */
+  const unread = s.old === 'reading' ? null : s.old;
   const stalled = s.phase.at === 'stalled' ? s.phase : null;
   const isStalled = (turn: Turn) => stalled?.day === turn.day && stalled.turn === turn.turn;
   const plain =
@@ -198,9 +215,9 @@ export function ChatLog({
           >
             {t(lang, 'chat.earlier')}
           </button>
-          {s.earlier === 'failed' && (
+          {older && (
             <p role="alert" className="mt-1 text-center text-xs font-semibold text-red-700">
-              {t(lang, 'state.unreachable.title')}
+              {t(lang, NOT_READ[older])}
             </p>
           )}
         </div>
@@ -266,16 +283,23 @@ export function ChatLog({
           {t(lang, closed)}
         </p>
       )}
+      {notSent(s, waits) && (
+        <p role="alert" className={LINE}>
+          {t(lang, 'notice.lastNotSent')}
+        </p>
+      )}
       {notice && (
         <p role="alert" className={LINE}>
           {t(lang, NOTICE[notice])}
         </p>
       )}
-      {s.old === 'unread' && (
+      {unread && (
         <div className="text-center">
-          <p role="alert" className={LINE}>
-            {t(lang, 'state.unreachable.title')}
-          </p>
+          {unread !== 'told' && (
+            <p role="alert" className={LINE}>
+              {t(lang, NOT_READ[unread])}
+            </p>
+          )}
           <RetryButton lang={lang} busy={!live} onTap={onAgain} />
         </div>
       )}

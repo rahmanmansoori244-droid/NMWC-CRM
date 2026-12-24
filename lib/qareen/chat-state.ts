@@ -26,16 +26,23 @@ type Key = { day: string; turn: number };
 /**
  * The words of a send that was not taken, or of which nobody knows. With the id they went out
  * under; null once an answer has spent it: the next send needs a new one. And with the last turn on
- * the screen when they first did: a later turn with those very words is theirs.
+ * the screen when they first did: a later turn with those very words is theirs. `tapped`: he has
+ * tapped a question since he last sent them. A later turn is then that one, and they are not his
+ * last question any more.
  */
-export type Attempt = { id: string | null; text: string; after: Key | null };
+export type Attempt = { id: string | null; text: string; after: Key | null; tapped?: boolean };
 export type Phase =
   /** He may write (when the box is shown at all: boxShown). */
   | { at: 'open' }
   | { at: 'sending'; how: 'box' | 'tap'; question: string }
   | ({ at: 'writing'; until: number } & Key)
   | ({ at: 'stalled'; checking: boolean } & Key);
-export type Notice = 'busy' | 'rest' | 'long' | 'sendFailed' | 'tapFailed' | 'notConnected';
+/**
+ * Why something of his had no answer, where he can be told more than "cannot be reached": his phone
+ * said that it has no signal, or his sign-in has ended. As it was when it failed, not later.
+ */
+type Why = 'noSignal' | 'signedOut';
+export type Notice = 'busy' | 'rest' | 'long' | 'sendFailed' | 'tapFailed' | 'notConnected' | Why;
 
 export type ChatState = {
   /** 'shown', or why there is only a card. */
@@ -55,9 +62,12 @@ export type ChatState = {
   filledFor: string | null;
   phase: Phase;
   notice: Notice | null;
-  earlier: 'idle' | 'loading' | 'failed';
-  /** What stands here may be out of date: it is being read again, or that failed. Else null. */
-  old: 'reading' | 'unread' | null;
+  earlier: 'idle' | 'loading' | 'failed' | Why;
+  /**
+   * What stands here may be out of date: it is being read again, or that failed. 'told': it failed,
+   * and he reads why where he tapped something else. Else null.
+   */
+  old: 'reading' | 'unread' | Why | 'told' | null;
   /** How often in a row something he did was turned away because his sign-in had ended. */
   signedOut: number;
   /** The document has to be loaded anew: to the sign-in, or to the page of whoever is signed in. */
@@ -66,26 +76,36 @@ export type ChatState = {
   refresh: number;
 };
 
+/** `noSignal`: what his phone said of its signal when it failed. Only the words depend on it. */
 export type ChatEvent =
   | { type: 'page'; page: QareenResult<ChatAnswer>; now: number }
   /** The chat was asked for again and did not come. */
-  | { type: 'not_read' }
+  | { type: 'not_read'; noSignal?: boolean }
   /** Read the chat again before anything is sent from here. `turned`: it may be another day. */
   | { type: 'again'; turned: boolean }
   /** Read the chat again when it suits: nothing on the screen is in doubt. */
   | { type: 'reread' }
-  /** `his`: an answer to something he did; false: to a poll or to a reading of our own. */
-  | { type: 'turned_away'; why: 'signed_out' | 'other_account'; his: boolean }
+  /**
+   * `his`: an answer to something he did; false: to a poll or to a reading of our own. `place`:
+   * where he reads it, under the chat or at "Show earlier messages". Without one it is said where
+   * the chat is held shut (`old`), or beside the language (components/qareen/LanguageSwitch.tsx).
+   */
+  | {
+      type: 'turned_away';
+      why: 'signed_out' | 'other_account';
+      his: boolean;
+      place?: 'notice' | 'earlier';
+    }
   | { type: 'typed'; text: string }
   | { type: 'send'; id: string }
   | { type: 'tap'; question: string }
-  | { type: 'asked'; reply: Reply<AskAnswer>; sentAt: number }
+  | { type: 'asked'; reply: Reply<AskAnswer>; sentAt: number; noSignal?: boolean }
   | { type: 'closed'; turn: PolledTurn }
   | { type: 'time_up' }
   | { type: 'check' }
   | { type: 'checked'; turn: PolledTurn | null }
   | { type: 'earlier' }
-  | { type: 'earlier_came'; page: ChatPage | null }
+  | { type: 'earlier_came'; page: ChatPage | null; noSignal?: boolean }
   /** The screen is in the other language now: the one-tap questions are read again in it. */
   | { type: 'language' }
   /**
@@ -125,11 +145,31 @@ const letGo = (t: Turn): Turn =>
   isClosed(t) ? t : { ...t, state: 'failed', answerCode: 'unknown' };
 const waitingFor = (s: ChatState): Key | null =>
   s.phase.at === 'writing' || s.phase.at === 'stalled' ? s.phase : null;
-const isTurnOf = (a: Attempt, t: Turn) =>
-  t.question === a.text && (a.after === null || before(a.after, t));
+const isLater = (a: Attempt, t: Turn) => a.after === null || before(a.after, t);
+const isTurnOf = (a: Attempt, t: Turn) => t.question === a.text && isLater(a, t);
 /** The last thing to say of words that were not taken and still stand in the box. */
 const unsent = ({ text, attempt }: Pick<ChatState, 'text' | 'attempt'>): Notice | null =>
   attempt !== null && text.includes(attempt.text) ? 'sendFailed' : null;
+/** `over`: lines that are not true any more. That words of his were not sent is then said again. */
+const without = (
+  s: Pick<ChatState, 'text' | 'attempt' | 'notice'>,
+  ...over: Notice[]
+): Notice | null => (s.notice !== null && over.includes(s.notice) ? unsent(s) : s.notice);
+
+/** Why something he tapped had no answer, as it is said under the chat. */
+const OF_A_TAP: Notice[] = ['tapFailed', 'noSignal', 'signedOut'];
+/** He reads that somewhere: under the chat, or at "Show earlier messages". */
+const isTold = ({ notice, earlier }: ChatState): boolean =>
+  (notice !== null && OF_A_TAP.includes(notice)) || (earlier !== 'idle' && earlier !== 'loading');
+/**
+ * He taps something: what he was told of an older tap goes. It goes from the state, for a line that
+ * is only not drawn comes back by itself, and is read out to him once more.
+ */
+const newTap = (s: ChatState): ChatState => ({
+  ...s,
+  notice: without(s, ...OF_A_TAP),
+  earlier: s.earlier === 'loading' ? 'loading' : 'idle',
+});
 
 /**
  * Nothing of his own is waited for any more. A question on the screen that is still being answered
@@ -210,9 +250,8 @@ function settled(s: ChatState, p: ChatPage): Pick<ChatState, 'text' | 'attempt' 
   const arrived = attempt !== null && p.messages.some((t) => isTurnOf(attempt, t));
   // Words that an answer has refused are on no way: another question says nothing about them.
   const came = arrived || (attempt?.id !== null && p.pending !== null && isNew(p.pending));
-  const untrue =
-    (notice === 'sendFailed' && came) ||
-    (notice === 'tapFailed' && (came || p.messages.some(isNew)));
+  const ofATap = notice === 'tapFailed' || notice === 'noSignal';
+  const untrue = (notice === 'sendFailed' && came) || (ofATap && (came || p.messages.some(isNew)));
   return {
     text: arrived && text.trim() === attempt.text ? '' : text,
     attempt: arrived ? null : attempt,
@@ -225,12 +264,13 @@ function withPage(s: ChatState, p: ChatPage, now: number): ChatState {
   const phase = phaseAfter(s, p, turns, now);
   const waits = phase.at === 'writing' || phase.at === 'stalled';
   // While a send is under way its own answer settles it.
-  const { text, attempt, notice } = phase.at === 'sending' ? s : settled(s, p);
+  const said = phase.at === 'sending' ? s : settled(s, p);
+  const { text, attempt } = said;
   // His words after a failure go back into an empty box, once per failed turn.
   const last = p.messages.at(-1);
   const retryKey = p.retry === null ? null : `${last?.day}.${last?.turn}|${p.retry}`;
   const fill = p.retry !== null && retryKey !== s.filledFor && text === '';
-  return {
+  const next: ChatState = {
     ...s,
     attempt,
     screen: 'shown',
@@ -246,10 +286,14 @@ function withPage(s: ChatState, p: ChatPage, now: number): ChatState {
     text: fill ? p.retry! : text,
     filledFor: retryKey ?? s.filledFor,
     phase,
-    notice: notice === 'rest' || (notice === 'busy' && !waits) ? unsent({ text, attempt }) : notice,
+    // It came, so he is signed in.
+    notice: waits ? without(said, 'rest', 'signedOut') : without(said, 'rest', 'signedOut', 'busy'),
+    earlier: s.earlier === 'signedOut' ? 'idle' : s.earlier,
     old: null,
     signedOut: 0,
   };
+  // Closed, he reads only why. That a tap of his failed is not said again when it opens.
+  return closedLine(next) === null ? next : { ...next, notice: without(next, ...OF_A_TAP) };
 }
 
 /**
@@ -260,34 +304,46 @@ function close(s: ChatState, t: PolledTurn): ChatState {
   const turns = s.turns.some(same(t)) ? s.turns.map((h) => (same(t)(h) ? t : h)) : [...s.turns, t];
   const w = waitingFor(s);
   if (!w || !same(w)(t)) return { ...s, turns };
-  const notice = s.notice === 'busy' ? unsent(s) : s.notice;
+  const notice = without(s, 'busy', 'signedOut');
   const phase = goOn(turns, s.phase.at === 'writing' ? s.phase.until : null);
   return { ...s, turns, phase, notice, signedOut: 0, refresh: s.refresh + 1 };
 }
 
+type TurnedAway = Omit<Extract<ChatEvent, { type: 'turned_away' }>, 'type'>;
 /**
  * Turned away. The page of another man goes at once. An ended sign-in: with his words in the box
- * the first answer keeps them; the second, or an empty box, leads to the sign-in page.
+ * the first answer keeps them, and he reads why; the second, or an empty box, leads to the sign-in
+ * page. A poll or a reading of our own says nothing new to him.
  */
-function turnedAway(s: ChatState, why: 'signed_out' | 'other_account', his: boolean): ChatState {
-  const signedOut = s.signedOut + (why === 'signed_out' && his ? 1 : 0);
+function turnedAway(s: ChatState, { why, his, place }: TurnedAway): ChatState {
+  const ended = why === 'signed_out' && his;
+  const signedOut = s.signedOut + (ended ? 1 : 0);
+  const leave = s.leave || why === 'other_account' || s.text.trim() === '' || signedOut > 1;
+  const told = ended && !leave;
+  // In a chat that is held shut it is said once: where he tapped, or else beside "Try again".
+  const shut = place ? 'told' : 'signedOut';
   return {
     ...s,
-    old: s.old === null ? null : 'unread',
+    old: s.old === null ? null : told ? shut : s.old === 'reading' ? 'unread' : s.old,
+    notice: told && place === 'notice' ? 'signedOut' : s.notice,
+    // Led away, not left at "loading": the browser may hand him this very page once more.
+    earlier: place !== 'earlier' ? s.earlier : told ? 'signedOut' : 'idle',
     signedOut,
-    leave: s.leave || why === 'other_account' || s.text.trim() === '' || signedOut > 1,
+    leave,
   };
 }
 
 type Sent = Extract<Phase, { at: 'sending' }>;
+type Asked = Extract<ChatEvent, { type: 'asked' }>;
 
 /**
  * A send that got no answer: it may have arrived. His words and their id stay, so the next tap
  * cannot ask twice, and the chat is read again: it tells whether the question is there.
  */
-function unanswered(s: ChatState, sent: Sent, kind: Lost, sentAt: number): ChatState {
+function unanswered(s: ChatState, sent: Sent, kind: Lost, { sentAt, noSignal }: Asked): ChatState {
+  const ofATap: Notice = noSignal ? 'noSignal' : 'tapFailed';
   const failed: Notice =
-    kind === 'not_connected' ? 'notConnected' : sent.how === 'tap' ? 'tapFailed' : 'sendFailed';
+    kind === 'not_connected' ? 'notConnected' : sent.how === 'tap' ? ofATap : 'sendFailed';
   // A page that came meanwhile may hold a question the engine is still answering: the box is gone
   // then, and that turn is polled. If it is this very question, it did arrive.
   const phase = goOn(s.turns, sentAt + STOP_AFTER_MS);
@@ -296,7 +352,7 @@ function unanswered(s: ChatState, sent: Sent, kind: Lost, sentAt: number): ChatS
     return { ...s, text: '', attempt: null, phase, signedOut: 0 };
   }
   if (kind === 'signed_out' || kind === 'other_account') {
-    return turnedAway({ ...s, phase, notice: failed }, kind, true);
+    return turnedAway({ ...s, phase, notice: failed }, { why: kind, his: true, place: 'notice' });
   }
   return { ...s, phase, notice: p ? 'busy' : failed, signedOut: 0, refresh: s.refresh + 1 };
 }
@@ -369,10 +425,12 @@ export function chat(s: ChatState, e: ChatEvent): ChatState {
         : { ...s, screen: body.status, old: null, signedOut: 0 };
     }
     case 'not_read':
-      return s.old === null ? s : { ...s, old: 'unread' };
+      // Only of a reading that he waits for. The reason he reads already does not change by itself.
+      if (s.old !== 'reading') return s;
+      return { ...s, old: isTold(s) ? 'told' : e.noSignal ? 'noSignal' : 'unread' };
     case 'again':
       return {
-        ...s,
+        ...newTap(s),
         old: 'reading',
         today: e.turned ? '' : s.today,
         // A document the browser had kept, brought back after it was left: the answer decides anew.
@@ -382,7 +440,7 @@ export function chat(s: ChatState, e: ChatEvent): ChatState {
     case 'reread':
       return s.old === 'reading' ? s : { ...s, refresh: s.refresh + 1 };
     case 'turned_away':
-      return turnedAway(s, e.why, e.his);
+      return turnedAway(s, e);
     case 'typed':
       return { ...s, text: e.text };
     case 'send': {
@@ -390,22 +448,28 @@ export function chat(s: ChatState, e: ChatEvent): ChatState {
       if (!boxShown(s) || boxOff(s) || question === '') return s;
       const last = s.turns.at(-1);
       const after = last ? { day: last.day, turn: last.turn } : null;
+      const again = s.attempt?.id === e.id ? s.attempt : null;
       return {
-        ...s,
+        ...newTap(s),
         // The same id: the same words once more, and they count from the first time.
-        attempt: s.attempt?.id === e.id ? s.attempt : { id: e.id, text: question, after },
+        attempt: again ? { ...again, tapped: false } : { id: e.id, text: question, after },
         phase: { at: 'sending', how: 'box', question },
         notice: null,
       };
     }
     case 'tap':
       if (!boxShown(s) || boxOff(s)) return s;
-      return { ...s, phase: { at: 'sending', how: 'tap', question: e.question }, notice: null };
+      return {
+        ...newTap(s),
+        attempt: s.attempt && { ...s.attempt, tapped: true },
+        phase: { at: 'sending', how: 'tap', question: e.question },
+        notice: null,
+      };
     case 'asked':
       if (s.phase.at !== 'sending') return s;
-      return e.reply.kind === 'answered'
-        ? answered(s, s.phase, e.reply.body, e.sentAt)
-        : unanswered(s, s.phase, e.reply.kind, e.sentAt);
+      if (e.reply.kind === 'answered') return answered(s, s.phase, e.reply.body, e.sentAt);
+      // Older messages may have failed meanwhile. Of two taps the newer one is told.
+      return unanswered(newTap(s), s.phase, e.reply.kind, e);
     case 'closed':
       return close(s, e.turn);
     case 'time_up': {
@@ -414,22 +478,31 @@ export function chat(s: ChatState, e: ChatEvent): ChatState {
       return { ...s, phase: { at: 'stalled', day, turn, checking: false } };
     }
     case 'check':
-      return s.phase.at === 'stalled' ? { ...s, phase: { ...s.phase, checking: true } } : s;
+      if (s.phase.at !== 'stalled') return s;
+      return { ...newTap(s), phase: { ...s.phase, checking: true } };
     case 'checked':
       if (e.turn && isClosed(e.turn)) return close(s, e.turn);
       if (s.phase.at !== 'stalled') return s;
       return { ...s, phase: { ...s.phase, checking: false }, refresh: s.refresh + 1 };
     case 'earlier':
-      return { ...s, earlier: 'loading' };
+      return { ...newTap(s), earlier: 'loading' };
     case 'earlier_came': {
-      if (!e.page) return { ...s, earlier: 'failed' };
+      if (!e.page) {
+        const earlier = isTold(s) ? 'idle' : e.noSignal ? 'noSignal' : 'failed';
+        // A chat that is held shut says so at its end, many screens further down: no more, now.
+        return { ...s, earlier, old: s.old === null || s.old === 'reading' ? s.old : 'told' };
+      }
       const first = s.turns[0];
       const { messages, nextBefore } = e.page;
       const older = first ? messages.filter((t) => before(t, first)) : messages;
-      return { ...s, earlier: 'idle', turns: [...older.map(letGo), ...s.turns], nextBefore };
+      const turns = [...older.map(letGo), ...s.turns];
+      // They came, so he is signed in.
+      const old = s.old === 'signedOut' ? 'told' : s.old;
+      return { ...s, earlier: 'idle', turns, nextBefore, old };
     }
     case 'language':
-      return { ...s, refresh: s.refresh + 1, signedOut: 0 };
+      // It could be reached, so a chat that is held shut may come now: he waits for it once more.
+      return { ...newTap(s), old: s.old && 'reading', refresh: s.refresh + 1, signedOut: 0 };
     case 'unheard': {
       const { attempt } = e;
       if (s.turns.some((t) => isTurnOf(attempt, t))) return s; // it did arrive
@@ -484,6 +557,23 @@ export function closedLine(
   if (s.status === 'not_ready') return 'chat.closedNotReady';
   if (s.status === 'no_page_today') return 'chat.closedDayOff';
   return s.left === 0 ? 'notice.limit' : 'notice.rest';
+}
+
+/**
+ * Under that line, or on the card that stands where the chat was: words of his were not taken, and
+ * there is no box to tell him in. `waits`: those of the chat before this one (./browser.ts
+ * unheardOf).
+ */
+export function notSent(s: ChatState, waits: Attempt | null): boolean {
+  const his = waits ?? (unsent(s) ? s.attempt : null);
+  if (his === null) return false;
+  if (closedLine(s) !== null) {
+    // Not if they did arrive, nor if he tapped a question after them and that one was taken.
+    return !s.turns.some((t) => isTurnOf(his, t) || (his.tapped === true && isLater(his, t)));
+  }
+  // The card shows no turns: there it is known only of words that an answer has refused.
+  const card = !['shown', 'unreachable', 'not_connected'].includes(s.screen);
+  return card && s.old === null && his.id === null && !his.tapped;
 }
 
 /** The id these words go out under: the same one while they are those of an unanswered send. */

@@ -58,7 +58,9 @@ import {
 
 const MINUTE = 60_000;
 const NOTICE = t('en', 'nearby.notice');
+/** Only where his browser or his phone refuses it. */
 const OFF = 'Location is off — showing the shops suggested for your route.';
+const NOT_FOUND = 'Your position was not found. These are the shops suggested for your route.';
 
 let route: ReturnType<typeof standInRoute>;
 type Question = { found: PositionCallback; lost: PositionErrorCallback; how?: PositionOptions };
@@ -324,11 +326,11 @@ describe('once he has pressed it here, and the browser allows it', () => {
     await open();
     await press();
     await phoneFails(3);
-    expect(says(OFF)).toBe(1);
+    expect(says(NOT_FOUND)).toBe(1);
     await press();
     await phoneFinds();
     expect(route.ops()).toEqual(['nearby', 'location']);
-    expect([titles(), says(OFF)]).toEqual([NEAR_HIM, 0]);
+    expect([titles(), says(NOT_FOUND)]).toEqual([NEAR_HIM, 0]);
   });
 
   it('on a phone whose date is three days wrong the day that goes along is the page’s', async () => {
@@ -553,10 +555,10 @@ describe('when there is no position to be had', () => {
   });
 
   it.each([
-    [1, 'he refuses now'],
-    [2, 'the phone does not know'],
-    [3, 'the phone does not know in time'],
-  ])('code %i, %s: the shops of his route once, and he is not asked again', async (code) => {
+    [1, 'he refuses now', OFF],
+    [2, 'the phone does not know', NOT_FOUND],
+    [3, 'the phone does not know in time', NOT_FOUND],
+  ])('code %i, %s: the shops of his route once, and why, and he is not asked again', async (code, _what, why) => {
     route.says.nearby = shops('en', 'of the route');
     await open();
     await press();
@@ -565,7 +567,7 @@ describe('when there is no position to be had', () => {
     const word = code === 1 ? { refused: true } : {};
     expect(sent()).toEqual([['nearby', { day: TODAY, ...word, account: ACCOUNT }]]);
     expect(titles()).toEqual(OF_THE_ROUTE);
-    expect([says(OFF), button().disabled]).toEqual([1, false]);
+    expect([says(OFF) + says(NOT_FOUND), says(why), button().disabled]).toEqual([1, 1, false]);
     await pass(10 * MINUTE);
     expect([questions.length, route.ops()]).toEqual([1, ['nearby']]);
   });
@@ -620,14 +622,165 @@ describe('when there is no position to be had', () => {
 
   it('at a "Refresh": the shops near where he was give way to those of his route', async () => {
     route.says.location = shops('en', 'near him');
-    route.says.nearby = shops('en', 'of the route');
+    const coming = onItsWay();
+    route.says.nearby = coming.say;
     await open();
     await press();
     await phoneFinds();
     await press();
     await phoneFails(3);
+    // Until those are here, nothing calls the others by their name.
+    expect([titles(), says(NOT_FOUND)]).toEqual([NEAR_HIM, 0]);
+    coming.comes(shops('en', 'of the route'));
+    await settled();
     expect(titles()).toEqual(OF_THE_ROUTE);
-    expect([says(OFF), button().textContent]).toEqual([1, 'Use my location']);
+    expect([says(NOT_FOUND), button().textContent]).toEqual([1, 'Use my location']);
+  });
+
+  /** What the phone, the browser and the engine do, and which of the two lines he reads: or none. */
+  type Story = [what: string, happens: () => Promise<unknown>, line: string | null];
+  const agreedAlready = async () => {
+    allows('granted');
+    route.says.here = hereIs(TODAY);
+    await open({ agreed: true });
+  };
+  const pressedAnd = (then: () => Promise<unknown>) => async () => {
+    await open();
+    await press();
+    await then();
+  };
+  it.each<Story>([
+    [
+      'his browser had refused it before he opened the page',
+      async () => {
+        allows('denied');
+        await open({ agreed: true });
+      },
+      OFF,
+    ],
+    ['he refuses it now', pressedAnd(() => phoneFails(1)), OFF],
+    ['the phone has no position', pressedAnd(() => phoneFails(2)), NOT_FOUND],
+    ['it has none in time', pressedAnd(() => phoneFails(3)), NOT_FOUND],
+    [
+      'the same by itself, at an opening once he has agreed',
+      async () => {
+        await agreedAlready();
+        await phoneFails(3);
+      },
+      NOT_FOUND,
+    ],
+    [
+      'the phone has no such part at all',
+      async () => {
+        Reflect.deleteProperty(navigator, 'geolocation');
+        await pressedAnd(settled)();
+      },
+      NOT_FOUND,
+    ],
+    [
+      'his position was sent, and the engine answers with his route’s list',
+      async () => {
+        route.says.location = shops('en', 'of the route', 'route');
+        await pressedAnd(() => phoneFinds())();
+      },
+      NOT_FOUND,
+    ],
+    ['the shops near him came', pressedAnd(() => phoneFinds()), null],
+    ['nobody has asked him yet', () => open(), null],
+    [
+      // The list of his route stands there, but nothing was refused and nothing was looked for.
+      'his browser cannot say what it allows, and he has not pressed',
+      async () => {
+        Reflect.deleteProperty(navigator, 'permissions');
+        await open();
+        expect(titles()).toEqual(OF_THE_ROUTE);
+      },
+      null,
+    ],
+    ['he leaves the browser’s own question open', pressedAnd(() => pass(2 * MINUTE)), null],
+    [
+      'his position was sent, and no list came',
+      async () => {
+        route.says.location = noSignal;
+        await pressedAnd(() => phoneFinds())();
+      },
+      null,
+    ],
+    [
+      'he had refused it, allows it now, and his position was sent, but no list came',
+      async () => {
+        await pressedAnd(() => phoneFails(1))();
+        route.says.location = noSignal;
+        await press();
+        await phoneFinds();
+        expect(titles()).toEqual(OF_THE_ROUTE);
+      },
+      null,
+    ],
+    [
+      'it was not found, and at the next press he refuses it',
+      async () => {
+        await pressedAnd(() => phoneFails(3))();
+        await press();
+        await phoneFails(1);
+      },
+      OFF,
+    ],
+    [
+      'he had refused it, and at the next press it is not found',
+      async () => {
+        await pressedAnd(() => phoneFails(1))();
+        await press();
+        await phoneFails(3);
+      },
+      NOT_FOUND,
+    ],
+    [
+      'it was not found, and no list came: this morning’s stays, and that is his route’s',
+      async () => {
+        route.says.nearby = noSignal;
+        await pressedAnd(() => phoneFails(3))();
+        expect(titles()).toEqual(OF_THE_MORNING);
+      },
+      NOT_FOUND,
+    ],
+    // Shops near a position of his are not his route's, however the next try ends.
+    ...(['it is not found', 'he refuses it'] as const).map((then): Story => [
+      `shops near him stand there; at the next press ${then}, and no list comes`,
+      async () => {
+        await pressedAnd(() => phoneFinds())();
+        route.says.nearby = noSignal;
+        await press();
+        await phoneFails(then === 'he refuses it' ? 1 : 3);
+        expect(titles()).toEqual(NEAR_HIM);
+      },
+      null,
+    ]),
+    [
+      'it was not found, and the engine answers with shops near where he was before',
+      async () => {
+        route.says.nearby = shops('en', 'near him');
+        await pressedAnd(() => phoneFails(3))();
+        expect(titles()).toEqual(NEAR_HIM);
+      },
+      null,
+    ],
+    [
+      'shops near him stand there; he is found once more, and no list comes: the card stays as it is',
+      async () => {
+        await pressedAnd(() => phoneFinds())();
+        route.says.location = noSignal;
+        await press();
+        await phoneFinds();
+        expect([titles(), button().textContent]).toEqual([NEAR_HIM, 'Refresh']);
+      },
+      null,
+    ],
+  ])('why his route’s list stands there, and nothing under another: %s', async (_what, happens, line) => {
+    route.says.nearby = shops('en', 'of the route');
+    route.says.location = shops('en', 'near him');
+    await happens();
+    expect([says(OFF), says(NOT_FOUND)]).toEqual([OFF, NOT_FOUND].map((x) => (x === line ? 1 : 0)));
   });
 
   it.each<[string, () => void]>([
@@ -654,6 +807,7 @@ describe('when there is no position to be had', () => {
     await open({ agreed: true });
     expect([questions.length, route.ops()]).toEqual([0, ['nearby']]);
     expect(titles()).toEqual(OF_THE_ROUTE);
+    expect([says(OFF), says(NOT_FOUND)]).toEqual([0, 0]);
     expect(button().textContent).toBe('Use my location');
     route.says.location = shops('en', 'near him');
     await press();
@@ -728,12 +882,12 @@ describe('the notice', () => {
     await press();
     await phoneFinds();
     expect(titles()).toEqual(OF_THE_ROUTE);
-    expect([says(OFF), button().textContent]).toEqual([1, 'Refresh']);
+    expect([says(NOT_FOUND), button().textContent]).toEqual([1, 'Refresh']);
     // And near him, not.
     route.says.location = shops('en', 'near him', 'phone');
     await press();
     await phoneFinds();
-    expect([titles(), says(OFF)]).toEqual([NEAR_HIM, 0]);
+    expect([titles(), says(NOT_FOUND)]).toEqual([NEAR_HIM, 0]);
   });
 
   it('without any list there is none to be told about', async () => {
@@ -741,7 +895,13 @@ describe('the notice', () => {
     await open({ morning: null });
     await press();
     await phoneFinds();
-    expect([says(OFF), says(NOTICE)]).toEqual([0, 1]);
+    expect([says(OFF), says(NOT_FOUND), says(NOTICE)]).toEqual([0, 0, 1]);
+    route.says.nearby = shops('en', 'none');
+    for (const code of [1, 3]) {
+      await press();
+      await phoneFails(code);
+      expect([says(OFF), says(NOT_FOUND), says(NOTICE)]).toEqual([0, 0, 1]);
+    }
   });
 });
 

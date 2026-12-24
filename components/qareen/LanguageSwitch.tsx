@@ -25,7 +25,7 @@ const LANGUAGES = [
   ['ar', 'lang.ar', setQareenLanguageAction.bind(null, 'ar') as unknown as FormAction],
 ] as const;
 
-/** `pick` does the asking and says whether to report a failure; focus stays on the button. */
+/** `pick` does the asking and says what to report, if anything; focus stays on the button. */
 export function LanguageSwitch({
   lang,
   pick,
@@ -34,13 +34,14 @@ export function LanguageSwitch({
 }: {
   /** The language the page is in. */
   lang: QareenLang;
-  pick: (to: QareenLang) => Promise<'fine' | 'failed'>;
+  pick: (to: QareenLang) => Promise<'fine' | 'failed' | 'signed_out'>;
   /** The page is on its way. */
   busy?: boolean;
-  /** Another one whenever the page has had an answer since: a failure is then no longer true. */
+  /** Another one whenever the page has had an answer since: he is signed in, then. */
   answered?: unknown;
 }) {
-  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | 'failed' | 'signed_out'>('idle');
+  const told = state === 'failed' || state === 'signed_out';
   /** Tapped, until the page has come in it. */
   const [coming, setComing] = useState<QareenLang | null>(null);
   const wanted = useRef(lang);
@@ -59,20 +60,20 @@ export function LanguageSwitch({
       sent = wanted.current;
       came = await pick(sent);
     }
-    setState(came === 'fine' ? 'idle' : 'failed');
-    if (came === 'failed') setComing(null);
+    setState(came === 'fine' ? 'idle' : came);
+    if (came !== 'fine') setComing(null);
   }
   useEffect(() => {
     if (state === 'idle' && !busy) setComing(null);
   }, [state, busy]);
-  useEffect(() => setState((now) => (now === 'failed' ? 'idle' : now)), [answered]);
-  // The line speaks of "just now": it goes with whatever he taps next.
+  useEffect(() => setState((now) => (now === 'signed_out' ? 'idle' : now)), [answered]);
+  // The line speaks of that one tap: it goes with whatever he taps next.
   useEffect(() => {
-    if (state !== 'failed') return;
+    if (!told) return;
     const onTap = () => setState('idle');
     document.addEventListener('click', onTap, true);
     return () => document.removeEventListener('click', onTap, true);
-  }, [state]);
+  }, [told]);
 
   return (
     <form className="contents">
@@ -99,9 +100,9 @@ export function LanguageSwitch({
           </button>
         ))}
       </span>
-      {state === 'failed' && (
+      {told && (
         <span role="alert" className="order-last basis-full text-xs font-semibold text-amber-200">
-          {t(lang, 'state.unreachable.title')}
+          {t(lang, state === 'failed' ? 'lang.notChanged' : 'notice.signedOut')}
         </span>
       )}
     </form>

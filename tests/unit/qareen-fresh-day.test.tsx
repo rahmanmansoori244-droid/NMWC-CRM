@@ -80,8 +80,10 @@ import {
   fullDay,
   noSignal,
   onItsWay,
+  phoneSays,
   signedOut,
   standInRoute,
+  type Say,
 } from '../support/qareen-day';
 
 // The last test loads both whole pages: under a second alone, several in the full suite.
@@ -107,6 +109,7 @@ afterEach(() => {
   cleanup();
   Reflect.deleteProperty(document, 'visibilityState');
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   // Nothing was asked for that the test did not know of.
   expect(route.unplanned).toEqual([]);
@@ -153,6 +156,7 @@ const figure = () => screen.queryByText(FIGURE);
 const heading = () => document.querySelector('h2')?.textContent ?? null;
 const GETTING = 'Getting your day ready…';
 const LOST = 'Qareen cannot be reached just now';
+const NO_SIGNAL = 'No signal. Try again when you have signal.';
 const tryAgain = async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await settled();
@@ -223,6 +227,51 @@ describe('left open over night', () => {
     await tryAgain();
     expect(heading()).toBe(GETTING);
     expect(soFar()).toEqual({ asked: ['here', 'here', 'here'], drawnAnew: 0, loaded: ['/qareen'] });
+  });
+
+  describe('and today’s page does not come: the card says why, as his phone sees it then', () => {
+    const FAILS: Array<[how: string, says: Say, ms: number]> = [
+      ['the small question has no answer', noSignal, 0],
+      ['it hangs, and is given up', onItsWay().say, 10 * SECOND],
+      ['the page that is loaded then never comes', signedOut, 40 * SECOND],
+    ];
+    it.each(FAILS)('%s', async (_how, says, ms) => {
+      for (const [signal, words] of [
+        ['no signal', NO_SIGNAL],
+        ['a signal', LOST],
+      ] as const) {
+        phoneSays(signal);
+        clockSays('2031-03-04 08:00');
+        const { unmount } = await open(drawnOn(TODAY));
+        route.says.here = says;
+        await away(23 * HOUR);
+        await pass(ms);
+        expect([figure(), heading()]).toEqual([null, words]);
+        expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+        unmount();
+      }
+    });
+
+    it('without a signal that is all it says: not that his other work goes on, nor when to try again', async () => {
+      phoneSays('no signal');
+      await open(drawnOn(TODAY));
+      route.says.here = noSignal;
+      await away(23 * HOUR);
+      expect(document.querySelector('section')!.textContent).toBe(`${NO_SIGNAL}Try again`);
+    });
+
+    it('it does not change while he reads it, whatever the signal does; his next try is a new one', async () => {
+      phoneSays('no signal');
+      await open(drawnOn(TODAY));
+      route.says.here = noSignal;
+      await away(23 * HOUR);
+      phoneSays('a signal');
+      fireEvent(window, new Event('online'));
+      await pass(5 * MINUTE);
+      expect(heading()).toBe(NO_SIGNAL);
+      await tryAgain();
+      expect(heading()).toBe(LOST);
+    });
   });
 
   it('and he turns the language on that card: today’s page comes with it, and is shown', async () => {

@@ -22,7 +22,7 @@ import { renderToString } from 'react-dom/server';
 import type { QareenOp } from '@/lib/qareen/browser';
 import { announceSignOut } from '@/lib/device-drafts';
 import type { QareenLang } from '@/lib/qareen/lang';
-import type { ChatPage as RawPage } from '@/lib/qareen/schema';
+import type { ChatPage as RawPage, Turn as RawTurn } from '@/lib/qareen/schema';
 
 const h = vi.hoisted(() => ({
   hardReplace: vi.fn(),
@@ -49,6 +49,7 @@ import {
   SECOND,
   TODAY,
   WORDS,
+  alerts,
   anotherMan,
   answered,
   awayFor,
@@ -63,6 +64,7 @@ import {
   drawn,
   engineDown,
   held,
+  listen,
   noBox,
   noSignal,
   on,
@@ -81,12 +83,16 @@ import {
   under,
   write,
 } from '../support/qareen-chat';
+import { phoneSays } from '../support/qareen-day';
 
 beforeEach(openTab);
 afterEach(closeTab);
 
 const CANNOT_BE_REACHED = 'Qareen cannot be reached just now';
 const COULD_NOT_SEND = 'Could not send. Your words are still in the box — try again.';
+const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again.';
+const NOT_CHANGED = 'The language was not changed. Try again.';
+const LAST_NOT_SENT = 'Your last question was not sent.';
 const RESTS = "Qareen's chat is resting just now. Your page still works.";
 const ALL_FOR_TODAY = "That is all for today — I am back with tomorrow's page.";
 const WRITING = 'Qareen: Qareen is writing…';
@@ -317,25 +323,150 @@ describe('he goes on before he knows what becomes of his question', () => {
       ],
     ];
     it.each(CLOSED)(
-      '(%s): his words wait for a box, also if he goes on once more before there is one',
+      '(%s): he reads that it was not sent, and his words wait for a box, also if he goes on once more before there is one',
       async (_what, page, reply, line) => {
         const asking = await sendAndGoOn();
         await asking.give(reply());
-        const closed = await openAgain(drawn([turn(1)], page));
-        noBox();
-        expect(under()).toEqual([line]);
-        closed.unmount();
+        for (let i = 0; i < 2; i++) {
+          const closed = await openAgain(drawn([turn(1)], page));
+          noBox();
+          expect(under()).toEqual([line, LAST_NOT_SENT]);
+          closed.unmount();
+        }
         await openAgain();
         expect(box()).toHaveValue(WORDS);
         expect(under()).toEqual([COULD_NOT_SEND]);
       }
     );
 
+    it('and it did arrive, only the reply was lost: the closed chat says why it is closed, and no more', async () => {
+      const asking = await sendAndGoOn();
+      await asking.give(new Response('', { status: 502 }));
+      await openAgain(drawn([turn(1), turn(2, { question: WORDS })], { left: 0 }));
+      expect(under()).toEqual([ALL_FOR_TODAY]);
+    });
+
+    it('while it is still on its way: nothing is said before that is known', async () => {
+      const asking = await sendAndGoOn();
+      on.page = () => answered(chatPage([turn(1)], { left: 0 }));
+      await openAgain(drawn([turn(1)], { left: 0 }));
+      expect(under()).toEqual([]);
+      await asking.give(answered({ outcome: 'limited' }));
+      expect(under()).toEqual([ALL_FOR_TODAY, LAST_NOT_SENT]);
+    });
+
+    it('and another man opens it: he reads nothing of it', async () => {
+      const { ChatView } = await import('@/components/qareen/ChatView');
+      const asking = await sendAndGoOn();
+      await asking.give(engineDown());
+      const page = drawn([], { left: 0 });
+      render(<ChatView account="cqareenfixture0000000002" lang="en" day={TODAY} page={page} />);
+      await settle();
+      expect(under()).toEqual([ALL_FOR_TODAY]);
+    });
+
+    it('a one-tap question that was not taken is no question in his words: only why it is closed', async () => {
+      on.ask = () => answered({ outcome: 'limited' });
+      show(drawn([turn(1)]));
+      await tap('Tap one');
+      expect(under()).toEqual([ALL_FOR_TODAY]);
+    });
+
+    describe('and he had tapped a question after it: that was his last one, if it was taken', () => {
+      const done = turn(2, { question: 'Tap one' });
+      const closedAfter = (...turns: RawTurn[]) => drawn([turn(1), ...turns], { left: 0 });
+
+      it.each([
+        ['he has its answer', () => started()],
+        ['only its reply was lost', noSignal],
+      ])(
+        'in the chat (%s): nothing is said of his words, before he goes or after he has come back; they wait for a box all the same',
+        async (_how, reply) => {
+          on.ask = engineDown;
+          on.page = () => answered(chatPage([turn(1)]));
+          const first = show(drawn([turn(1)]));
+          await send(WORDS);
+          expect(under()).toEqual([COULD_NOT_SEND]);
+          on.ask = reply;
+          on.poll = () => answered(polled(done));
+          on.page = () => answered(chatPage([turn(1), done], { left: 0 }));
+          await tap('Tap one');
+          expect(chat().at(-1)).toBe('Qareen: Answer 2');
+          expect(under()).toEqual([ALL_FOR_TODAY]);
+          first.unmount();
+          const closed = await openAgain(closedAfter(done));
+          expect(under()).toEqual([ALL_FOR_TODAY]);
+          closed.unmount();
+          await openAgain(drawn([turn(1), done]));
+          expect(box()).toHaveValue(WORDS);
+          expect(under()).toEqual([COULD_NOT_SEND]);
+        }
+      );
+
+      it.each<[how: string, reply: () => Response, after: RawTurn[], lines: string[]]>([
+        ['it was taken: no word of his', () => started(), [done], [ALL_FOR_TODAY]],
+        [
+          'the same, but its reply was lost',
+          () => new Response('', { status: 502 }),
+          [done],
+          [ALL_FOR_TODAY],
+        ],
+        [
+          'it was not taken either: he reads that his was not sent',
+          () => answered({ outcome: 'limited' }),
+          [],
+          [ALL_FOR_TODAY, LAST_NOT_SENT],
+        ],
+      ])('on his day; %s', async (_how, reply, after, lines) => {
+        const { askQuestion } = await import('@/lib/qareen/browser');
+        const asking = await sendAndGoOn();
+        await asking.give(engineDown());
+        on.ask = reply;
+        await askQuestion(ME, { requestId: 'made-up', quick: 'who_owes' });
+        await openAgain(closedAfter(...after));
+        expect(under()).toEqual(lines);
+      });
+
+      it('on his way out, before the page he goes to was there: nothing is said of his words', async () => {
+        const asking = held();
+        on.ask = asking.answer;
+        on.page = () => answered(chatPage([turn(1)]));
+        const first = show(drawn([turn(1)]));
+        await send(WORDS);
+        onHisWay();
+        await asking.give(engineDown());
+        on.ask = () => started();
+        on.poll = held().answer;
+        await tap('Tap one');
+        first.unmount();
+        await openAgain(closedAfter(done));
+        expect(under()).toEqual([ALL_FOR_TODAY]);
+      });
+
+      it('and then he sent the same words once more: they are his last question again', async () => {
+        on.ask = engineDown;
+        on.page = () => answered(chatPage([turn(1)]));
+        const first = show(drawn([turn(1)]));
+        await send(WORDS);
+        on.ask = () => started();
+        on.poll = () => answered(polled(done));
+        on.page = () => answered(chatPage([turn(1), done]));
+        await tap('Tap one');
+        on.ask = () => answered({ outcome: 'limited' });
+        await tap('Send');
+        expect(under()).toEqual([ALL_FOR_TODAY, LAST_NOT_SENT]);
+        first.unmount();
+        await openAgain(closedAfter(done));
+        expect(under()).toEqual([ALL_FOR_TODAY, LAST_NOT_SENT]);
+      });
+    });
+
     it('and opens again while he looks on: there they are', async () => {
       const asking = await sendAndGoOn();
       await asking.give(engineDown());
       await openAgain(drawn([turn(1)], { available: false }));
       noBox();
+      expect(under()).toEqual([RESTS, LAST_NOT_SENT]);
       on.page = () => answered(chatPage([turn(1)]));
       await awayFor(MINUTE);
       expect(box()).toHaveValue(WORDS);
@@ -351,7 +482,7 @@ describe('he goes on before he knows what becomes of his question', () => {
       expect(under()).toEqual([COULD_NOT_SEND]);
       await reading.give(answered(chatPage([turn(1)], { available: false })));
       noBox();
-      expect(under()).toEqual([RESTS]);
+      expect(under()).toEqual([RESTS, LAST_NOT_SENT]);
       first.unmount();
       await openAgain();
       expect(box()).toHaveValue(WORDS);
@@ -377,7 +508,7 @@ describe('he goes on before he knows what becomes of his question', () => {
         await send(WORDS);
         await awayFor(MINUTE);
         noBox();
-        expect(under()).toEqual([line]);
+        expect(under()).toEqual([line, LAST_NOT_SENT]);
         first.unmount();
         await openAgain();
         expect(box()).toHaveValue(WORDS);
@@ -411,6 +542,7 @@ describe('he goes on before he knows what becomes of his question', () => {
       write('');
       await reading.give(answered(chatPage([turn(1)], { available: false })));
       noBox();
+      expect(under()).toEqual([RESTS]);
       first.unmount();
       await openAgain();
       expect(box()).toHaveValue('');
@@ -960,6 +1092,7 @@ describe('the chat was left open over night', () => {
     await awayFor(NIGHT);
     expect(h.hardReplace).not.toHaveBeenCalled();
     expect(box()).toHaveValue(WORDS);
+    expect(alerts()).toEqual([SIGN_IN_ENDED]);
     nothingCanBeSent();
     await tap('Try again');
     toTheSignIn();
@@ -1014,12 +1147,140 @@ describe('his sign-in has ended', () => {
     on.ask = signedOut;
     show(drawn([turn(1)]));
     await send(WORDS);
-    expect(under()).toEqual(['Could not send. Your words are still in the box — try again.']);
+    expect(under()).toEqual([SIGN_IN_ENDED]);
     expect(box()).toHaveValue(WORDS);
     expect(h.hardReplace).not.toHaveBeenCalled();
     await tap('Send');
     toTheSignIn();
     expect(bodies('ask')[1]).toEqual(bodies('ask')[0]); // still the same question, under its id
+  });
+
+  describe('while there are words of his in the box', () => {
+    type Did = [what: string, acts: () => Promise<void>, beneath: () => Element];
+    const theChat = () => screen.getByRole('log');
+    // “Tap to check again” has a story of its own below: there is no box beside it.
+    it.each<Did>([
+      ['he taps Send', () => tap('Send'), theChat],
+      ['he taps a one-tap question', () => tap('Tap one'), theChat],
+      [
+        'he taps “Show earlier messages”',
+        () => tap('Show earlier messages'),
+        () => button('Show earlier messages'),
+      ],
+      ['he taps the other language', () => tap(ARABIC), () => button(ARABIC).parentElement!],
+      ['the chat has to be read first, as after a night', () => awayFor(24 * HOUR), theChat],
+    ])('%s: he reads it there, once, and stays', async (_what, acts, beneath) => {
+      // His phone is wrong about its signal as well: this server did answer.
+      phoneSays('no signal');
+      for (const op of ['ask', 'page', 'earlier', 'lang'] as const) on[op] = signedOut;
+      show(drawn([turn(1)], { nextBefore: '2031-03-02.7' }));
+      write(WORDS);
+      await acts();
+      expect(alerts()).toEqual([SIGN_IN_ENDED]);
+      const line = screen.getByRole('alert');
+      expect(beneath().parentElement).toContainElement(line);
+      const follows = beneath().compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
+      expect(follows).toBeTruthy();
+      expect(box()).toHaveValue(WORDS);
+      expect(h.hardReplace).not.toHaveBeenCalled();
+    });
+
+    it('he signs in again in another tab and comes back: the line goes, and what was not sent is said', async () => {
+      on.ask = signedOut;
+      show(drawn([turn(1)]));
+      await send(WORDS);
+      expect(under()).toEqual([SIGN_IN_ENDED]);
+      on.page = () => answered(chatPage([turn(1)]));
+      await awayFor(MINUTE);
+      expect(under()).toEqual([COULD_NOT_SEND]);
+      expect(box()).toHaveValue(WORDS);
+      // Had he only tapped, there is nothing left to say.
+      on.ask = signedOut;
+      write('half a question');
+      await tap('Tap one');
+      expect(under()).toEqual([SIGN_IN_ENDED]);
+      await awayFor(MINUTE);
+      expect(alerts()).toEqual([]);
+    });
+
+    it('he signs in again in another tab, and asks: at “Show earlier messages” the line goes with that tap', async () => {
+      on.earlier = signedOut;
+      show(drawn([turn(1)], { nextBefore: '2031-03-02.7' }));
+      write(WORDS);
+      await tap('Show earlier messages');
+      expect(alerts()).toEqual([SIGN_IN_ENDED]);
+      on.ask = () => started();
+      on.poll = () => answered(polled(asked));
+      await tap('Send');
+      expect(chat().at(-1)).toBe(WRITING);
+      expect(alerts()).toEqual([]);
+    });
+
+    it.each<[what: string, happens: () => Promise<void>]>([
+      [
+        'with whatever he taps next',
+        async () => {
+          fireEvent.click(box());
+          await settle();
+        },
+      ],
+      ['when the chat has been read: he is signed in again', () => awayFor(MINUTE)],
+    ])('beside the language it goes %s', async (_what, happens) => {
+      on.lang = signedOut;
+      on.page = () => answered(chatPage([turn(1)]));
+      show(drawn([turn(1)]));
+      write(WORDS);
+      await tap(ARABIC);
+      expect(alerts()).toEqual([SIGN_IN_ENDED]);
+      await happens();
+      expect(alerts()).toEqual([]);
+      expect(box()).toHaveValue(WORDS);
+    });
+
+    it('under the chat it goes when the chat has been read, though Qareen is still at work on his question', async () => {
+      on.ask = () => started();
+      on.poll = signedOut;
+      on.page = signedOut;
+      show(drawn([turn(1)]));
+      write('half a question');
+      await tap('Tap one');
+      await pass(40 * SECOND);
+      await tap('Tap to check again');
+      expect(alerts()).toEqual([SIGN_IN_ENDED]);
+      const waiting = { pending: { day: TODAY, turn: 2, ageMs: 45 * SECOND } };
+      on.page = () => answered(chatPage([turn(1), asked], waiting));
+      await awayFor(5 * SECOND);
+      expect(chat().at(-1)).toBe('Tap to check again');
+      expect(alerts()).toEqual([]);
+    });
+
+    it('a reading of our own says nothing, and changes nothing that he reads', async () => {
+      on.page = signedOut;
+      show(drawn([turn(1)]));
+      write(WORDS);
+      await awayFor(2 * MINUTE);
+      expect(alerts()).toEqual([]);
+      // The browser had kept the document, and the chat could not be read: that he reads already.
+      on.page = noSignal;
+      await backHere();
+      expect(alerts()).toEqual([CANNOT_BE_REACHED]);
+      on.page = signedOut;
+      await awayFor(2 * MINUTE);
+      expect(ops()).toEqual(['page', 'page', 'page']);
+      expect(alerts()).toEqual([CANNOT_BE_REACHED]);
+    });
+
+    it('he taps the other language while the chat is being read again: it is said once, where “Try again” is', async () => {
+      on.page = held().answer;
+      on.lang = signedOut;
+      show(drawn([turn(1)]));
+      write(WORDS);
+      await awayFor(24 * HOUR);
+      await tap(ARABIC);
+      expect(alerts()).toEqual([SIGN_IN_ENDED]);
+      expect(screen.getByRole('alert').nextElementSibling).toBe(button('Try again'));
+      expect(button('English')).toHaveAttribute('aria-pressed', 'true');
+    });
   });
 
   it.each([
@@ -1092,7 +1353,7 @@ describe('his sign-in has ended', () => {
     show(drawn([turn(1)]));
     write('half a question');
     await tap(ARABIC);
-    expect(screen.getByRole('alert')).toHaveTextContent(CANNOT_BE_REACHED);
+    expect(alerts()).toEqual([SIGN_IN_ENDED]);
     expect(button('English')).toHaveAttribute('aria-pressed', 'true');
     expect(box()).toHaveValue('half a question');
     expect(h.hardReplace).not.toHaveBeenCalled();
@@ -1114,8 +1375,10 @@ describe('his sign-in has ended', () => {
     await tap('Tap one');
     await pass(40 * SECOND);
     expect(sent('poll').length).toBeGreaterThan(10);
+    expect(alerts()).toEqual([]);
     await tap('Tap to check again');
     expect(h.hardReplace).not.toHaveBeenCalled();
+    expect(alerts()).toEqual([SIGN_IN_ENDED]);
     await tap('Tap to check again');
     toTheSignIn();
   });
@@ -1222,11 +1485,28 @@ describe('the language', () => {
     expect(box().style.height).toBe('44px');
   });
 
+  it.each<[why: string, says: () => Response | Promise<Response>, passes?: number]>([
+    ['there is no signal', noSignal],
+    ['this server has a fault', () => new Response('', { status: 500 })],
+    ['no answer comes in time', held().answer, 10 * SECOND],
+  ])(
+    'it could not be changed (%s): he reads that, once, and nothing about Qareen',
+    async (_why, says, passes = 0) => {
+      on.lang = says;
+      show(drawn([turn(1)]));
+      await tap(ARABIC);
+      await pass(passes);
+      expect(alerts()).toEqual([NOT_CHANGED]);
+      expect(button(ARABIC).closest('header')).toContainElement(screen.getByRole('alert'));
+      expect([page().lang, page().dir]).toEqual(['en', 'ltr']);
+    }
+  );
+
   it('no answer: he is told, and the page stays as it is; the next tap works', async () => {
     on.lang = noSignal;
     show(drawn([turn(1)]));
     await tap(ARABIC);
-    expect(screen.getByRole('alert')).toHaveTextContent(CANNOT_BE_REACHED);
+    expect(screen.getByRole('alert')).toHaveTextContent(NOT_CHANGED);
     expect([page().lang, page().dir]).toEqual(['en', 'ltr']);
     expect(ops()).toEqual(['lang']);
 
@@ -1237,18 +1517,41 @@ describe('the language', () => {
     expect(page()).toHaveAttribute('lang', 'ar');
   });
 
-  it('the line of a tap that failed goes when the chat is read the next time', async () => {
-    on.lang = noSignal;
+  it('it is changed while the chat is held shut: why the chat did not come is not said once more, now in the other language', async () => {
+    phoneSays('no signal');
+    on.page = noSignal;
     show(drawn([turn(1)]));
+    await backHere();
+    expect(alerts()).toEqual(['No signal. Try again when you have signal.']);
+    const heard = listen();
+    const reading = held();
+    on.page = reading.answer;
+    on.lang = () => answered(null);
     await tap(ARABIC);
-    expect(screen.getByRole('alert')).toHaveTextContent(CANNOT_BE_REACHED);
+    expect(page()).toHaveAttribute('lang', 'ar');
+    expect([heard(), alerts()]).toEqual([[], []]);
+    await reading.give(answered(chatPage([turn(1)])));
+    expect([heard(), alerts()]).toEqual([[], []]);
+    expect(box()).toBeEnabled();
+  });
+
+  it('that it was not changed stays true when an answer comes, or the chat is read: the line goes with his next tap', async () => {
+    const answering = held();
     const done = turn(2, { question: WORDS });
     on.ask = () => started();
-    on.poll = () => answered(polled(done));
+    on.poll = answering.answer;
     on.page = () => answered(chatPage([turn(1), done]));
+    show(drawn([turn(1)]));
     await send(WORDS);
+    on.lang = noSignal;
+    await tap(ARABIC);
+    await answering.give(answered(polled(done)));
     expect(chat().at(-1)).toBe('Qareen: Answer 2');
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect([page().lang, alerts()]).toEqual(['en', [NOT_CHANGED]]);
+    await awayFor(2 * MINUTE);
+    expect([page().lang, alerts()]).toEqual(['en', [NOT_CHANGED]]);
+    fireEvent.click(box());
+    expect(alerts()).toEqual([]);
   });
 
   it('the copy Next kept opens in the language he has picked since; a new page in the one it was drawn in', async () => {

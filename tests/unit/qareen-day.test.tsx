@@ -37,6 +37,7 @@ import { renderToReadableStream } from 'react-dom/server';
 import Link from 'next/link';
 import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
+import palette from 'tailwindcss/colors';
 
 const h = vi.hoisted(() => ({
   session: null as null | { user: Record<string, unknown> },
@@ -129,6 +130,8 @@ import {
   mapsLink,
   noSignal,
   onItsWay,
+  phoneSays,
+  refused,
   shops,
   signedOut,
   standInRoute,
@@ -526,11 +529,19 @@ describe('his language', () => {
     expect(route.calls).toHaveLength(1);
   });
 
-  it('without an answer he is told so, nothing is drawn anew, and he can tap again', async () => {
+  const NOT_CHANGED = 'The language was not changed. Try again.';
+
+  it.each([
+    ['there is no signal, and his phone says so', noSignal, 'no signal'],
+    ['there is no signal, and his phone does not know it', noSignal, 'a signal'],
+    ['this server has a fault', refused('INTERNAL', 500), 'a signal'],
+  ] as const)('without an answer he is told so (%s), nothing is drawn anew, and he can tap again', async (_why, says, signal) => {
+    phoneSays(signal);
     await open(above());
-    route.says.lang = noSignal;
+    route.says.lang = says;
     await tap(button('العربية'));
-    expect(screen.getByRole('alert').textContent).toBe('Qareen cannot be reached just now');
+    // Whatever the reason was: what he wanted did not happen.
+    expect(screen.getByRole('alert').textContent).toBe(NOT_CHANGED);
     expect(h.router.refresh).not.toHaveBeenCalled();
     expect(pressed()).toEqual(['true', 'false']);
     route.says.lang = answered(null);
@@ -543,7 +554,7 @@ describe('his language', () => {
     await open(above({ notes: [{ id: 71, text: 'x', dir: 'ltr' }] }));
     route.says.lang = noSignal;
     await tap(button('العربية'));
-    expect(screen.getByRole('alert').textContent).toBe('Qareen cannot be reached just now');
+    expect(screen.getByRole('alert').textContent).toBe(NOT_CHANGED);
     route.says.done = answered({ ok: true });
     await tap(button('Done'));
     expect(screen.queryByText('x')).toBeNull();
@@ -1029,18 +1040,44 @@ describe('the way into the chat', () => {
     expect(first).not.toBe(second);
   });
 
+  const CANNOT_BE_REACHED = 'Qareen cannot be reached just now';
+  const NO_SIGNAL = 'No signal. Try again when you have signal.';
+
   it.each([
-    ['no signal', noSignal],
-    ['the engine is down', engineIs('unreachable')],
-  ])('without an answer (%s) he stays, is told, and can tap again: a new question', async (_why, says) => {
+    ['his phone says that it has no signal', noSignal, 'no signal', NO_SIGNAL],
+    ['no signal, and his phone does not know it', noSignal, 'a signal', CANNOT_BE_REACHED],
+    ['the engine is down', engineIs('unreachable'), 'a signal', CANNOT_BE_REACHED],
+  ] as const)('without an answer (%s) he stays, is told, and can tap again: a new question', async (_why, says, signal, line) => {
+    phoneSays(signal);
     await open(above());
     route.says.ask = says;
     for (let i = 0; i < 2; i++) {
       await tap(button('Pill three'));
-      expect(screen.getByRole('alert').textContent).toBe('Qareen cannot be reached just now');
+      expect(screen.getByRole('alert').textContent).toBe(line);
     }
     expect(h.router.push).not.toHaveBeenCalled();
     expect(new Set(route.calls.map((c) => c.body.requestId)).size).toBe(2);
+  });
+
+  it('what he reads is how it was when he tapped: it does not change with the signal, only with his next tap', async () => {
+    phoneSays('no signal');
+    await open(above());
+    route.says.ask = noSignal;
+    await tap(button('Pill one'));
+    phoneSays('a signal');
+    fireEvent(window, new Event('online'));
+    await redraw(above());
+    expect(screen.getByRole('alert').textContent).toBe(NO_SIGNAL);
+    await tap(button('Pill one'));
+    expect(screen.getByRole('alert').textContent).toBe(CANNOT_BE_REACHED);
+  });
+
+  it('that his phone has no signal is not said while an earlier question is being answered: that was an answer', async () => {
+    phoneSays('no signal');
+    await open(above());
+    route.says.ask = answered({ outcome: 'busy' });
+    await tap(button('Pill one'));
+    expect(screen.getByRole('alert').textContent).toMatch(/^I am still answering your last question/);
   });
 
   it('once it is answered he is on his way into the chat, and the questions are off; he gives that way up, and they are there again', async () => {
@@ -1126,7 +1163,28 @@ describe('the way into the chat', () => {
     expect(link.getAttribute('href')).toBe('/qareen/chat');
   });
 
-  it('the round button comes when "Ask Qareen" has gone off at the top, and goes near the end', async () => {
+  /** WCAG's contrast between two colours of the palette, "#fff" or "#172554". */
+  function contrast(...pair: [string, string]): number {
+    const [light, dark] = pair
+      .map((hex) => {
+        const [r, g, b] = hex.match(hex.length === 4 ? /[0-9a-f]/gi : /[0-9a-f]{2}/gi)!.map((x) => {
+          const c = parseInt(x.length === 1 ? x + x : x, 16) / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05;
+      })
+      .sort((x, y) => y - x);
+    return light! / dark!;
+  }
+  /** The colour that a class like "text-blue-950" gives. */
+  function colourIn(el: Element, use: 'text' | 'from' | 'to'): string {
+    const [, name, shade] = el.className.match(new RegExp(`(?:^| )${use}-([a-z]+)(?:-(\\d+))?(?= |$)`))!;
+    const colours = palette as unknown as Record<string, string | Record<string, string>>;
+    const found = colours[name!]!;
+    return typeof found === 'string' ? found : found[shade!]!;
+  }
+
+  it('the round button comes when "Ask Qareen" has gone off at the top, and goes near the end; its sign can be made out in the sun', async () => {
     type Entry = { target: Element; isIntersecting: boolean; boundingClientRect: { top: number } };
     let tell!: (entries: Entry[]) => void;
     const watched: Element[] = [];
@@ -1169,6 +1227,13 @@ describe('the way into the chat', () => {
     expect([...round()!.classList].filter((c) => c.includes('animate-'))).toEqual([
       'motion-safe:animate-q-rise',
     ]);
+    // A dark sign on amber (owner, 2026-12-24). White has 1.7 to 1 at one end and 2.8 at the other.
+    expect(contrast('#ffffff', '#fbbf24')).toBeCloseTo(1.67, 2);
+    for (const end of ['from', 'to'] as const) {
+      const ratio = contrast(colourIn(round()!, 'text'), colourIn(round()!, end));
+      expect(ratio, end).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(round()!.querySelector('svg')!.getAttribute('stroke')).toBe('currentColor');
     await now('gone off at the top', 'in sight');
     expect(round()).toBeNull();
     await now('gone off at the top', 'below');
@@ -2099,7 +2164,8 @@ describe('without a day', () => {
     expect(button('Try again').disabled).toBe(false);
   });
 
-  it('"Try again" without a signal: the card stays, and the button is free again', async () => {
+  it.each(['a signal', 'no signal'] as const)('"Try again" without an answer: the card that came with the page stays, and the button is free again (his phone says: %s)', async (signal) => {
+    phoneSays(signal);
     await open({ state: 'unreachable' });
     route.says.here = noSignal;
     await tap(button('Try again'));

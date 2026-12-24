@@ -89,10 +89,13 @@ describe('the two tables', () => {
   it('there is no notice that Qareen is "off": the engine never says why it rests', () => {
     expect(KEYS.filter((k) => k.startsWith('notice.')).sort()).toEqual([
       'notice.busy',
+      'notice.lastNotSent',
       'notice.limit',
       'notice.long',
+      'notice.noSignal',
       'notice.rest',
       'notice.sendFailed',
+      'notice.signedOut',
     ]);
   });
 });
@@ -149,7 +152,7 @@ describe('whatever the engine answers, he reads why, in his language', () => {
   };
   const log = (lang: Lang, s: ChatState) => {
     const nothing = () => {};
-    const props = { lang, s, live: true, quiet: false, logRef: { current: null }, onEarlier: nothing, onCheck: nothing, onAgain: nothing };
+    const props = { lang, s, waits: null, live: true, quiet: false, logRef: { current: null }, onEarlier: nothing, onCheck: nothing, onAgain: nothing };
     return read(createElement(ChatLog, props));
   };
 
@@ -169,14 +172,15 @@ describe('whatever the engine answers, he reads why, in his language', () => {
     }
   });
 
-  const SAID: Record<(typeof NOT_TAKEN)[number], StringKey | null> = {
-    busy: 'notice.busy',
-    limited: 'notice.limit',
-    allowance: 'notice.limit',
-    resting: 'notice.rest',
-    too_long: 'notice.long',
+  const SAID: Record<(typeof NOT_TAKEN)[number], StringKey[]> = {
+    busy: ['notice.busy'],
+    // The chat is closed then: that his words were not sent is not to be seen from the box.
+    limited: ['notice.limit', 'notice.lastNotSent'],
+    allowance: ['notice.limit', 'notice.lastNotSent'],
+    resting: ['notice.rest'],
+    too_long: ['notice.long'],
     // Only an empty box is answered so, and an empty box is never sent.
-    empty: null,
+    empty: [],
   };
   it.each(NOT_TAKEN)('a question that was not taken, %s, is explained under the chat', (outcome) => {
     const typed = chat(page([TURN]), { type: 'typed', text: 'And today?' });
@@ -184,7 +188,7 @@ describe('whatever the engine answers, he reads why, in his language', () => {
     const s = chat(sent, { type: 'asked', reply: { kind: 'answered', body: { outcome } }, sentAt: 0 });
     for (const lang of LANGS) {
       const notices = KEYS.filter((k) => k.startsWith('notice.')).filter((k) => log(lang, s).includes(t(lang, k)));
-      expect(notices, lang).toEqual(SAID[outcome] === null ? [] : [SAID[outcome]]);
+      expect(notices, lang).toEqual(SAID[outcome]);
     }
   });
 
@@ -336,6 +340,28 @@ describe('the owner’s texts', () => {
       'I could not finish looking that up. Please ask again in a simpler way.',
       'لم أستطع إكمال البحث عن ذلك. اسأل مرة أخرى بطريقة أبسط من فضلك.',
     ],
+    // These five on 2026-12-24.
+    [
+      'notice.signedOut',
+      'Your sign-in has ended. Sign in again.',
+      'انتهى تسجيل دخولك. سجّل الدخول مرة أخرى.',
+    ],
+    [
+      'nearby.notFound',
+      'Your position was not found. These are the shops suggested for your route.',
+      'تعذّر العثور على موقعك. هذه هي المحلات المقترحة لخطك.',
+    ],
+    [
+      'notice.noSignal',
+      'No signal. Try again when you have signal.',
+      'لا توجد إشارة. حاول مرة أخرى حين تتوفر الإشارة.',
+    ],
+    [
+      'lang.notChanged',
+      'The language was not changed. Try again.',
+      'لم تتغيّر اللغة. حاول مرة أخرى.',
+    ],
+    ['notice.lastNotSent', 'Your last question was not sent.', 'لم يُرسل سؤالك الأخير.'],
   ];
   it.each(APPROVED)('%s stands letter for letter', (key, en, ar) => {
     expect(t('en', key)).toBe(en);

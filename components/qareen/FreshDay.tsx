@@ -18,6 +18,7 @@ import {
   hasTurned,
   isKeptCopy,
   isStillGood,
+  noSignal,
   noteShown,
   type Here,
 } from '@/lib/qareen/browser';
@@ -35,6 +36,8 @@ import { useReturn } from './use-return';
 
 /** A load that was stopped, or never comes, says nothing: after so long he gets "Try again". */
 const GETTING_MS = 40_000;
+/** Why today's page does not come: looked at once, so the card does not change while he reads it. */
+const notCome = (): DayView | 'no_signal' => (noSignal() ? 'no_signal' : 'unread');
 /** Where the focus goes when "Try again" goes: the first card of what has come. */
 const firstCard = () => document.querySelector<HTMLElement>('main section[tabindex]');
 
@@ -52,7 +55,9 @@ export function FreshDay({
 }) {
   const router = useRouter();
   // A copy of yesterday (the Back button) is not shown even for a moment.
-  const [view, setView] = useState<DayView>(() => (hasTurned(drawn) ? 'getting' : 'page'));
+  const [view, setView] = useState<DayView | 'no_signal'>(() =>
+    hasTurned(drawn) ? 'getting' : 'page'
+  );
   const [asking, setAsking] = useState(false);
   const [drawing, startDrawing] = useTransition();
   const tapped = useFocusGoesOn(firstCard);
@@ -71,7 +76,7 @@ export function FreshDay({
 
   useEffect(() => {
     if (view !== 'getting') return;
-    const timer = setTimeout(() => setView('unread'), GETTING_MS);
+    const timer = setTimeout(() => setView(notCome()), GETTING_MS);
     return () => clearTimeout(timer);
   }, [view]);
 
@@ -101,7 +106,7 @@ export function FreshDay({
     readAt.current = Date.now();
     setAsking(true);
     certain.current = freshen(why, drawn.day, {
-      show: (to) => counts() && setView(to),
+      show: (to) => counts() && setView(to === 'unread' ? notCome() : to),
       ask: async () => {
         const r = await askServer<Here>('here', account);
         if (counts()) locationHour.current = r.kind === 'answered' && r.body.locationHour;
@@ -201,7 +206,7 @@ export function FreshDay({
           {view === 'getting' ? (
             <StateCard lang={lang} kind="getting" />
           ) : (
-            <StateCard lang={lang} kind="unreachable">
+            <StateCard lang={lang} kind={view === 'no_signal' ? 'no_signal' : 'unreachable'}>
               <DayRetryButton lang={lang} />
             </StateCard>
           )}

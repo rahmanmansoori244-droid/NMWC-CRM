@@ -4,8 +4,9 @@
  * one.
  *
  * Approved word for word, in English only: chat.privacy, the three answer.* lines, and notice.limit,
- * notice.rest, notice.long and notice.busy. All the others, and everything in Arabic, are his draft
- * until he has seen sample pages, and some of the Arabic waits for a native reader
+ * notice.rest, notice.long and notice.busy; and on 2026-12-24 notice.signedOut, notice.noSignal,
+ * notice.lastNotSent, nearby.notFound and lang.notChanged. All the others, and everything in Arabic,
+ * are drafts until he has seen sample pages, and the Arabic waits for a native reader
  * (docs/handover/04-PENDING-WORK.md, A11).
  */
 import type { QareenLang } from './lang';
@@ -15,6 +16,7 @@ const EN = {
   'lang.label': 'Language',
   'lang.en': 'English',
   'lang.ar': 'العربية',
+  'lang.notChanged': 'The language was not changed. Try again.',
   'day.loading': 'Getting your day ready…',
   'day.ask': 'Ask Qareen',
   'day.notes': 'You told me:',
@@ -80,11 +82,15 @@ const EN = {
   'notice.long': 'That message is too long. Please send it in shorter parts.',
   'notice.busy': 'I am still answering your last question — a moment, please.',
   'notice.sendFailed': 'Could not send. Your words are still in the box — try again.',
+  'notice.signedOut': 'Your sign-in has ended. Sign in again.',
+  'notice.noSignal': 'No signal. Try again when you have signal.',
+  'notice.lastNotSent': 'Your last question was not sent.',
   'nearby.notice':
     'Qareen uses your location to find shops near you. Your positions today are kept for 90 days and BI can see them.',
   'nearby.allow': 'Use my location',
   'nearby.openMaps': 'Open in Maps',
   'nearby.denied': 'Location is off — showing the shops suggested for your route.',
+  'nearby.notFound': 'Your position was not found. These are the shops suggested for your route.',
   'nearby.refresh': 'Refresh',
 } as const;
 
@@ -95,6 +101,7 @@ const AR: Record<StringKey, string> = {
   'lang.label': 'اللغة',
   'lang.en': 'English',
   'lang.ar': 'العربية',
+  'lang.notChanged': 'لم تتغيّر اللغة. حاول مرة أخرى.',
   'day.loading': 'جارٍ تجهيز يومك…',
   'day.ask': 'اسأل قرين',
   'day.notes': 'قلتَ لي:',
@@ -156,11 +163,15 @@ const AR: Record<StringKey, string> = {
   'notice.long': 'الرسالة طويلة جدًا. أرسلها على أجزاء أقصر من فضلك.',
   'notice.busy': 'ما زلت أجيب عن سؤالك السابق — لحظة من فضلك.',
   'notice.sendFailed': 'تعذّر الإرسال. كلماتك ما زالت في المربع — حاول مرة أخرى.',
+  'notice.signedOut': 'انتهى تسجيل دخولك. سجّل الدخول مرة أخرى.',
+  'notice.noSignal': 'لا توجد إشارة. حاول مرة أخرى حين تتوفر الإشارة.',
+  'notice.lastNotSent': 'لم يُرسل سؤالك الأخير.',
   'nearby.notice':
     'يستخدم قرين موقعك ليجد المحلات القريبة منك. تُحفظ مواقعك لمدة 90 يوماً ويمكن لفريق BI الاطلاع عليها.',
   'nearby.allow': 'استخدم موقعي',
   'nearby.openMaps': 'افتح في الخرائط',
   'nearby.denied': 'الموقع مغلق — نعرض المحلات المقترحة لخطك.',
+  'nearby.notFound': 'تعذّر العثور على موقعك. هذه هي المحلات المقترحة لخطك.',
   'nearby.refresh': 'تحديث',
 };
 

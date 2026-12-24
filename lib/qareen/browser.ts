@@ -103,6 +103,14 @@ export async function askServer<T>(
   }
 }
 
+/**
+ * Does his phone itself say that it has no signal? Asked in the moment in which something of his
+ * has failed. A phone can be wrong: nothing but the words he reads then depends on it.
+ */
+export function noSignal(): boolean {
+  return navigator.onLine === false;
+}
+
 /*
  * What this tab remembers, for as long as the document lives: which pages it has shown, how often
  * it has changed something, the language he picked, that his browser refused the location, and
@@ -181,6 +189,10 @@ export function askQuestion(
   account: string,
   question: { requestId: string } & ({ text: string } | { quick: QuickId })
 ): Promise<Reply<AskAnswer>> {
+  // On his day: he goes on to this one, so the words that wait may not be his last question.
+  if ('quick' in question && unheard?.account === account) {
+    unheard.attempt = { ...unheard.attempt, tapped: true };
+  }
   const run = askServer<AskAnswer>('ask', account, question).then((r) => {
     if (r.kind === 'answered' && 'turn' in r.body) {
       lastQuestion = { day: r.body.day, turn: r.body.turn };
@@ -236,4 +248,8 @@ export function takeUnheard(account: string): Attempt | null {
   unheard = null;
   q?.stop();
   return q?.account === account ? q.attempt : null;
+}
+/** Only looks: while the chat is closed he is told of it, and it goes on waiting for a box. */
+export function unheardOf(account: string): Attempt | null {
+  return unheard?.account === account ? unheard.attempt : null;
 }

@@ -7,10 +7,10 @@
  * he has written is gone. So it also draws its own top: the language, and how far his figures run.
  *
  * No chat text is stored on the phone: no storage, no cache, and the browser is told not to fill
- * the box again. Leaving the page forgets it, but for a question that was not taken and that he has
- * no way to know about: it was still on its way, it failed while he was going, or the chat had
- * closed over his words. That one text waits in the memory of the open tab until he has a box
- * again, or until it is known to have been taken (lib/qareen/browser.ts).
+ * the box again. Leaving the page forgets it, but for a question that was not taken and that no box
+ * could tell him of: it was still on its way, it failed while he was going, or the chat had closed
+ * over his words. That one text waits in the memory of the open tab until he has a box again, or
+ * until it is known to have been taken (lib/qareen/browser.ts).
  */
 import { ChevronLeft, Send, Shield, Sparkle } from 'lucide-react';
 import Link from 'next/link';
@@ -33,13 +33,23 @@ import {
   isOldChat,
   keepUnheard,
   langOf,
+  noSignal,
   noteShown,
   pickLanguage,
   readChat,
   takeUnheard,
+  unheardOf,
   type Reply,
 } from '@/lib/qareen/browser';
-import { boxOff, boxShown, chat, idToSend, startChat, type Attempt } from '@/lib/qareen/chat-state';
+import {
+  boxOff,
+  boxShown,
+  chat,
+  idToSend,
+  notSent,
+  startChat,
+  type Attempt,
+} from '@/lib/qareen/chat-state';
 import { dateLine, questionsLeft, t } from '@/lib/qareen/i18n';
 import type { QareenLang } from '@/lib/qareen/lang';
 import type {
@@ -53,7 +63,7 @@ import type {
 import { newSubmissionId } from '@/lib/submission';
 import { omanDateISO } from '@/lib/tz';
 import { cn } from '@/lib/utils';
-import { ChatLog } from './ChatLog';
+import { ChatLog, LINE } from './ChatLog';
 import { LanguageSwitch } from './LanguageSwitch';
 import { Face, NAVY, QareenRoot } from './parts';
 import { RetryButton } from './RetryButton';
@@ -168,7 +178,7 @@ export function ChatView({
         dispatch({ type: 'page', page: { state: 'answered', body: r.body }, now: Date.now() });
       } else if (r.kind === 'signed_out' || r.kind === 'other_account') {
         dispatch({ type: 'turned_away', why: r.kind, his: gating.current });
-      } else dispatch({ type: 'not_read' });
+      } else dispatch({ type: 'not_read', noSignal: noSignal() });
     });
     return () => stop.abort();
   }, [s.refresh, account]);
@@ -190,9 +200,9 @@ export function ChatView({
     if (s.leave && !leaving.current) loadAnew();
   }, [s.leave, leaving]);
 
-  // What the chat before this one could not tell him. Only once he has a box: without one he would
-  // neither see his words nor read that they were not sent. And not over a page that is out of
-  // date: a new one may show that his question did arrive.
+  // What the chat before this one could not tell him. Only once he has a box: without one he cannot
+  // see his words, and reads only that they were not sent (notSent). And not over a page that is out
+  // of date: a new one may show that his question did arrive.
   const mayWrite = boxShown(s) && !boxOff(s);
   useEffect(() => {
     const attempt = mayWrite ? takeUnheard(account) : null;
@@ -207,7 +217,8 @@ export function ChatView({
       const r = await askServer<PollAnswer>('poll', account, { day, turn }, signal);
       if (signal?.aborted || !alive.current) return null;
       if (r.kind === 'signed_out' || r.kind === 'other_account') {
-        dispatch({ type: 'turned_away', why: r.kind, his: signal === undefined });
+        const his = signal === undefined;
+        dispatch({ type: 'turned_away', why: r.kind, his, place: 'notice' });
       }
       if (r.kind !== 'answered') return null;
       // A status that comes alone: there is nothing here for him any more.
@@ -258,7 +269,7 @@ export function ChatView({
     const typed = 'text' in what;
     if (alive.current) {
       if (typed && leaving.current) unread.current = untoldAfter(reply, latest.current.attempt);
-      return dispatch({ type: 'asked', reply, sentAt });
+      return dispatch({ type: 'asked', reply, sentAt, noSignal: noSignal() });
     }
     // He is gone, and his words wait for him (see the opening) unless they were taken.
     const untold = typed ? untoldAfter(reply, takeUnheard(account)) : null;
@@ -275,6 +286,8 @@ export function ChatView({
   function tap(q: QuickQuestion) {
     if (sendLocked.current || !mayWrite) return;
     dispatch({ type: 'tap', question: q.label });
+    // The same for the words that he takes along, should he still be on his way out.
+    if (unread.current) unread.current = { ...unread.current, tapped: true };
     void ask(newSubmissionId(), { quick: q.id });
   }
   async function check() {
@@ -293,24 +306,25 @@ export function ChatView({
     const r = await askServer<ChatAnswer>('earlier', account, { before: s.nextBefore });
     if (!alive.current) return;
     if (r.kind === 'signed_out' || r.kind === 'other_account') {
-      dispatch({ type: 'turned_away', why: r.kind, his: true });
+      return dispatch({ type: 'turned_away', why: r.kind, his: true, place: 'earlier' });
     }
     const older = r.kind === 'answered' && 'messages' in r.body ? r.body : null;
     if (older) heightBefore.current = document.documentElement.scrollHeight;
-    dispatch({ type: 'earlier_came', page: older });
+    dispatch({ type: 'earlier_came', page: older, noSignal: noSignal() });
   }
   function again() {
     tapped();
     dispatch({ type: 'again', turned: false });
   }
-  async function pick(to: QareenLang): Promise<'fine' | 'failed'> {
+  async function pick(to: QareenLang): Promise<'fine' | 'failed' | 'signed_out'> {
     const r = await pickLanguage(account, to);
     if (!alive.current) return 'fine';
     if (r.kind === 'signed_out' || r.kind === 'other_account') {
       const away = { type: 'turned_away', why: r.kind, his: true } as const;
       dispatch(away);
-      // With words in the box he stays, and reads that it did not work.
-      return chat(latest.current, away).leave ? 'fine' : 'failed';
+      // With words in the box he stays, and reads why; once, so not here if the chat says it.
+      const { leave, old } = chat(latest.current, away);
+      return leave || old === 'signedOut' ? 'fine' : 'signed_out';
     }
     if (r.kind !== 'answered') return 'failed';
     setLang(to);
@@ -346,6 +360,8 @@ export function ChatView({
   useNoPullToRefresh(s.text !== '');
 
   const off = !live || boxOff(s);
+  // Not in the state: it changes only until this chat has been read.
+  const waits = unheardOf(account);
   return (
     <QareenRoot lang={lang}>
       <header
@@ -385,6 +401,11 @@ export function ChatView({
           this one stays in sight. */}
       {s.leave ? null : s.screen !== 'shown' ? (
         <StateCard lang={lang} kind={s.screen}>
+          {notSent(s, waits) && (
+            <p role="alert" className={LINE}>
+              {t(lang, 'notice.lastNotSent')}
+            </p>
+          )}
           {s.screen === 'unreachable' && (
             <RetryButton lang={lang} busy={!live || s.old === 'reading'} onTap={again} />
           )}
@@ -401,6 +422,7 @@ export function ChatView({
             <ChatLog
               lang={lang}
               s={s}
+              waits={waits}
               live={live}
               quiet={quietAt === atEnd}
               logRef={log}

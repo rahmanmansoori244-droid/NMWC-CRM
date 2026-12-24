@@ -87,6 +87,9 @@ const GETTING = 'Getting your day ready…';
 const UNREACHABLE = 'Qareen cannot be reached just now';
 const NOT_READY = 'Your page for today is not ready yet';
 const NOT_SENT = 'Could not send. Your words are still in the box — try again.';
+const LAST_NOT_SENT = 'Your last question was not sent.';
+const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again.';
+const NO_SIGNAL = 'No signal. Try again when you have signal.';
 const USE_LOCATION = 'Use my location';
 const LOCATION_NOTICE =
   'Qareen uses your location to find shops near you. Your positions today are kept for 90 days and BI can see them.';
@@ -788,6 +791,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     await openChat(page);
     await send(page, QUESTION);
     await expect(words(page, ALL_FOR_TODAY)).toBeVisible();
+    await expect(words(page, LAST_NOT_SENT)).toBeVisible();
     await expect(box(page)).toHaveCount(0);
     await expect(button(page, TAP.en)).toHaveCount(0);
   });
@@ -1252,7 +1256,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     await expect(page).toHaveURL(LOGIN_URL);
   });
 
-  test('a page left open over night, and no signal in the morning: no figure and no error page of the browser, but "cannot be reached" and "Try again"', async ({
+  test('a page left open over night, and no signal in the morning: no figure and no error page of the browser, but that there is no signal, and "Try again"', async ({
     browser,
   }) => {
     const { ctx, page, asked } = await phone(browser, await salesman('NOSIGNAL'), { clock: TEN });
@@ -1263,12 +1267,12 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     await ctx.setOffline(true);
     asked.length = 0;
     await back(page);
-    await expect(title(page, UNREACHABLE)).toBeVisible();
+    await expect(title(page, NO_SIGNAL)).toBeVisible();
     await expect(page.getByRole('main')).not.toContainText(A_DAY);
 
     await button(page, 'Try again').click();
     await expect.poll(looks).toBe(2);
-    await expect(title(page, UNREACHABLE)).toBeVisible();
+    await expect(title(page, NO_SIGNAL)).toBeVisible();
     await expect(page.getByRole('main')).not.toContainText(A_DAY);
     expect(loads(asked), 'nothing is loaded without a signal').toEqual([]);
 
@@ -1291,7 +1295,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
       await later(page, ONE_DAY);
       await back(page);
       if (text !== '') {
-        await expect(words(page, UNREACHABLE)).toBeVisible();
+        await expect(words(page, SIGN_IN_ENDED)).toBeVisible();
         await expect(box(page)).toHaveValue(text);
         await expect(page).toHaveURL(CHAT_URL);
         await button(page, 'Try again').click();
@@ -1398,7 +1402,8 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     await openChat(page);
     await runOutSignIn(ctx, user);
     await send(page, QUESTION);
-    await expect(words(page, NOT_SENT)).toBeVisible();
+    await expect(words(page, SIGN_IN_ENDED)).toBeVisible();
+    await expect(words(page, NOT_SENT), 'one line, not two').toHaveCount(0);
     await expect(box(page)).toHaveValue(QUESTION);
     await expect(page).toHaveURL(CHAT_URL);
     await button(page, 'Send').click();
@@ -1554,7 +1559,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     });
   }
 
-  test('he sends a question and goes on to Today at once; it is not taken, and the chat is closed when he opens it: once it is open again his words are in the box and he is told', async ({
+  test('he sends a question and goes on to Today at once; it is not taken, and the chat is closed when he opens it: he reads that it was not sent, and once the chat is open again his words are in the box', async ({
     browser,
   }) => {
     const user = await salesman('GONESHUT');
@@ -1576,12 +1581,14 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     await expect(words(page, HELLO.en)).toBeVisible();
     await goToChat(page);
     await expect(words(page, ALL_FOR_TODAY)).toBeVisible();
+    await expect(words(page, LAST_NOT_SENT)).toBeVisible();
     await expect(box(page)).toHaveCount(0);
     await goBackToDay(page);
 
     await planQareen(user, { left: 9 });
     await goToChat(page);
     await alive(page);
+    await expect(words(page, LAST_NOT_SENT)).toHaveCount(0);
     await expect(words(page, NOT_SENT)).toBeVisible();
     await expect(box(page)).toHaveValue(QUESTION);
     await button(page, 'Send').click();

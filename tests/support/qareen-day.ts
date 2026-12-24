@@ -386,6 +386,9 @@ export const anotherMan = refused('OTHER_ACCOUNT', 409);
 export const noSignal: Say = () => {
   throw new TypeError('Failed to fetch');
 };
+/** What his phone itself says of its signal, from now on. It can be wrong: no answer goes by it. */
+export const phoneSays = (signal: 'no signal' | 'a signal') =>
+  vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(signal === 'a signal');
 /** Shops, as the route hands them on: `source` is the engine's word for where they come from. */
 export function shops(
   lang: QareenLang,

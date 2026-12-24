@@ -35,6 +35,7 @@ import {
   TODAY,
   WORDS,
   after,
+  alerts,
   answered,
   awayFor,
   bodies,
@@ -48,6 +49,7 @@ import {
   drawn,
   engineDown,
   held,
+  listen,
   noBox,
   noSignal,
   notConnected,
@@ -66,6 +68,7 @@ import {
   under,
   write,
 } from '../support/qareen-chat';
+import { phoneSays } from '../support/qareen-day';
 
 beforeEach(openTab);
 afterEach(closeTab);
@@ -74,6 +77,9 @@ afterEach(closeTab);
 const AN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const COULD_NOT_SEND = 'Could not send. Your words are still in the box — try again.';
 const CANNOT_BE_REACHED = 'Qareen cannot be reached just now';
+const NO_SIGNAL = 'No signal. Try again when you have signal.';
+const NOT_CHANGED = 'The language was not changed. Try again.';
+const LAST_NOT_SENT = 'Your last question was not sent.';
 const LIMIT = "That is all for today — I am back with tomorrow's page.";
 const RESTING = "Qareen's chat is resting just now. Your page still works.";
 const NOT_YET = "You can ask again once today's page is ready.";
@@ -540,13 +546,16 @@ describe('he asks', () => {
     expect(box()).toHaveValue('my own words');
   });
 
-  it('no answer, and then the chat is closed: one line says why, none speaks of words in a box that is not there; later they are in it', async () => {
+  it('no answer, and then the chat is closed: he reads why, and under it that his last question was not sent; later his words are in the box, and it is said there', async () => {
     on.ask = noSignal;
     on.page = () => answered(chatPage([turn(1)], { status: 'no_page_today', available: false }));
     show(drawn([turn(1)]));
     await send(WORDS);
     noBox();
-    expect(under()).toEqual(['You can ask again on your next working day.']);
+    expect(under()).toEqual(['You can ask again on your next working day.', LAST_NOT_SENT]);
+    // The reason is told quietly, that something of his did not get through is not.
+    expect(screen.getByRole('status')).toHaveTextContent(/next working day/);
+    expect(alerts()).toEqual([LAST_NOT_SENT]);
     on.page = () => answered(chatPage([turn(1)]));
     await awayFor(2 * MINUTE);
     expect(box()).toHaveValue(WORDS);
@@ -558,12 +567,12 @@ describe('he asks', () => {
     on.page = () => answered(chatPage([turn(1)], { left: 0 }));
     show(drawn([turn(1)]));
     await send(WORDS);
-    expect(under()).toEqual([LIMIT]);
+    expect(under()).toEqual([LIMIT, LAST_NOT_SENT]);
     // The next morning, and still no signal: why there is no box is not known any more.
     on.page = noSignal;
     await awayFor(23 * 60 * MINUTE);
     noBox();
-    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([CANNOT_BE_REACHED]);
+    expect(alerts()).toEqual([CANNOT_BE_REACHED]);
   });
 
   it('a one-tap question whose reply was lost, but whose answer is there: nothing says that Qareen cannot be reached', async () => {
@@ -593,8 +602,8 @@ describe('he asks', () => {
     page?: Partial<ChatPage>,
   ];
   it.each<Outcome>([
-    ['limited', [LIMIT], 'gone', () => answered({ outcome: 'limited' })],
-    ['allowance', [LIMIT], 'gone', () => answered({ outcome: 'allowance' })],
+    ['limited', [LIMIT, LAST_NOT_SENT], 'gone', () => answered({ outcome: 'limited' })],
+    ['allowance', [LIMIT, LAST_NOT_SENT], 'gone', () => answered({ outcome: 'allowance' })],
     ['resting', [RESTING], 'there', () => answered({ outcome: 'resting' })],
     [
       'too_long',
@@ -605,14 +614,14 @@ describe('he asks', () => {
     ['empty', [], 'there', () => answered({ outcome: 'empty' })],
     [
       'not_ready',
-      [NOT_YET],
+      [NOT_YET, LAST_NOT_SENT],
       'gone',
       () => answered({ outcome: 'not_ready', status: 'not_ready' }),
       { status: 'not_ready' },
     ],
     [
       'not_ready, his day off',
-      ['You can ask again on your next working day.'],
+      ['You can ask again on your next working day.', LAST_NOT_SENT],
       'gone',
       () => answered({ outcome: 'not_ready', status: 'no_page_today' }),
       { status: 'no_page_today' },
@@ -638,14 +647,35 @@ describe('he asks', () => {
     }
   );
 
-  it('switched off since he opened the page: the card says so', async () => {
-    on.ask = () => answered({ outcome: 'not_ready', status: 'switched_off' });
+  it('it was too long, and then the chat is closed: he reads why, and that it was not sent, and no more', async () => {
+    on.ask = () => answered({ outcome: 'too_long' });
     show(drawn([turn(1)]));
     await send(WORDS);
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(
-      'Qareen is switched off for you'
-    );
-    noBox();
+    on.page = () => answered(chatPage([turn(1)], { available: false }));
+    await awayFor(2 * MINUTE);
+    expect(under()).toEqual([RESTING, LAST_NOT_SENT]);
+  });
+
+  it('switched off since he opened the page: the card says so, and under it that his last question was not sent, also when he comes back; switched on again, his words are in the box', async () => {
+    on.ask = () => answered({ outcome: 'not_ready', status: 'switched_off' });
+    const first = show(drawn([turn(1)]));
+    await send(WORDS);
+    const theCard = () => {
+      const title = screen.getByRole('heading', { level: 2 });
+      expect(title).toHaveTextContent('Qareen is switched off for you');
+      noBox();
+      expect(alerts()).toEqual([LAST_NOT_SENT]);
+      expect(title.closest('section')!.lastElementChild).toBe(screen.getByRole('alert'));
+    };
+    theCard();
+    first.unmount();
+    const second = show({ state: 'answered', body: { status: 'switched_off' } });
+    theCard();
+    second.unmount();
+    show(drawn([turn(1)]));
+    await settle();
+    expect(box()).toHaveValue(WORDS);
+    expect(alerts()).toEqual([COULD_NOT_SEND]);
   });
 
   it('“busy”: he is told so until the question before it is answered, and then that his words were not sent: they are in the box', async () => {
@@ -879,6 +909,246 @@ describe('he waits for the answer', () => {
     await tap('Send');
     noBox();
     expect(document.activeElement).toBe(back);
+  });
+});
+
+describe('something of his fails, and his phone says that it has no signal', () => {
+  const stalled = { pending: { day: TODAY, turn: 2, ageMs: 45 * SECOND } };
+  const older = { nextBefore: '2031-03-02.7' };
+  /** The browser had kept the whole document: the chat has to be read before he can send anything. */
+  async function broughtBack(): Promise<void> {
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+    await settle();
+  }
+  type Case = [
+    what: string,
+    page: Parameters<typeof show>[0],
+    happens: () => Promise<unknown>,
+    without: string[],
+    withOne: string[],
+  ];
+  const CASES: Case[] = [
+    [
+      'a one-tap question',
+      drawn([turn(1)]),
+      () => tap('Tap one'),
+      [NO_SIGNAL],
+      [CANNOT_BE_REACHED],
+    ],
+    [
+      '“Show earlier messages”',
+      drawn([turn(1)], older),
+      () => tap('Show earlier messages'),
+      [NO_SIGNAL],
+      [CANNOT_BE_REACHED],
+    ],
+    [
+      'the chat that has to be read first',
+      drawn([turn(1)]),
+      broughtBack,
+      [NO_SIGNAL],
+      [CANNOT_BE_REACHED],
+    ],
+    // Everything else says what it said before.
+    ['Send', drawn([turn(1)]), () => send(WORDS), [COULD_NOT_SEND], [COULD_NOT_SEND]],
+    ['the other language', drawn([turn(1)]), () => tap('العربية'), [NOT_CHANGED], [NOT_CHANGED]],
+    [
+      '“Tap to check again”',
+      drawn([turn(1), pending(2)], stalled),
+      () => tap('Tap to check again'),
+      [],
+      [],
+    ],
+    ['a reading nobody waits for', drawn([turn(1)]), () => awayFor(2 * MINUTE), [], []],
+  ];
+  it.each(CASES)('%s', async (_what, page, happens, without, withOne) => {
+    for (const op of ['ask', 'page', 'earlier', 'lang', 'poll'] as const) on[op] = noSignal;
+    phoneSays('no signal');
+    const first = show(page);
+    await happens();
+    expect(alerts()).toEqual(without);
+    first.unmount();
+
+    phoneSays('a signal');
+    // Drawn anew: a page that was on the screen would be read again first.
+    show({ ...page } as typeof page);
+    await happens();
+    expect(alerts()).toEqual(withOne);
+  });
+
+  it('a card that came with the page stays as it came, however often he tries: the page did arrive', async () => {
+    phoneSays('no signal');
+    on.page = noSignal;
+    show({ state: 'unreachable' });
+    for (let i = 0; i < 2; i++) {
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(CANNOT_BE_REACHED);
+      expect(document.body.textContent).not.toContain(NO_SIGNAL);
+      await tap('Try again');
+    }
+    expect(button('Try again')).toBeEnabled();
+  });
+
+  it('it stays as it was noted: neither a signal that comes back changes it nor one that goes', async () => {
+    on.ask = noSignal;
+    on.page = noSignal;
+    show(drawn([turn(1)]));
+    for (const [then, line, now] of [
+      ['no signal', NO_SIGNAL, 'a signal'],
+      ['a signal', CANNOT_BE_REACHED, 'no signal'],
+    ] as const) {
+      phoneSays(then);
+      await tap('Tap one');
+      expect(under()).toEqual([line]);
+      phoneSays(now);
+      fireEvent(window, new Event(now === 'a signal' ? 'online' : 'offline'));
+      write(`drawn anew ${line}`);
+      await awayFor(2 * MINUTE);
+      expect(under()).toEqual([line]);
+    }
+  });
+
+  it('nor does the chat, read again since, take it away at “Show earlier messages”', async () => {
+    phoneSays('no signal');
+    on.earlier = noSignal;
+    show(drawn([turn(1)], older));
+    await tap('Show earlier messages');
+    on.page = () => answered(chatPage([turn(1)], older));
+    await awayFor(2 * MINUTE);
+    expect(ops()).toEqual(['earlier', 'page']);
+    expect(alerts()).toEqual([NO_SIGNAL]);
+  });
+
+  it('under a chat that could not be read stands “Try again”, and that brings it', async () => {
+    phoneSays('no signal');
+    on.page = noSignal;
+    show(drawn([turn(1)]));
+    await broughtBack();
+    expect(screen.getByRole('alert').nextElementSibling).toBe(button('Try again'));
+    phoneSays('a signal');
+    on.page = () => answered(chatPage([turn(1), turn(2)]));
+    await tap('Try again');
+    expect(alerts()).toEqual([]);
+    expect(chat()).toEqual([...ONE, 'You: Question 2', 'Qareen: Answer 2']);
+  });
+
+  describe('and no sentence stands twice, nor comes back by itself', () => {
+    beforeEach(() => {
+      phoneSays('no signal');
+      for (const op of ['ask', 'page', 'earlier'] as const) on[op] = noSignal;
+    });
+    const underTheButton = () => button('Show earlier messages').nextElementSibling?.textContent;
+    const nothing = [[], []];
+
+    it('a question after older messages, and older messages after a question: it stands where he tapped last', async () => {
+      show(drawn([turn(1)], older));
+      await tap('Show earlier messages');
+      expect([alerts(), underTheButton()]).toEqual([[NO_SIGNAL], NO_SIGNAL]);
+      await tap('Tap one');
+      expect([alerts(), under()]).toEqual([[NO_SIGNAL], [NO_SIGNAL]]);
+      await tap('Show earlier messages');
+      expect([alerts(), underTheButton(), under()]).toEqual([[NO_SIGNAL], NO_SIGNAL, []]);
+    });
+
+    it('he tries again and again: he hears it once for each tap, and nothing when it works', async () => {
+      show(drawn([turn(1)], older));
+      const heard = listen();
+      for (const what of ['Show earlier messages', 'Tap one', 'Tap one', 'Tap one']) {
+        await tap(what);
+        expect([heard(), alerts()], what).toEqual([[NO_SIGNAL], [NO_SIGNAL]]);
+      }
+      on.ask = () => answered({ outcome: 'started', day: TODAY, turn: 2 });
+      on.poll = held().answer;
+      await tap('Tap one');
+      expect(chat().at(-1)).toBe(WRITING);
+      expect([heard(), alerts()]).toEqual(nothing);
+    });
+
+    it.each(['the question', 'the older messages'])(
+      'both at the same time, and %s first: it stands where he tapped last; a page that then shows the question says nothing',
+      async (first) => {
+        const [asking, looking, reading] = [held(), held(), held()];
+        on.ask = asking.answer;
+        on.earlier = looking.answer;
+        on.page = reading.answer;
+        show(drawn([turn(1)], older));
+        await tap('Show earlier messages');
+        await tap('Tap one');
+        for (const call of first === 'the question' ? [asking, looking] : [looking, asking]) {
+          await call.give(new Response('', { status: 502 }));
+          expect(alerts()).toEqual([NO_SIGNAL]);
+        }
+        expect(under()).toEqual([NO_SIGNAL]);
+        const heard = listen();
+        const both = [turn(1), turn(2, { question: 'Tap one' })];
+        await reading.give(answered(chatPage(both, older)));
+        expect([heard(), alerts()]).toEqual(nothing);
+      }
+    );
+
+    it('and then the chat has to be read again, and cannot be: it stands with “Try again”, which says nothing while it tries, and leaves nothing when it works', async () => {
+      show(drawn([turn(1)], older));
+      await tap('Tap one');
+      await broughtBack();
+      expect(alerts()).toEqual([NO_SIGNAL]);
+      expect(screen.getByRole('alert').nextElementSibling).toBe(button('Try again'));
+      const heard = listen();
+      const reading = held();
+      on.page = reading.answer;
+      await tap('Try again');
+      expect([heard(), alerts()]).toEqual(nothing);
+      await reading.give(answered(chatPage([turn(1)], older)));
+      expect([heard(), alerts()]).toEqual(nothing);
+    });
+
+    it.each([
+      ['no signal', NO_SIGNAL],
+      ['a signal', CANNOT_BE_REACHED],
+    ] as const)(
+      'the chat cannot be read, and then older messages do not come (his phone says: %s): he hears it each time and reads it at that button; “Try again” stays',
+      async (signal, line) => {
+        phoneSays(signal);
+        show(drawn([turn(1)], older));
+        await broughtBack();
+        expect(screen.getByRole('alert').nextElementSibling).toBe(button('Try again'));
+        const heard = listen();
+        for (let i = 0; i < 3; i++) {
+          await tap('Show earlier messages');
+          expect([heard(), alerts()]).toEqual([[line], [line]]);
+          expect(underTheButton()).toBe(line);
+          expect(button('Try again')).toBeEnabled();
+        }
+        const evenOlder = [turn(9, { day: '2031-03-01' })];
+        on.earlier = () => answered(chatPage(evenOlder, { nextBefore: '2031-03-01.9' }));
+        await tap('Show earlier messages');
+        expect([heard(), alerts()]).toEqual(nothing);
+        // “Try again” is his newest tap now.
+        await tap('Try again');
+        expect([heard(), alerts()]).toEqual([[line], [line]]);
+        expect(screen.getByRole('alert').nextElementSibling).toBe(button('Try again'));
+      }
+    );
+
+    it('the chat closes over it and opens again: a tap that failed is not told once more', async () => {
+      show(drawn([turn(1)]));
+      await tap('Tap one');
+      on.page = () => answered(chatPage([turn(1)], { available: false }));
+      await awayFor(2 * MINUTE);
+      expect(under()).toEqual([RESTING]);
+      const heard = listen();
+      on.page = () => answered(chatPage([turn(1)]));
+      await awayFor(2 * MINUTE);
+      expect(box()).toBeEnabled();
+      expect([heard(), under()]).toEqual(nothing);
+    });
+
+    it('that his words were not sent stays true, whatever he taps for next: two lines, and both are right', async () => {
+      show(drawn([turn(1)], older));
+      await tap('Show earlier messages');
+      await send(WORDS);
+      expect(alerts()).toEqual([COULD_NOT_SEND]);
+      await tap('Show earlier messages');
+      expect(alerts()).toEqual([NO_SIGNAL, COULD_NOT_SEND]);
+    });
   });
 });
 
