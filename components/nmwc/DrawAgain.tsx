@@ -2,7 +2,11 @@
 
 import { useEffect } from 'react';
 import { hardReplace } from '@/lib/navigate';
+import { usePageLoad } from '@/lib/page-load';
 import { lateArrival, onLateArrival } from '@/lib/saved-since-load';
+
+/** A photo of his can take minutes on a weak link, and until it is in this list does not know what has arrived. */
+export const LIST_WAITS_FOR_PHOTO = 'A photo is still going up. This page shows the latest when it is in.';
 
 /**
  * On Work and on Today. He sends a form and does not wait: these two are drawn before it has
@@ -22,5 +26,15 @@ export function DrawAgain() {
     look();
     return onLateArrival(look);
   }, []);
-  return null;
+  const waits = usePageLoad()?.waitsFor === 'photo';
+  // Always there, and filled when it has something to say: only then is it read out.
+  return (
+    <div role="status">
+      {waits && (
+        <p className="bg-amber-50 px-4 py-2 text-base font-medium text-amber-900 ring-1 ring-amber-300 sm:px-6">
+          {LIST_WAITS_FOR_PHOTO}
+        </p>
+      )}
+    </div>
+  );
 }

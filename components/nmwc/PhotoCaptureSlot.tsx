@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 import type { ActionResult } from '@/lib/errors';
 import { goesUp } from '@/lib/going-up';
 import type { PhotoMode } from '@/lib/photo-pacing';
+import { photoSetsOut, whatBecomesOf } from '@/lib/photo-tickets';
+import { newSubmissionId } from '@/lib/submission';
 import { RoutePhoto } from './RoutePhoto';
 
 export type PhotoSlotKind =
@@ -571,6 +573,8 @@ export function PhotoCaptureSlot({
   capturedLat,
   capturedLng,
   attachTo,
+  ticket,
+  onTicket,
   disabled,
   onBusyChange,
   onUnsentChange,
@@ -584,6 +588,14 @@ export function PhotoCaptureSlot({
   capturedLng?: number;
   /** When provided, the photo is wired to a customer/branch slot immediately after finalize. */
   attachTo?: AttachTarget;
+  /**
+   * For the form of a new customer, whose photo is on nothing until that form is saved
+   * (lib/photo-tickets.ts). `onTicket` hears the ticket of a photo as it sets out, and null when that
+   * photo is in or was not sent. The form keeps the ticket with the box, on the phone too, and gives it
+   * back as `ticket`: the slot that is there when he comes back waits for the photo.
+   */
+  ticket?: string | null;
+  onTicket?: (ticket: string | null) => void;
   /**
    * Nothing new starts: no capture, retake or remove, no Retry upload (a
    * failed upload's message stays in view), and a Remove confirm left open
@@ -756,6 +768,8 @@ export function PhotoCaptureSlot({
       setRetainedHash(null);
       gotRef.current = next;
       onChange?.(next);
+      // In one go with the photo: the empty slot for the next page must not find this ticket.
+      onTicket?.(null);
     } catch (e) {
       // The attach's failures arrive here already worded (above). A 401 here is
       // presign's or finalize's: the session ended, not the step. A dropped
@@ -822,21 +836,35 @@ export function PhotoCaptureSlot({
   const chainRef = useRef<Promise<void> | null>(null);
   const gotRef = useRef<AttachedPhoto | null>(null);
   const place = placeOf(attachTo);
+  /** The ticket of the photo that this slot itself has sent. */
+  const mine = useRef<string | null>(null);
   function run(chain: Promise<void>) {
-    // One that goes straight on a customer or his shop. Any other is nothing without its form,
-    // and Withdraw would wait for the photos of what he withdraws.
+    // One that goes straight on a customer or his shop. For one with a ticket lib/photo-tickets.ts sees
+    // to it. Any other is nothing without its form, and no page waits for it.
     if (attachTo) void goesUp('photo', chain);
     chainRef.current = chain;
     const ended = () => {
       if (chainRef.current === chain) chainRef.current = null;
     };
     void chain.then(ended, ended);
-    if (!place) return;
+    if (!place && !onTicket) return;
     gotRef.current = null;
     const coming = chain.then(
       () => gotRef.current,
       () => null
     );
+    if (onTicket) {
+      const its = newSubmissionId();
+      mine.current = its;
+      onTicket(its);
+      photoSetsOut(its, coming);
+      // Where he has left the form nobody hears that it failed. The ticket stays in the copy then, and
+      // the box that finds it there tells him.
+      void coming.then((got) => {
+        if (!got) onTicket(null);
+      });
+    }
+    if (!place) return;
     onTheirWay.set(place, coming);
     void coming.then(() => {
       if (onTheirWay.get(place) === coming) onTheirWay.delete(place);
@@ -844,14 +872,15 @@ export function PhotoCaptureSlot({
   }
 
   // One that he had left on its way here: this slot waits for it as the one before did, and
-  // holds Submit.
+  // holds Submit. By its place, or by the ticket that the form has for this box.
   const [fromBefore, setFromBefore] = useState(false);
   const onChangeRef = useRef(onChange);
   useEffect(() => {
     onChangeRef.current = onChange;
   });
   useEffect(() => {
-    const coming = place && onTheirWay.get(place);
+    const left = ticket && ticket !== mine.current;
+    const coming = left ? whatBecomesOf(ticket) : place && onTheirWay.get(place);
     if (!coming) return;
     let here = true;
     setFromBefore(true);
@@ -859,6 +888,7 @@ export function PhotoCaptureSlot({
     void coming.then((got) => {
       if (!here) return;
       setFromBefore(false);
+      if (left) onTicket?.(null);
       if (got) {
         setPhoto(got);
         setProgress('done');
@@ -871,9 +901,10 @@ export function PhotoCaptureSlot({
     return () => {
       here = false;
     };
-    // As it is drawn: from then on what is on its way here is its own.
+    // As it is drawn, and as the phone's copy is put into a form that is drawn already: from then on
+    // what is on its way here is its own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [ticket]);
 
   // UXI-001 (Critical): photo deletion is destructive. The user must
   // explicitly confirm — no more "one bad tap blanks a mandatory CR slot".

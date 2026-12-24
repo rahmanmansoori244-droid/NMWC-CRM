@@ -23,6 +23,7 @@ import {
   type CreateDraftForm,
 } from '@/lib/create-draft';
 import { MAX_PAGES_PER_DOCUMENT, MAX_SIGNED_FORM_PAGES } from '@/lib/credit-documents';
+import { boxOf } from '@/lib/photo-tickets';
 
 const SID = '3f1c1d2e-7a4b-4c5d-9e8f-0a1b2c3d4e5f';
 const SID2 = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -365,6 +366,54 @@ describe('comparableCreateForm — what "differs from what is saved" means', () 
       (f) => f.branches.reverse(),
     ];
     changes.forEach((change, i) => expect(same(change), `change ${i}`).toBe(false));
+  });
+});
+
+describe('a photo that is still going up has its ticket in its box', () => {
+  const T = '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+  /** The first signboard once more, a new page of the tax card, an extra photo in the second box of the second shop. */
+  const onItsWay = () => {
+    const f = full();
+    f.branches[0]!.signboardPhotoId = boxOf('att-sign', T);
+    f.creditDocs.TAX_CARD.push(boxOf(null, T)!);
+    f.branches[1]!.extraPhotoIds = [null, boxOf(null, T)];
+    return f;
+  };
+
+  it('comes back from the phone where it stood; nothing else that is not an id does', () => {
+    expect(parseCreateCopy(stored({}, onItsWay()))!.form).toEqual(onItsWay());
+    for (const bad of [`~${T}~../x`, `~${T}`, `~x~att-1`, `~${T}~a~b`, '~~']) {
+      expect(parseCreateCopy(stored({ crPhotoId: bad }))!.form.crPhotoId, bad).toBeNull();
+    }
+    expect(parseSignedPagesCopy(JSON.stringify({ token: 't', ids: [boxOf(null, T)] }), 6)!.ids).toEqual([]);
+  });
+
+  it('is unsent work, and no part of a send', () => {
+    expect(comparableCreateForm(onItsWay())).not.toBe(comparableCreateForm(full()));
+    expect(comparableCreateForm(onItsWay(), () => false)).toBe(comparableCreateForm(full()));
+  });
+
+  it('one of a credit document is nothing while Cash is chosen: that box is not on the form', () => {
+    const f = full();
+    f.creditDocs.TAX_CARD.push(boxOf(null, T)!);
+    expect(comparableCreateForm(f)).not.toBe(comparableCreateForm(full()));
+    expect(comparableCreateForm({ ...f, paymentTerms: 'CASH' })).toBe(
+      comparableCreateForm({ ...full(), paymentTerms: 'CASH' })
+    );
+  });
+
+  it('is counted with the photos as long as it is coming; a retake never twice', () => {
+    const blank = { ...emptyCreateForm(), crPhotoId: boxOf(null, T) };
+    expect(createFormSummary(blank).photos).toBe(0);
+    expect(createFormSummary(blank, (t) => t === T).photos).toBe(1);
+    // The new page and the extra photo; not the signboard, which is there already.
+    expect(createFormSummary(onItsWay(), () => true).photos).toBe(createFormSummary(full()).photos + 2);
+  });
+
+  it('alone in a customer never saved: unsent work, but not once it was not sent', () => {
+    const raw = stored({}, { ...emptyCreateForm(), crPhotoId: boxOf(null, T) });
+    expect(createCopyHoldsWork('new', raw)).toBe(true);
+    expect(createCopyHoldsWork('new', raw, () => false)).toBe(false);
   });
 });
 

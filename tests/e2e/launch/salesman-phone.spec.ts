@@ -79,7 +79,7 @@ import {
   ATTACH_NO_ANSWER,
   CR_DOCUMENT_LOCKED_MESSAGE,
   HEIC_MESSAGE,
-  LEAVE_FORM_QUESTION,
+  LEAVE_NEW_CUSTOMER_QUESTION,
   OFFLINE_MESSAGE,
   PHOTO_UPLOADING_MESSAGE,
   R2_HOST,
@@ -2218,7 +2218,7 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     const nameBox = page.getByLabel('Legal name *', { exact: true });
     await nameBox.fill(name);
     await tabBar(page).getByRole('link', { name: 'Today', exact: true }).click();
-    await expect.poll(() => asked).toEqual([LEAVE_FORM_QUESTION]);
+    await expect.poll(() => asked).toEqual([LEAVE_NEW_CUSTOMER_QUESTION]);
     await expect(page).toHaveURL(/\/customers\/new$/);
     await expect(nameBox).toHaveValue(name);
     page.off('dialog', note);
@@ -2231,7 +2231,7 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     });
     await tabBar(page).getByRole('link', { name: 'Today', exact: true }).click();
     await expect(page).toHaveURL(/\/today(\?|$)/);
-    expect(asked).toEqual([LEAVE_FORM_QUESTION]);
+    expect(asked).toEqual([LEAVE_NEW_CUSTOMER_QUESTION]);
     expect((await deviceCopy(page, newKey))?.legalName).toBe(name);
 
     // Reopened: it is held, named, until he says which shop it is (review of
@@ -3150,5 +3150,85 @@ test.describe('salesman phone: nothing is lost on a reload (review 2026-11-10, f
     await expect(submit).toBeEnabled();
     await expect(missing).toHaveCount(0);
     expect(await shopPhotoOf(customer.id), 'taken once').toBe(onFile);
+  });
+
+  // The photo of a new customer is on nothing until his form names it, and that form had gone: the box
+  // was empty, and he went back to the shop (lib/photo-tickets.ts, 2026-12-24).
+  test('new customer: he goes Back while the photo of the shop is going up; it goes on, stands in its box behind "Continue", and Save draft sends it', async ({ browser }) => {
+    notRunHere(!hasR2, 'its photo is in R2');
+    const { user } = await addFieldSalesman(world, 'N24');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    const newKey = `nmwc:create:${user.id}:new`;
+    const nameBox = page.getByLabel('Legal name *', { exact: true });
+    const slot = photoSlot(page, 'Shop front');
+    const kept = async () =>
+      ((await deviceCopy(page, newKey))?.branches as { shopPhotoId?: string }[] | undefined)?.[0]?.shopPhotoId ?? null;
+    const newCustomer = () => page.locator('main').getByRole('link', { name: 'New customer', exact: true }).click();
+    await page.goto('/today');
+    await newCustomer();
+    await expect(nameBox).toBeEnabled({ timeout: 45_000 });
+    const name = world.name('Al Reef Photo On Its Way');
+    await nameBox.fill(name);
+    await slowPhotos(page, 12_000);
+    await pickFile(slot, pngFile('shop'));
+    await expect(slot.getByText(/^Uploading/)).toBeVisible();
+
+    // The phone's Back asks nothing.
+    await backGesture(page);
+    await expect(page).toHaveURL(/\/today$/);
+    expect(await kept(), 'on its way').toMatch(/^~/);
+    await expect.poll(kept, { message: 'it is in, and no form was there', timeout: 60_000 }).toMatch(/^[a-z0-9]{20,}$/);
+    const photo = await kept();
+
+    await newCustomer();
+    await expect(page.getByRole('heading', { name: HELD_NEW, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: `Continue “${name}” (saved ` }).click();
+    await expect(nameBox).toHaveValue(name);
+    await expect(retakeOf(slot), 'in its box').toBeVisible();
+    await saveDraft(page);
+    const draft = await db.customerEdit.findFirstOrThrow({
+      where: { submittedById: user.id, process: 'CREATE' },
+      select: { state: true, customerDraft: { select: { legalName: true } }, attachments: { select: { id: true, kind: true, deletedAt: true } } },
+    });
+    expect(draft).toEqual({
+      state: 'DRAFT',
+      customerDraft: { legalName: name },
+      attachments: [{ id: photo, kind: 'SHOP', deletedAt: null }],
+    });
+    expect(await deviceCopyKeys(page, `nmwc:create:${user.id}:`), 'nothing is left on the phone').toEqual([]);
+  });
+
+  // Work could not list him before the photo was in, because its page load would have cut the photo
+  // off, and it did not say so: he would have entered the shop once more.
+  test('new customer: Save draft, and Work at once, with the photo of the shop still going up: Work says what it waits for, and lists him when it is in', async ({ browser }) => {
+    notRunHere(!hasR2, 'its photo is in R2');
+    const { user } = await addFieldSalesman(world, 'N25');
+    await resetLimits({ users: [user] });
+    const page = await (await contextAs(browser, user, { device: 'phone' })).newPage();
+    page.on('dialog', (d) => void d.accept().catch(() => undefined));
+    const nameBox = page.getByLabel('Legal name *', { exact: true });
+    const slot = photoSlot(page, 'Shop front');
+    const says = page.getByText('A photo is still going up. This page shows the latest when it is in.', { exact: true });
+    await page.goto('/customers/new');
+    await expect(nameBox).toBeEnabled({ timeout: 45_000 });
+    const name = world.name('Al Reef Listed Late');
+    await nameBox.fill(name);
+    await slowPhotos(page, 20_000);
+    await pickFile(slot, pngFile('shop'));
+    await expect(slot.getByText(/^Uploading/)).toBeVisible();
+    const held = await holdFirstPost(page, '/api/forms/customer-create', { holdMs: 3_000, then: 'answerLate' });
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await tabBar(page).getByRole('link', { name: 'Work', exact: true }).click();
+    await expect(page.getByText('Things that need your attention', { exact: true })).toBeVisible();
+    await held.released;
+    await expect(says).toBeVisible();
+
+    const row = page.locator('main a[href^="/customers/new?edit="]').filter({ hasText: name });
+    await expect(row, 'and then he is there').toBeVisible({ timeout: 60_000 });
+    await expect(says).toHaveCount(0);
+    await row.click();
+    await expect(retakeOf(slot), 'with the photo in its box').toBeVisible({ timeout: 45_000 });
+    await expect(page.getByText(/^Restored what you added on this phone/), 'the save had gone without it').toBeVisible();
   });
 });

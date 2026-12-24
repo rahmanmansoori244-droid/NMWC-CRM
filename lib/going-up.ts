@@ -1,6 +1,7 @@
 /**
  * What this tab is still sending: the send of a form (lib/submit-client.ts), a photo that goes
- * straight on a customer or his shop, and the removal of one (components/nmwc/PhotoCaptureSlot.tsx).
+ * straight on a customer or his shop, or that a copy on this phone waits for (lib/photo-tickets.ts),
+ * and the removal of one (components/nmwc/PhotoCaptureSlot.tsx).
  *
  * It runs on when he goes to another page of the app: Next draws that one in the same document. A
  * page load cuts it off, and nothing tells him. So whatever loads a page by itself waits for it
@@ -11,11 +12,11 @@
  */
 export type GoingUp = 'photo' | 'send';
 
-const goingUp = new Map<Promise<unknown>, GoingUp>();
+const goingUp = new Map<Promise<unknown>, () => GoingUp | null>();
 
-/** On the list until it has ended, however it ends. Handed back as it is. */
-export function goesUp<T>(what: GoingUp, sending: Promise<T>): Promise<T> {
-  goingUp.set(sending, what);
+/** On the list until it has ended, however it ends, and as long as it is `wanted`. Handed back as it is. */
+export function goesUp<T>(what: GoingUp, sending: Promise<T>, wanted = () => true): Promise<T> {
+  goingUp.set(sending, () => (wanted() ? what : null));
   const ended = () => void goingUp.delete(sending);
   // Before whoever waits for the answer hears of it: his own send must not hold what he does then.
   sending.then(ended, ended);
@@ -32,7 +33,7 @@ const PROOF_MS = 250;
 export type Held = GoingUp | 'signal';
 
 function held(): Held | null {
-  const all = [...goingUp.values()];
+  const all = [...goingUp.values()].map((what) => what()).filter((what) => what !== null);
   if (all.length > 0) return all.includes('photo') ? 'photo' : 'send';
   // Without a network the browser's own error page would take the place of the whole app.
   return window.navigator.onLine === false && Date.now() - answeredAt > PROOF_MS ? 'signal' : null;

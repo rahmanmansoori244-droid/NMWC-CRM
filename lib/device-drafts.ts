@@ -28,6 +28,7 @@
  */
 import { createCopyHoldsWork } from './create-draft';
 import { draftChangedPaths } from './enrichment-draft';
+import { photoIsComing } from './photo-tickets';
 
 export const DEVICE_DRAFT_PREFIXES = ['nmwc:draft:', 'nmwc:create:'] as const;
 
@@ -144,7 +145,8 @@ function holdsUnsentWork(key: string): boolean {
     }
     // The new-customer form, the signed-application pages and the renewed papers.
     const slot = key.split(':').slice(3).join(':');
-    return createCopyHoldsWork(slot, window.localStorage.getItem(key));
+    // Of a customer never saved, a photo that was not sent is nothing that could still be sent.
+    return createCopyHoldsWork(slot, window.localStorage.getItem(key), photoIsComing);
   } catch {
     return true;
   }

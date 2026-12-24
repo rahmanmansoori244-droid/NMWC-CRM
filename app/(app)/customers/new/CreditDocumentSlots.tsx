@@ -22,12 +22,28 @@
  */
 import { PhotoCaptureSlot, type PhotoSlotKind } from '@/components/nmwc/PhotoCaptureSlot';
 import { groupNamedBy } from '@/components/nmwc/LabeledField';
+import { boxOf, photoIn, ticketIn } from '@/lib/photo-tickets';
 
-export type DocumentPages = { ids: string[]; emptySlot: number };
+export type DocumentPages = {
+  ids: string[];
+  emptySlot: number;
+  /** By page, '' for the empty slot: the ticket of a photo on its way there (lib/photo-tickets.ts). */
+  tickets?: Record<string, string | null>;
+};
 
-/** A document's pages as a request on file holds them, before anything is changed. */
-export function documentPages(ids: readonly string[] = []): DocumentPages {
-  return { ids: [...ids], emptySlot: 0 };
+/** A document's pages as a request on file, or the copy on the phone, holds them. */
+export function documentPages(boxes: readonly string[] = []): DocumentPages {
+  const tickets = boxes.filter(ticketIn).map((box) => [photoIn(box) ?? '', ticketIn(box)]);
+  return {
+    ids: boxes.flatMap((box) => photoIn(box) ?? []),
+    emptySlot: 0,
+    ...(tickets.length > 0 ? { tickets: Object.fromEntries(tickets) } : {}),
+  };
+}
+
+/** …and back, for the copy. */
+export function pageBoxes({ ids, tickets }: DocumentPages): string[] {
+  return [...ids, ''].flatMap((page) => boxOf(page || null, tickets?.[page]) ?? []);
 }
 
 /**
@@ -45,7 +61,9 @@ export function replacePage(pages: DocumentPages, pageId: string, next: string |
 
 /** A new page finished in the empty slot: on the list, and a fresh empty slot for the next. */
 export function addPage(pages: DocumentPages, id: string): DocumentPages {
-  return pages.ids.includes(id) ? pages : { ids: [...pages.ids, id], emptySlot: pages.emptySlot + 1 };
+  return pages.ids.includes(id)
+    ? pages
+    : { ...pages, ids: [...pages.ids, id], emptySlot: pages.emptySlot + 1 };
 }
 
 export function CreditDocumentSlots({
@@ -60,6 +78,7 @@ export function CreditDocumentSlots({
   readOnly,
   locked,
   error,
+  tickets = false,
   onBusyChange,
   onUnsentChange,
 }: {
@@ -80,10 +99,18 @@ export function CreditDocumentSlots({
   /** A submit on its way: no new photo, no retake, no Remove. */
   locked: boolean;
   error?: string;
+  /** The form keeps the tickets of pages on their way (PhotoCaptureSlot onTicket). */
+  tickets?: boolean;
   onBusyChange: (busy: boolean) => void;
   /** A page's photo that did not get on, and the way to leave it out (PhotoCaptureSlot). */
   onUnsentChange?: (unsent: boolean) => void;
 }) {
+  const ticketOf = (page: string) =>
+    tickets && {
+      ticket: pages.tickets?.[page],
+      onTicket: (ticket: string | null) =>
+        onPagesChange((g) => ({ ...g, tickets: { ...g.tickets, [page]: ticket } })),
+    };
   return (
     <div {...groupNamedBy(id, error)}>
       <p id={id} className="mb-1 block text-sm font-medium text-slate-700">
@@ -105,6 +132,7 @@ export function CreditDocumentSlots({
               if (readOnly) return;
               onPagesChange((g) => replacePage(g, pid, p?.attachmentId ?? null));
             }}
+            {...ticketOf(pid)}
             onBusyChange={onBusyChange}
             onUnsentChange={onUnsentChange}
           />
@@ -118,6 +146,7 @@ export function CreditDocumentSlots({
               const next = p?.attachmentId;
               if (next) onPagesChange((g) => addPage(g, next));
             }}
+            {...ticketOf('')}
             onBusyChange={onBusyChange}
             onUnsentChange={onUnsentChange}
             disabled={locked}

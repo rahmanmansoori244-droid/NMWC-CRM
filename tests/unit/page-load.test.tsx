@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
-import { DrawAgain } from '@/components/nmwc/DrawAgain';
+import { DrawAgain, LIST_WAITS_FOR_PHOTO } from '@/components/nmwc/DrawAgain';
 import { NextPageWaits, PageOnItsWay } from '@/components/nmwc/PageOnItsWay';
 import { SubmitNoticeBox } from '@/components/nmwc/SubmitNoticeBox';
 import { announceSignOut } from '@/lib/device-drafts';
@@ -376,7 +376,8 @@ describe('he goes elsewhere: it is given up, once, and nothing is left listening
     });
 
     // Next draws a page that it has in memory in its own listener for Back. Heard after that one, the
-    // page he comes to would be taken for the page he leaves.
+    // page he comes to would be taken for the page he leaves. (jsdom lets a capturing listener go
+    // first, as WebKit does. Chrome does not, and says 'back' here: nothing asks for more than that.)
     it('Back to a page that is drawn at once: it is the page before it that he has left', async () => {
       const form = render(<App />);
       const router = () => {
@@ -791,12 +792,29 @@ describe('Work and Today are loaded again when something of his has arrived with
     expect(browser.slice(1)).toEqual(['/work']);
   });
 
-  it('not while a photo of his is on its way: it would be cut off', async () => {
+  it('not while a photo of his is on its way: it would be cut off. The list says that it waits', async () => {
     const end = onItsWay('photo');
+    list();
+    expect(screen.queryByText(LIST_WAITS_FOR_PHOTO), 'nothing has arrived that is not in it').toBeNull();
+    act(() => noteLateArrival());
+    expect(browser).toEqual([]);
+    expect(screen.getByRole('status')).toHaveTextContent(LIST_WAITS_FOR_PHOTO);
+    await end();
+    expect(browser).toEqual([TODAY]);
+    expect(screen.getByRole('status')).toHaveTextContent('');
+  });
+
+  it('nor while a send is on its way, or without a signal. That is over soon, or he knows it: nothing is said', async () => {
+    const end = onItsWay('send');
     list();
     act(() => noteLateArrival());
     expect(browser).toEqual([]);
+    expect(screen.getByRole('status')).toHaveTextContent('');
+    await signal(false);
     await end();
+    expect(browser).toEqual([]);
+    expect(screen.getByRole('status')).toHaveTextContent('');
+    await signal(true);
     expect(browser).toEqual([TODAY]);
   });
 

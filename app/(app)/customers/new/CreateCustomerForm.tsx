@@ -77,9 +77,10 @@ import {
   type LastSent,
 } from '@/lib/create-draft';
 import { whatItWas } from '@/lib/old-work';
+import { boxOf, photoIn, photoIsComing, ticketIn, withArrived } from '@/lib/photo-tickets';
 import {
   LEAVE_FORM_LOST_QUESTION,
-  LEAVE_FORM_QUESTION,
+  LEAVE_NEW_CUSTOMER_QUESTION,
   onHisWay,
   useLeaveGuard,
   useNoPullToRefresh,
@@ -92,7 +93,7 @@ import {
   MAX_SIGNED_FORM_PAGES,
   type CreditDocumentKind,
 } from '@/lib/credit-documents';
-import { CreditDocumentSlots, documentPages, type DocumentPages } from './CreditDocumentSlots';
+import { CreditDocumentSlots, documentPages, pageBoxes, type DocumentPages } from './CreditDocumentSlots';
 import { LateButton } from './LateButton';
 
 type ChannelWithSubs = {
@@ -177,7 +178,11 @@ type BState = {
   signboardPhotoId: string | null;
   /** By slot position, null for an empty slot — see extraPositions. */
   extraPhotoIds: (string | null)[];
+  /** By box, the ticket of a photo on its way there (lib/photo-tickets.ts). With the shop: it goes where that goes. */
+  tickets: Partial<Record<ShopBox, string | null>>;
 };
+/** The photo boxes of a shop; the extra ones by position. */
+type ShopBox = 'SHOP' | 'SIGNBOARD' | 0 | 1;
 
 /**
  * The extra photos by slot position, never a compacted list (item 22 review).
@@ -255,9 +260,15 @@ function branchState(b: CreateDraftBranch): BState {
     coolers: b.coolers,
     stands: b.stands,
     bottles: b.bottles,
-    shopPhotoId: b.shopPhotoId,
-    signboardPhotoId: b.signboardPhotoId,
-    extraPhotoIds: extraPositions(b.extraPhotoIds),
+    shopPhotoId: photoIn(b.shopPhotoId),
+    signboardPhotoId: photoIn(b.signboardPhotoId),
+    extraPhotoIds: extraPositions(b.extraPhotoIds.map(photoIn)),
+    tickets: {
+      SHOP: ticketIn(b.shopPhotoId),
+      SIGNBOARD: ticketIn(b.signboardPhotoId),
+      0: ticketIn(b.extraPhotoIds[0]),
+      1: ticketIn(b.extraPhotoIds[1]),
+    },
   };
 }
 
@@ -284,9 +295,9 @@ function draftOfBranch(s: BState): CreateDraftBranch {
     coolers: s.coolers,
     stands: s.stands,
     bottles: s.bottles,
-    shopPhotoId: s.shopPhotoId,
-    signboardPhotoId: s.signboardPhotoId,
-    extraPhotoIds: s.extraPhotoIds,
+    shopPhotoId: boxOf(s.shopPhotoId, s.tickets.SHOP),
+    signboardPhotoId: boxOf(s.signboardPhotoId, s.tickets.SIGNBOARD),
+    extraPhotoIds: s.extraPhotoIds.map((id, i) => boxOf(id, s.tickets[i as 0 | 1])),
   };
 }
 
@@ -361,10 +372,14 @@ const carriedAll = (copy: CreateCopy, id: string | null | undefined): boolean =>
 const carriedForm = (last: LastSent | null, id: string | null | undefined): string | null =>
   id && last && (last.id === id || last.also?.includes(id)) ? last.form : null;
 
+/** Every copy of this form is written here: a photo that is in by now stands in it, not its ticket. */
+const keepCopy = (key: string, copy: Parameters<typeof serializeCreateCopy>[0]) =>
+  window.localStorage.setItem(key, withArrived(JSON.stringify(serializeCreateCopy(copy))));
+
 /** What he added since a send that arrived, under the key of the request it made: grown on the version of that send. */
 function keepUnder(key: string, form: CreateDraftForm, savedAt: unknown, base: string) {
   const at = typeof savedAt === 'number' ? savedAt : Date.now();
-  window.localStorage.setItem(key, JSON.stringify(serializeCreateCopy({ form, savedAt: at, unanswered: [], base })));
+  keepCopy(key, { form, savedAt: at, unanswered: [], base });
 }
 
 /**
@@ -546,6 +561,8 @@ export function CreateCustomerForm({
   const [contactRole, setContactRole] = useState(initialForm.contactRole);
   const [notes, setNotes] = useState(initialForm.notes);
   const [crPhotoId, setCrPhotoId] = useState<string | null>(initialForm.crPhotoId);
+  // The ticket of one on its way there. The shops and the documents have theirs with them.
+  const [crTicket, setCrTicket] = useState<string | null>(null);
   // Owner decisions 2026-10-11: CREDIT only — shown, checked and sent for credit.
   const [email, setEmail] = useState(initialForm.email);
 
@@ -640,7 +657,6 @@ export function CreateCustomerForm({
   // its upload off (item 22 review).
   const photosLocked = sending || arrived;
   const onPhotoBusy = useCallback((busy: boolean) => setUploading((n) => n + (busy ? 1 : -1)), []);
-  const submitBlocked = readOnly || arrived || uploading > 0 || missingMandatory.length > 0;
 
   // ── The copy on the phone (UXI-002 posture: scoped per user + request). ──
   //
@@ -653,9 +669,9 @@ export function CreateCustomerForm({
   //   - written only while the form differs from what is saved (a blank form,
   //     the request the page loaded, or the last answered Save draft), removed
   //     when it no longer differs, never on open;
-  //   - half a second after a keystroke; at once when a photo or a GPS point is
-  //     in; and when the page is hidden, goes or the form unmounts — Android
-  //     drops a tab behind the camera without a word;
+  //   - half a second after a keystroke; at once when a photo sets out or is in,
+  //     or a GPS point; and when the page is hidden, goes or the form unmounts —
+  //     Android drops a tab behind the camera without a word;
   //   - put back over a saved draft only when that draft is still the version
   //     the copy grew on (the server stays the source of truth for a draft saved
   //     again from another phone or tab);
@@ -681,9 +697,9 @@ export function CreateCustomerForm({
       creditLimit,
       termDays,
       email,
-      crPhotoId,
-      guaranteeIds,
-      creditDocs: Object.fromEntries(CREDIT_DOCUMENT_KINDS.map((k) => [k, creditDocs[k].ids])) as Record<
+      crPhotoId: boxOf(crPhotoId, crTicket),
+      guaranteeIds: pageBoxes(guarantees),
+      creditDocs: Object.fromEntries(CREDIT_DOCUMENT_KINDS.map((k) => [k, pageBoxes(creditDocs[k])])) as Record<
         CreditDocumentKind,
         string[]
       >,
@@ -704,12 +720,19 @@ export function CreateCustomerForm({
       termDays,
       email,
       crPhotoId,
-      guaranteeIds,
+      crTicket,
+      guarantees,
       creditDocs,
       branchStates,
     ]
   );
   const comparableNow = useMemo(() => comparableCreateForm(formNow), [formNow]);
+  /** As a send carries it: without the photos that are still on their way. */
+  const comparableSent = useMemo(() => comparableCreateForm(formNow, () => false), [formNow]);
+  // One that he had left on its way holds Submit from the first moment. Its slot says so a moment
+  // later, and a tap in between would send the request without it.
+  const photoComes = uploading > 0 || comparableNow !== comparableSent;
+  const submitBlocked = readOnly || arrived || photoComes || missingMandatory.length > 0;
   // What is saved, as the form compares itself with it: the boxes it mounted
   // with, then the form as sent by each answered Save draft.
   const baselineRef = useRef<string | null>(null);
@@ -797,22 +820,18 @@ export function CreateCustomerForm({
         setStorageFailed(false);
         return;
       }
-      const savedAt =
-        stampRef.current?.content === live.comparable ? stampRef.current.savedAt : Date.now();
-      window.localStorage.setItem(
-        live.key,
-        JSON.stringify(
-          serializeCreateCopy({
-            form: live.form,
-            savedAt,
-            unanswered: unansweredRef.current,
-            base: versionRef.current,
-            sent: sentRef.current,
-            lastSent: lastSentRef.current,
-          })
-        )
-      );
-      stampRef.current = { content: live.comparable, savedAt };
+      // A photo that was not sent is no change of his: looking at the form makes no copy younger.
+      const content = comparableCreateForm(live.form, photoIsComing);
+      const savedAt = stampRef.current?.content === content ? stampRef.current.savedAt : Date.now();
+      keepCopy(live.key, {
+        form: live.form,
+        savedAt,
+        unanswered: unansweredRef.current,
+        base: versionRef.current,
+        sent: sentRef.current,
+        lastSent: lastSentRef.current,
+      });
+      stampRef.current = { content, savedAt };
       setStorageFailed(false);
     } catch {
       // A full or blocked storage: said on the form, and the leave question changes.
@@ -870,8 +889,10 @@ export function CreateCustomerForm({
     setCreditLimit(f.creditLimit);
     setTermDays(f.termDays);
     setEmail(f.email);
-    setCrPhotoId(f.crPhotoId);
-    setGuarantees(documentPages(f.guaranteeIds));
+    setCrPhotoId(photoIn(f.crPhotoId));
+    setCrTicket(ticketIn(f.crPhotoId));
+    // Where the form has no empty box for a new one, nothing would ever end the ticket of one.
+    setGuarantees(documentPages(GUARANTEE_REQUIRED_FOR_CREDIT ? f.guaranteeIds : f.guaranteeIds.filter(photoIn)));
     setCreditDocs(initialCreditDocuments(f.creditDocs));
     setBranchStates(f.branches.map(branchState));
     setSlotGen((g) => g + 1);
@@ -888,10 +909,12 @@ export function CreateCustomerForm({
   // only after. Not on another page's address: Back changes it before this form is gone. But an
   // older page is never his form, whatever the address says: after Back twice Next can show it as Work.
   const search = useSearchParams();
-  const [older] = useState(
-    () => !!initial && (savedSinceLoad.get(initial.editId) ?? initial.version) !== initial.version
-  );
+  // Looked at once, as the page comes: his own saves here make it no older. But not before it is on
+  // the screen: the answer to a save from the form before this one can come while it is being drawn.
+  const olderRef = useRef<boolean | null>(null);
   useEffect(() => {
+    const older = (olderRef.current ??=
+      !!initial && (savedSinceLoad.get(initial.editId) ?? initial.version) !== initial.version);
     const asked = requestInAddress();
     if (asked === undefined && !older) return;
     const wrong = drawnWithout ? asked !== editId : older;
@@ -901,7 +924,7 @@ export function CreateCustomerForm({
     }
     leavingRef.current = wrong;
     setLeaving(wrong);
-  }, [search, drawnWithout, older, editId, writeCopy]);
+  }, [search, drawnWithout, initial, editId, writeCopy]);
 
   const restoredRef = useRef(false);
   useEffect(() => {
@@ -978,10 +1001,18 @@ export function CreateCustomerForm({
       drop();
       return;
     }
+    // The page shows his last save as the server wrote it down: an e-mail in small letters, the pages
+    // of a paper oldest first. What he added since grew on the form as he had sent it.
+    const saved = carriedForm(copy.lastSent, initial?.version);
+    if (saved) baselineRef.current = saved;
     const age = draftAgeText(copy.savedAt);
-    const copyComparable = comparableCreateForm(copy.form);
     // Whether it holds anything the boxes do not already show.
-    const holds = copyComparable !== baselineRef.current;
+    const holds = comparableCreateForm(copy.form) !== baselineRef.current;
+    // …that Save draft would keep. Not a photo on its way: its box says what becomes of it.
+    const keeps = comparableCreateForm(copy.form, () => false) !== baselineRef.current;
+    /** With the photos that can still come. */
+    const content = comparableCreateForm(copy.form, photoIsComing);
+    const summary = createFormSummary(copy.form, photoIsComing);
     const numericAge = typeof copy.savedAt === 'number' && Number.isFinite(copy.savedAt);
 
     if (deviceDraftExpired(copy.savedAt)) {
@@ -1018,9 +1049,9 @@ export function CreateCustomerForm({
       applyForm(copy.form);
       sentRef.current = copy.sent.filter((x) => x !== version);
       // The send it still has to be told about, with the form as it went: the page of a request in review asks.
-      if (copy.lastSent && sentRef.current.includes(copy.lastSent.id)) lastSentRef.current = copy.lastSent;
-      if (numericAge) stampRef.current = { content: copyComparable, savedAt: copy.savedAt as number };
-      setBanner({ kind: 'saved', savedAt: copy.savedAt, summary: createFormSummary(copy.form) });
+      if (copy.lastSent && (saved || sentRef.current.includes(copy.lastSent.id))) lastSentRef.current = copy.lastSent;
+      if (numericAge) stampRef.current = { content, savedAt: copy.savedAt as number };
+      if (keeps) setBanner({ kind: 'saved', savedAt: copy.savedAt, summary });
       return;
     }
 
@@ -1044,13 +1075,14 @@ export function CreateCustomerForm({
       setEmail(f.email);
     } else {
       applyForm(copy.form);
-      if (holds) setBanner({ kind: 'new', savedAt: copy.savedAt, summary: createFormSummary(copy.form) });
+      if (keeps) setBanner({ kind: 'new', savedAt: copy.savedAt, summary });
     }
     // Which shop is it? Asked before anything in it can be changed or sent —
     // the old text-only copy too: it carries the last shop's name and CR number.
-    if (holds) setMustChoose({ kind: 'new', savedAt: copy.savedAt, summary: createFormSummary(copy.form) });
+    // Not where all it holds is a photo that was not sent: the box says so.
+    if (content !== baselineRef.current) setMustChoose({ kind: 'new', savedAt: copy.savedAt, summary });
     lastSentRef.current = copy.lastSent;
-    if (numericAge) stampRef.current = { content: copyComparable, savedAt: copy.savedAt as number };
+    if (numericAge) stampRef.current = { content, savedAt: copy.savedAt as number };
     const unanswered = copy.unanswered.filter((x) => submissionIdSchema.safeParse(x).success);
     if (unanswered.length === 0) {
       if (textOnly && holds) setInfo(RESTORED_TEXT_ONLY);
@@ -1204,7 +1236,7 @@ export function CreateCustomerForm({
   // of the page does not reload it (lib/leave-guard.ts).
   useLeaveGuard(
     !readOnly && !arrived && !leaving && !going && (dirty || uploading > 0),
-    storageFailed ? LEAVE_FORM_LOST_QUESTION : LEAVE_FORM_QUESTION
+    storageFailed ? LEAVE_FORM_LOST_QUESTION : LEAVE_NEW_CUSTOMER_QUESTION
   );
   useNoPullToRefresh(!readOnly);
 
@@ -1235,6 +1267,14 @@ export function CreateCustomerForm({
   function setBranch(key: number, patch: Partial<BState>) {
     setBranchStates((list) => list.map((b) => (b.key === key ? { ...b, ...patch } : b)));
   }
+  /** For a photo slot of a shop: what is on its way there, also after he has left the form. */
+  const ticketOf = ({ key, tickets }: BState, box: ShopBox) => ({
+    ticket: tickets[box],
+    onTicket: (ticket: string | null) =>
+      setBranchStates((list) =>
+        list.map((b) => (b.key === key ? { ...b, tickets: { ...b.tickets, [box]: ticket } } : b))
+      ),
+  });
 
   /**
    * Finding 4: "Start a blank form" (a never-saved form that came back) and
@@ -1264,6 +1304,8 @@ export function CreateCustomerForm({
       setNotice(null);
     }
     applyForm(form);
+    // The draft as its page shows it, not as he had sent it.
+    if (editId) baselineRef.current = comparableCreateForm(form);
     setErrors({});
     setBanner(null);
     setConfirmingReset(false);
@@ -1288,7 +1330,8 @@ export function CreateCustomerForm({
     }
     unansweredRef.current = [];
     sentRef.current = [];
-    lastSentRef.current = null;
+    // A copy that stays, for a photo on its way, is compared with this by the next page.
+    lastSentRef.current = { id: version, form: sentForm };
     stampRef.current = null;
     baselineRef.current = sentForm;
     versionRef.current = version;
@@ -1310,7 +1353,7 @@ export function CreateCustomerForm({
   async function submit(isDraft: boolean) {
     // Try again repeats a Submit too, past the button disabled while a photo is
     // going up. The line beside the button says why nothing happens.
-    if (!isDraft && uploading > 0) return;
+    if (!isDraft && photoComes) return;
     // A never-saved copy that came back is not sent before he says it is this shop.
     if (choosing) return;
     if (submitLockRef.current) return;
@@ -1381,7 +1424,7 @@ export function CreateCustomerForm({
       })),
     };
     // The form as this send carries it: what a saved draft is compared with afterwards.
-    const sentForm = comparableNow;
+    const sentForm = comparableSent;
 
     idsRef.current ??= new SubmissionIds();
     // The same payload after no answer keeps its id, so a retry is never written twice.
@@ -1812,6 +1855,8 @@ export function CreateCustomerForm({
                     : null
                 }
                 onChange={(p) => !readOnly && setCrPhotoId(p?.attachmentId ?? null)}
+                ticket={crTicket}
+                onTicket={setCrTicket}
                 onBusyChange={onPhotoBusy}
               />
             </div>
@@ -1994,6 +2039,7 @@ export function CreateCustomerForm({
                 readOnly={readOnly}
                 locked={photosLocked}
                 error={errors[`creditDoc.${kind}`]}
+                tickets
                 onBusyChange={onPhotoBusy}
               />
             ))}
@@ -2015,6 +2061,7 @@ export function CreateCustomerForm({
                 readOnly={readOnly}
                 locked={photosLocked}
                 error={errors['guarantee']}
+                tickets
                 onBusyChange={onPhotoBusy}
               />
             )}
@@ -2207,6 +2254,7 @@ export function CreateCustomerForm({
                   onChange={(p) =>
                     !readOnly && setBranch(s.key, { shopPhotoId: p?.attachmentId ?? null })
                   }
+                  {...ticketOf(s, 'SHOP')}
                   onBusyChange={onPhotoBusy}
                 />
                 <PhotoCaptureSlot
@@ -2227,9 +2275,10 @@ export function CreateCustomerForm({
                   onChange={(p) =>
                     !readOnly && setBranch(s.key, { signboardPhotoId: p?.attachmentId ?? null })
                   }
+                  {...ticketOf(s, 'SIGNBOARD')}
                   onBusyChange={onPhotoBusy}
                 />
-                {[0, 1].map((slotIdx) => {
+                {([0, 1] as const).map((slotIdx) => {
                   const existing = s.extraPhotoIds[slotIdx] ?? null;
                   return (
                     <PhotoCaptureSlot
@@ -2261,6 +2310,7 @@ export function CreateCustomerForm({
                           )
                         );
                       }}
+                      {...ticketOf(s, slotIdx)}
                       onBusyChange={onPhotoBusy}
                     />
                   );
@@ -2305,7 +2355,7 @@ export function CreateCustomerForm({
               busy={sending}
               onRetry={() => submit(lastWasDraftRef.current)}
             />
-            {!arrived && uploading > 0 && (
+            {!arrived && photoComes && (
               <p className="mb-2 text-sm font-medium text-slate-600">{PHOTO_UPLOADING_MESSAGE}</p>
             )}
             <div className="flex items-center justify-start gap-3">
@@ -2315,7 +2365,7 @@ export function CreateCustomerForm({
                 onClick={() => submit(false)}
                 className="rounded-md bg-brand-600 px-5 py-2.5 text-base font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-slate-300"
                 title={
-                  uploading > 0
+                  photoComes
                     ? PHOTO_UPLOADING_MESSAGE
                     : missingMandatory.length > 0
                       ? `Missing: ${missingMandatory.join(', ')}`

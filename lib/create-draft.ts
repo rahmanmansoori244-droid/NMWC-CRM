@@ -32,6 +32,8 @@
  *                (Submit, then Save draft): whichever of them landed, it is one.
  * A copy without `branches` is one the old form wrote (version 1, text only).
  *
+ * A photo box can hold a ticket, of a photo that is still on its way (lib/photo-tickets.ts).
+ *
  * Pure, and read by hand: no zod (it runs in the browser and in the Sign out
  * count), no React, no storage.
  */
@@ -39,6 +41,10 @@ import type { DayOfWeek, PaymentTerms } from '@prisma/client';
 import { CREDIT_DOCUMENT_KINDS, MAX_PAGES_PER_DOCUMENT, type CreditDocumentKind } from './credit-documents';
 import { typedNumber } from './digits';
 import { phoneKey } from './enrichment-patch';
+import { photoIn, ticketIn, TICKETED } from './photo-tickets';
+
+/** Which photos on their way count, by their tickets. */
+type Counts = (ticket: string) => boolean;
 
 export type CreateDraftGps = {
   lat: number;
@@ -183,14 +189,25 @@ function asKept(k: (typeof TEXT_KEYS)[number], typed: string): string | number |
  * Every box as the server keeps it (asKept), the extra photos without their empty
  * slots, times as written. Two forms that would be saved as the same request
  * compare equal.
+ *
+ * A photo on its way is a difference too: he has added it. One that does not count leaves its box as a
+ * save sends it, with the photo from before. So does one of a credit document while Cash is chosen:
+ * that box is not on the form then.
  */
-export function comparableCreateForm(f: CreateDraftForm): string {
+export function comparableCreateForm(f: CreateDraftForm, counts: Counts = () => true): string {
+  const box = (b: string | null, shown = true): string | null => {
+    const ticket = ticketIn(b);
+    return ticket && shown && counts(ticket) ? b : photoIn(b);
+  };
+  const boxes = (list: readonly (string | null)[] = [], shown = true) =>
+    list.map((b) => box(b, shown)).filter((b) => b !== null);
+  const credit = f.paymentTerms === 'CREDIT';
   return JSON.stringify([
     f.paymentTerms,
     TEXT_KEYS.map((k) => asKept(k, f[k])),
-    f.crPhotoId,
-    f.guaranteeIds,
-    CREDIT_DOCUMENT_KINDS.map((k) => f.creditDocs[k] ?? []),
+    box(f.crPhotoId),
+    boxes(f.guaranteeIds, credit),
+    CREDIT_DOCUMENT_KINDS.map((k) => boxes(f.creditDocs[k], credit)),
     f.branches.map((b) => [
       b.branchName.trim(),
       b.address.trim(),
@@ -211,27 +228,31 @@ export function comparableCreateForm(f: CreateDraftForm): string {
       b.coolers,
       b.stands,
       b.bottles,
-      b.shopPhotoId,
-      b.signboardPhotoId,
-      b.extraPhotoIds.filter((id): id is string => id !== null),
+      box(b.shopPhotoId),
+      box(b.signboardPhotoId),
+      boxes(b.extraPhotoIds),
     ]),
   ]);
 }
 
 /** What a copy carries, for the line that names it: the shop's name and how much is in it. */
-export function createFormSummary(f: CreateDraftForm): {
+export function createFormSummary(f: CreateDraftForm, counts: Counts = () => false): {
   name: string;
   shops: number;
   gpsPoints: number;
   photos: number;
 } {
-  let photos = (f.crPhotoId ? 1 : 0) + f.guaranteeIds.length;
-  for (const k of CREDIT_DOCUMENT_KINDS) photos += (f.creditDocs[k] ?? []).length;
+  const taken = (boxes: readonly (string | null)[] = []) =>
+    boxes.filter((b) => {
+      const ticket = ticketIn(b);
+      return photoIn(b) || (ticket && counts(ticket));
+    }).length;
+  let photos = taken([f.crPhotoId, ...f.guaranteeIds]);
+  for (const k of CREDIT_DOCUMENT_KINDS) photos += taken(f.creditDocs[k]);
   let gpsPoints = 0;
   for (const b of f.branches) {
     if (b.gps) gpsPoints += 1;
-    photos += (b.shopPhotoId ? 1 : 0) + (b.signboardPhotoId ? 1 : 0);
-    photos += b.extraPhotoIds.filter((id) => id !== null).length;
+    photos += taken([b.shopPhotoId, b.signboardPhotoId, ...b.extraPhotoIds]);
   }
   return { name: f.legalName.trim(), shops: f.branches.length, gpsPoints, photos };
 }
@@ -263,16 +284,17 @@ export type LastSent = { id: string; form: string; also?: string[] };
 
 const text = (v: unknown): string | null => (typeof v === 'string' ? v.slice(0, MAX_TEXT) : null);
 const idOrNull = (v: unknown): string | null => (typeof v === 'string' && ID.test(v) ? v : null);
+const boxOrNull = (v: unknown): string | null => (typeof v === 'string' && TICKETED.test(v) ? v : idOrNull(v));
 const count = (v: unknown): number =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(Math.floor(v), 1_000_000) : 0;
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** A list of ids: each a well-formed id, none twice, no more than `max`. */
-function idList(v: unknown, max: number): string[] {
+/** A list of ids: each a well-formed id (or what `read` takes), none twice, no more than `max`. */
+function idList(v: unknown, max: number, read = idOrNull): string[] {
   if (!Array.isArray(v)) return [];
   const out: string[] = [];
   for (const x of v) {
-    const id = idOrNull(x);
+    const id = read(x);
     if (id && !out.includes(id)) out.push(id);
     if (out.length >= max) break;
   }
@@ -306,7 +328,7 @@ function branchOf(v: unknown): CreateDraftBranch | null {
   if (!v || typeof v !== 'object') return null;
   const b = v as Record<string, unknown>;
   const blank = emptyCreateBranch();
-  const extras = Array.isArray(b.extraPhotoIds) ? b.extraPhotoIds.slice(0, MAX_EXTRA_PHOTOS).map(idOrNull) : [];
+  const extras = Array.isArray(b.extraPhotoIds) ? b.extraPhotoIds.slice(0, MAX_EXTRA_PHOTOS).map(boxOrNull) : [];
   return {
     branchName: text(b.branchName) ?? blank.branchName,
     address: text(b.address) ?? '',
@@ -318,8 +340,8 @@ function branchOf(v: unknown): CreateDraftBranch | null {
     coolers: count(b.coolers),
     stands: count(b.stands),
     bottles: count(b.bottles),
-    shopPhotoId: idOrNull(b.shopPhotoId),
-    signboardPhotoId: idOrNull(b.signboardPhotoId),
+    shopPhotoId: boxOrNull(b.shopPhotoId),
+    signboardPhotoId: boxOrNull(b.signboardPhotoId),
     extraPhotoIds: extras,
   };
 }
@@ -350,10 +372,10 @@ export function parseCreateCopy(raw: string | null | undefined): CreateCopy | nu
 
   const version: 1 | 2 = Array.isArray(d.branches) ? 2 : 1;
   if (version === 2) {
-    form.crPhotoId = idOrNull(d.crPhotoId);
-    form.guaranteeIds = idList(d.guaranteeIds, MAX_GUARANTEES);
+    form.crPhotoId = boxOrNull(d.crPhotoId);
+    form.guaranteeIds = idList(d.guaranteeIds, MAX_GUARANTEES, boxOrNull);
     const docs = d.creditDocs && typeof d.creditDocs === 'object' ? (d.creditDocs as Record<string, unknown>) : {};
-    for (const k of CREDIT_DOCUMENT_KINDS) form.creditDocs[k] = idList(docs[k], MAX_PAGES_PER_DOCUMENT);
+    for (const k of CREDIT_DOCUMENT_KINDS) form.creditDocs[k] = idList(docs[k], MAX_PAGES_PER_DOCUMENT, boxOrNull);
     const branches = (d.branches as unknown[])
       .slice(0, MAX_DRAFT_BRANCHES)
       .map(branchOf)
@@ -425,7 +447,7 @@ export function serializeCreateCopy(copy: {
  *   - laid over a saved draft, or the signed-application pages: always — the
  *     forms write those only while they differ from what is saved.
  */
-export function createCopyHoldsWork(slot: string, raw: string | null): boolean {
+export function createCopyHoldsWork(slot: string, raw: string | null, counts?: Counts): boolean {
   if (slot.startsWith('papers:')) {
     const copy = parsePaperPagesCopy(raw);
     return !copy || copy.papers.some((p) => p.ids.length > 0);
@@ -435,7 +457,7 @@ export function createCopyHoldsWork(slot: string, raw: string | null): boolean {
   if (!copy) return true;
   if (copy.unanswered.length > 0) return true;
   if (copy.version === 1) return typedAnything(copy.form);
-  return comparableCreateForm(copy.form) !== comparableCreateForm(emptyCreateForm());
+  return comparableCreateForm(copy.form, counts) !== comparableCreateForm(emptyCreateForm());
 }
 
 /* ── The signed-application pages (SignedFormUpload) ─────────────────────── */

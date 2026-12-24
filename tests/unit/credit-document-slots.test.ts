@@ -7,7 +7,8 @@
  * mid-upload). The slots themselves: create-form-photo-slots.test.tsx.
  */
 import { describe, it, expect } from 'vitest';
-import { addPage, documentPages, replacePage } from '@/app/(app)/customers/new/CreditDocumentSlots';
+import { addPage, documentPages, pageBoxes, replacePage } from '@/app/(app)/customers/new/CreditDocumentSlots';
+import { boxOf } from '@/lib/photo-tickets';
 
 describe('the pages of one document', () => {
   it('start as the request holds them, a copy, with the first empty slot', () => {
@@ -33,5 +34,17 @@ describe('the pages of one document', () => {
     // A retake that comes back as a page already on the list (finalize dedupes a
     // picture taken again) is not listed twice.
     expect(replacePage(pages, 'b', 'c')).toEqual({ ids: ['a', 'c'], emptySlot: 3 });
+  });
+
+  it('keeps the tickets of the pages on their way, each with its page or for the empty slot, whatever another page does', () => {
+    const [again, next] = ['0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', '1b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d'];
+    const boxes = [boxOf('a', again)!, 'b', boxOf(null, next)!];
+    const pages = documentPages(boxes);
+    expect(pages).toEqual({ ids: ['a', 'b'], emptySlot: 0, tickets: { a: again, '': next } });
+    expect(pageBoxes(pages)).toEqual(boxes);
+    expect(pageBoxes(replacePage(pages, 'b', 'x'))).toEqual([boxes[0], 'x', boxes[2]]);
+    expect(pageBoxes(replacePage(pages, 'b', null))).toEqual([boxes[0], boxes[2]]);
+    // The new page is in, and its ticket ended with it. The first one is still on its way.
+    expect(pageBoxes(addPage({ ...pages, tickets: { ...pages.tickets, '': null } }, 'c'))).toEqual([boxes[0], 'b', 'c']);
   });
 });

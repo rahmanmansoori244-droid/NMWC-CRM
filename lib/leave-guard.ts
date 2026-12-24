@@ -16,13 +16,17 @@
  * the form's own `history.replaceState` to its saved address and the rule that
  * Back never returns to a sent form (lib/navigate.ts). Back loses nothing but a
  * photo still uploading — the forms write their copy when the page is hidden or
- * goes.
+ * goes — and of a new customer not even that one (lib/photo-tickets.ts).
  */
 import { useEffect, useRef } from 'react';
 import { onSignOut } from './device-drafts';
 
 export const LEAVE_FORM_QUESTION =
   'Leave this form? What you entered is kept on this phone and comes back when you open it again. A photo that is still uploading will be lost.';
+
+/** On the form of a new customer: such a photo goes on, and into its box (lib/photo-tickets.ts). */
+export const LEAVE_NEW_CUSTOMER_QUESTION =
+  'Leave this form? What you entered is kept on this phone and comes back when you open it again. A photo that is still uploading goes on, as long as the app stays open.';
 
 /** When the phone could not keep the copy (storage full or blocked): leaving loses it. */
 export const LEAVE_FORM_LOST_QUESTION = 'Leave this form? What you entered will be lost.';
@@ -97,7 +101,9 @@ if (typeof window !== 'undefined') {
     left = left && stood && isHere(stood) ? null : { ...here(), by: 'back' };
   };
   document.addEventListener('click', tap, true);
-  // In the capture phase: a page that Next has in memory is drawn by its own listener.
+  // Before the router's own listener, which draws a page that it has in memory, where the browser lets
+  // a capturing one go first (WebKit). In Chrome they run in the order they were added, and `left` can
+  // then hold the page that he has come to. That is no harm: he has tapped no button on it either.
   window.addEventListener('popstate', back, true);
 }
 

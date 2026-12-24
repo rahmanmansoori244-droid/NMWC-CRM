@@ -27,7 +27,7 @@ export {
   UNCONFIRMED_MESSAGE,
 } from '../../../../lib/submission';
 export { CR_DOCUMENT_LOCKED_MESSAGE } from '../../../../lib/permissions';
-export { LEAVE_FORM_QUESTION } from '../../../../lib/leave-guard';
+export { LEAVE_NEW_CUSTOMER_QUESTION } from '../../../../lib/leave-guard';
 
 // PhotoCaptureSlot's words, defined once for every spec (photo-slot-words.ts).
 export {

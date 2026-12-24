@@ -110,7 +110,7 @@ import {
   signedFormDraftKey,
 } from '@/lib/device-drafts';
 import { whenClear } from '@/lib/going-up';
-import { LEAVE_FORM_LOST_QUESTION, LEAVE_FORM_QUESTION, NO_PULL_REFRESH_CLASS } from '@/lib/leave-guard';
+import { LEAVE_FORM_LOST_QUESTION, LEAVE_NEW_CUSTOMER_QUESTION, NO_PULL_REFRESH_CLASS } from '@/lib/leave-guard';
 import { OFFLINE_MESSAGE, PHOTO_UPLOADING_MESSAGE, UNCONFIRMED_MESSAGE } from '@/lib/submission';
 import { setPageLoad } from '@/lib/page-load';
 import { forgetLateArrival, lateArrival, onLateArrival, savedSinceLoad } from '@/lib/saved-since-load';
@@ -2875,6 +2875,24 @@ describe('an answer that comes after he has left the form', () => {
       return { release, again, id: sent[0]!.body.submissionId as string };
     };
 
+    // The form took itself for up to date. What he added was kept under the version before, and removed
+    // the next time, because "this draft was saved again since (from another phone or tab)".
+    it('that save is answered while the form is being drawn: the page is older all the same, and is loaded again', async () => {
+      window.history.replaceState(null, '', D7_PAGE);
+      const TheAnswer = () => {
+        savedSinceLoad.set('d7', 'the-save-before');
+        return null;
+      };
+      render(
+        <>
+          <CreateCustomerForm channels={channels} initial={draftOnFile()} sessionUserId="u1" />
+          <TheAnswer />
+        </>
+      );
+      expect(nav.hardReplace.mock.calls).toEqual([[D7_PAGE, 'shut']]);
+      expect(box('Notes')).toBeDisabled();
+    });
+
     // The server keeps what reaches it last. The older save came in over the newer one, which had
     // left the phone by then.
     it.each([
@@ -3053,7 +3071,7 @@ describe('4(d): leaving with unsent work asks first', () => {
     type('Legal name *', 'Blue Sea Cafe');
     tapToday();
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm).toHaveBeenCalledWith(LEAVE_FORM_QUESTION);
+    expect(confirm).toHaveBeenCalledWith(LEAVE_NEW_CUSTOMER_QUESTION);
     expect(unloadIsHeld()).toBe(true);
   });
 
