@@ -15,7 +15,7 @@
  * Leaving the page and coming back, another day, another sign-in: qareen-chat-return.test.tsx.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, createEvent, fireEvent, screen } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import type { ChatPage, Turn } from '@/lib/qareen/schema';
 
@@ -69,6 +69,8 @@ import {
   write,
 } from '../support/qareen-chat';
 import { phoneSays } from '../support/qareen-day';
+import { ChatLog } from '@/components/qareen/ChatLog';
+import { chat as next, startChat } from '@/lib/qareen/chat-state';
 
 beforeEach(openTab);
 afterEach(closeTab);
@@ -1219,6 +1221,13 @@ describe('a button that goes away after its tap does not take the focus with it'
 });
 
 describe('where he is in the page', () => {
+  const YESTERDAY = '2031-03-03';
+  /** The headings in each block of the chat, block by block; a block must begin with its own. */
+  const headingsOfBlocks = () =>
+    [...screen.getByRole('log').children].map((block) => {
+      expect(block.firstElementChild?.tagName).toBe('H2');
+      return [...block.querySelectorAll('h2')].map((h) => h.textContent);
+    });
   /** The page is 100 px high for each bubble. */
   beforeEach(() => {
     vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(
@@ -1242,6 +1251,83 @@ describe('where he is in the page', () => {
     vi.mocked(window.scrollTo).mockClear();
     await polling.give(answered(polled(turn(2, { question: WORDS }))));
     expect(toEnd()).toEqual([400]);
+  });
+
+  it('a browser that gives a promise back for a scroll (Chrome, 2026) does not end the page', async () => {
+    vi.mocked(window.scrollTo).mockImplementation(() => Promise.resolve() as unknown as void);
+    on.ask = () => started();
+    on.poll = () => answered(polled(turn(2, { question: WORDS })));
+    on.page = noSignal;
+    const page = show(drawn([turn(1)]));
+    write(WORDS);
+    await tap('Send');
+    expect(chat()).toContain('Qareen: Answer 2');
+    // React calls what an effect gave back when the page goes.
+    expect(() => page.unmount()).not.toThrow();
+  });
+
+  it('each day is a block of its own, its heading first: no two headings stand in one place', () => {
+    const [MARCH_1, MARCH_2] = ['2031-03-01', '2031-03-02'];
+    show(
+      drawn([
+        turn(1, { day: MARCH_1 }),
+        turn(2, { day: MARCH_1 }),
+        turn(1, { day: MARCH_2 }),
+        turn(1),
+      ])
+    );
+    expect(headingsOfBlocks()).toEqual([['Sat 1 Mar'], ['Sun 2 Mar'], ['Today']]);
+  });
+
+  it.each([
+    ['of today, after others of today', turn(1)],
+    ['the first of today', turn(2, { day: YESTERDAY })],
+  ])('his question on its way stands in the block of its day: %s', async (_which, last) => {
+    on.ask = held().answer;
+    show(drawn([turn(1, { day: YESTERDAY }), last]));
+    write(WORDS);
+    await tap('Send');
+    expect(headingsOfBlocks()).toEqual([['Yesterday'], ['Today']]);
+    const block = screen.getByRole('log').lastElementChild;
+    expect(block?.textContent).toContain(`You: ${WORDS}`);
+    expect(block?.textContent).toContain(WRITING);
+  });
+
+  it('the day turns while the first question of all is on its way: it stands alone, under no heading', () => {
+    const sent = next(startChat(drawn([]), 0), { type: 'tap', question: WORDS });
+    const s = next(sent, { type: 'again', turned: true });
+    expect(s).toMatchObject({ today: '', turns: [], phase: { at: 'sending' } });
+    const nothing = () => {};
+    render(
+      <ChatLog
+        lang="en"
+        s={s}
+        waits={null}
+        live
+        quiet={false}
+        logRef={{ current: null }}
+        onEarlier={nothing}
+        onCheck={nothing}
+        onAgain={nothing}
+      />
+    );
+    expect(chat()).toEqual([`You: ${WORDS}`, WRITING]);
+  });
+
+  it('a day that comes a second time is a block of its own too, and older messages leave no copy of it', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const MARCH_2 = '2031-03-02';
+    on.earlier = () => answered(chatPage([turn(9, { day: MARCH_2 })]));
+    // Words of yesterday that were sent again today: the engine names the day it first had them.
+    show(
+      drawn([turn(1, { day: YESTERDAY }), turn(1), turn(2, { day: YESTERDAY })], {
+        nextBefore: `${MARCH_2}.10`,
+      })
+    );
+    expect(headingsOfBlocks()).toEqual([['Yesterday'], ['Today'], ['Yesterday']]);
+    await tap('Show earlier messages');
+    expect(headingsOfBlocks()).toEqual([['Sun 2 Mar'], ['Yesterday'], ['Today'], ['Yesterday']]);
+    expect(said).not.toHaveBeenCalled();
   });
 
   it('older messages come on top, from the place the engine named, and what he is reading does not move', async () => {

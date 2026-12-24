@@ -224,7 +224,10 @@ export async function send(text: string): Promise<void> {
 
 /** The chat from top to bottom, one line for each heading, bubble and line between them. */
 export const chat = (): string[] =>
-  [...screen.getByRole('log').children].map((el) => el.textContent!.trim());
+  [...screen.getByRole('log').children]
+    // Each day is a block of its own, its heading first.
+    .flatMap((el) => (el.firstElementChild?.tagName === 'H2' ? [...el.children] : [el]))
+    .map((el) => el.textContent!.trim());
 /** The bubbles themselves, his and Qareen's, in order. */
 export const bubbles = (): HTMLElement[] =>
   [...screen.getByRole('log').querySelectorAll<HTMLElement>('div > span.sr-only')].map(

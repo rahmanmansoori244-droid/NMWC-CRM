@@ -84,7 +84,8 @@ const wait = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
   });
 const turnOf = (body: PollAnswer): PolledTurn | null => ('turn' in body ? body : null);
-const toBottom = () => window.scrollTo?.({ top: document.documentElement.scrollHeight });
+/** `void`: a new Chrome gives a promise back, and React takes what an effect returns for its clean-up. */
+const toBottom = () => void window.scrollTo?.({ top: document.documentElement.scrollHeight });
 /** To the sign-in, or to the chat of whoever is signed in now. */
 const loadAnew = () => hardReplace('/qareen/chat', 'shut');
 /** What he still has to be told of a question once its reply is there. Any answer spends its id. */

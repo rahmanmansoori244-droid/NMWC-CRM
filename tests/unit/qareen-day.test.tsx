@@ -430,6 +430,17 @@ describe('what the engine sends is printed, never obeyed', () => {
     expect(named.filter((v) => /futureCard|constructor/.test(v))).toEqual([]);
   });
 
+  it.each([
+    ['failedOrders', 'lucide-package-x', ['bg-amber-100', 'text-amber-700']],
+    ['newShops', 'lucide-sprout', ['bg-emerald-100', 'text-emerald-700']],
+  ])('the card "%s" has its own picture, on the card and on its chip', async (id, picture, look) => {
+    const main = await open(his({ sections: [{ ...partOf('standing'), id }] }));
+    const tile = cardAt(main, 0).querySelector('span[aria-hidden]');
+    expect(pictureIn(tile)).toBe(picture);
+    expect(lacks(tile, ...look)).toEqual([]);
+    expect(pictureIn(main.querySelector('a[href="#q-s0"]'))).toBe(picture);
+  });
+
   it.each(LANGS)(
     'markup in a name, a line or a note is printed as it was sent, and loads nothing (%s)',
     async (lang) => {

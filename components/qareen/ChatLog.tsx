@@ -114,6 +114,26 @@ function DayHeading({ children }: { children: string }) {
   );
 }
 
+type Day = { key: string; day: string; turns: Turn[] };
+/**
+ * The turns in the order they came, a day at a time. Each day is a block of its own: its heading
+ * goes away with it, so that no two headings ever stand in one place.
+ *
+ * A day can come a second time: words that were taken yesterday, and whose answer comes today. The
+ * key tells the two apart, and stays when older days come on top.
+ */
+function byDay(turns: readonly Turn[]): Day[] {
+  const days: Day[] = [];
+  for (const turn of turns) {
+    const { day } = turn;
+    const last = days.at(-1);
+    if (last?.day === day) last.turns.push(turn);
+    else
+      days.push({ key: `${day}.${days.filter((d) => d.day === day).length}`, day, turns: [turn] });
+  }
+  return days;
+}
+
 function Writing({ lang }: { lang: QareenLang }) {
   return (
     <Qareens lang={lang}>
@@ -191,6 +211,13 @@ export function ChatLog({
   onAgain: () => void;
 }) {
   const mine = onItsWay(s);
+  const sending = mine !== null && (
+    <>
+      <His lang={lang} text={mine} dir="auto" />
+      <Writing lang={lang} />
+    </>
+  );
+  const days = byDay(s.turns);
   const firstOfToday = s.today !== '' && s.turns.at(-1)?.day !== s.today;
   const closed = closedLine(s);
   // One line at a time, and without a box none that speaks of the words in it. They are kept.
@@ -238,45 +265,48 @@ export function ChatLog({
             <p>{t(lang, 'chat.empty')}</p>
           </div>
         )}
-        {s.turns.map((turn, i) => {
-          const before = s.turns[i - 1];
-          const newDay = before?.day !== turn.day;
-          // Once over a run of them, not over each.
-          const corrected = turn.beforeCorrection && (newDay || !before?.beforeCorrection);
-          return (
-            <Fragment key={`${turn.day}.${turn.turn}`}>
-              {newDay && <DayHeading>{dayHeading(lang, turn.day, s.today)}</DayHeading>}
-              {corrected && (
-                <p className="mt-3 text-center text-xs text-slate-600">
-                  {t(lang, 'chat.beforeCorrection')}
-                </p>
-              )}
-              <His lang={lang} text={turn.question} dir={turn.questionDir} />
-              {turn.state !== 'pending' && <Answer lang={lang} turn={turn} />}
-              {turn.state === 'pending' && !isStalled(turn) && <Writing lang={lang} />}
-              {turn.state === 'pending' && isStalled(turn) && (
-                <div className="mt-2">
-                  <button
-                    type="button"
-                    disabled={!live || stalled?.checking}
-                    aria-busy={stalled?.checking}
-                    onClick={onCheck}
-                    className={plain}
-                  >
-                    {t(lang, 'chat.checkAgain')}
-                  </button>
-                </div>
-              )}
-            </Fragment>
-          );
-        })}
-        {mine !== null && (
-          <>
-            {firstOfToday && <DayHeading>{t(lang, 'chat.today')}</DayHeading>}
-            <His lang={lang} text={mine} dir="auto" />
-            <Writing lang={lang} />
-          </>
+        {days.map(({ key, day, turns }, d) => (
+          <div key={key}>
+            <DayHeading>{dayHeading(lang, day, s.today)}</DayHeading>
+            {turns.map((turn, i) => {
+              // Once over a run of them, not over each.
+              const corrected = turn.beforeCorrection && !turns[i - 1]?.beforeCorrection;
+              return (
+                <Fragment key={turn.turn}>
+                  {corrected && (
+                    <p className="mt-3 text-center text-xs text-slate-600">
+                      {t(lang, 'chat.beforeCorrection')}
+                    </p>
+                  )}
+                  <His lang={lang} text={turn.question} dir={turn.questionDir} />
+                  {turn.state !== 'pending' && <Answer lang={lang} turn={turn} />}
+                  {turn.state === 'pending' && !isStalled(turn) && <Writing lang={lang} />}
+                  {turn.state === 'pending' && isStalled(turn) && (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        disabled={!live || stalled?.checking}
+                        aria-busy={stalled?.checking}
+                        onClick={onCheck}
+                        className={plain}
+                      >
+                        {t(lang, 'chat.checkAgain')}
+                      </button>
+                    </div>
+                  )}
+                </Fragment>
+              );
+            })}
+            {d === days.length - 1 && !firstOfToday && sending}
+          </div>
+        ))}
+        {firstOfToday && sending && (
+          <div>
+            <DayHeading>{t(lang, 'chat.today')}</DayHeading>
+            {sending}
+          </div>
         )}
+        {!firstOfToday && days.length === 0 && sending}
       </div>
       {closed && (
         <p role="status" className={LINE}>
