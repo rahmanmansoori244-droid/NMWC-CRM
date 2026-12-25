@@ -890,7 +890,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     const { page, asked } = await phone(browser, user, { clock: TEN });
     await page.goto('/qareen/chat');
     await expect(words(page, "You can ask again once today's page is ready.")).toBeVisible();
-    await expect(words(page, 'Your chats of the last 30 days are kept here.')).toBeVisible();
+    await expect(words(page, 'Your chats of the last 30 days are shown here.')).toBeVisible();
     await expect(box(page)).toHaveCount(0);
 
     asked.length = 0;

@@ -51,7 +51,7 @@ const EN = {
   'chat.title': 'Ask Qareen',
   'chat.privacy':
     "Qareen is the company's AI helper. Everything you write here is saved and the BI team can read it. It can be wrong — the cards on your page are the correct figures.",
-  'chat.history': 'Your chats of the last 30 days are kept here.',
+  'chat.history': 'Your chats of the last 30 days are shown here.',
   'chat.dataTo': 'Your figures run to {date}.',
   'chat.earlier': 'Show earlier messages',
   'chat.empty':
@@ -124,7 +124,7 @@ const AR: Record<StringKey, string> = {
   'state.dayOff.title': 'لا توجد صفحة اليوم',
   'state.dayOff.body': 'يُجهّز قرين صفحة لأيام العمل فقط.',
   'state.dayOff.next': 'صفحتك القادمة ليوم {date}.',
-  'state.switchedOff.title': 'قرين متوقف لك حاليًا',
+  'state.switchedOff.title': 'أُوقف قرين عن حسابك حاليًا',
   'state.switchedOff.body': 'اسأل مديرك إن كنت ترى أن في ذلك خطأ.',
   'state.unreachable.title': 'تعذّر الوصول إلى قرين الآن',
   'state.unreachable.body': 'باقي عملك في النظام لا يتأثر. حاول مرة أخرى بعد دقائق.',
@@ -132,8 +132,8 @@ const AR: Record<StringKey, string> = {
   'chat.back': 'العودة إلى يومي',
   'chat.title': 'اسأل قرين',
   'chat.privacy':
-    'قرين مساعد ذكي تابع للشركة. كل ما تكتبه هنا يُحفظ ويستطيع فريق BI قراءته. قد يخطئ — الأرقام الصحيحة هي التي في صفحتك.',
-  'chat.history': 'تُحفظ هنا محادثاتك خلال آخر 30 يومًا.',
+    'قرين مساعد يعمل بالذكاء الاصطناعي تابع للشركة. كل ما تكتبه هنا يُحفظ ويستطيع فريق BI قراءته. وقد يخطئ قرين — الأرقام الصحيحة هي التي في صفحتك.',
+  'chat.history': 'تظهر هنا محادثاتك خلال آخر 30 يومًا.',
   'chat.dataTo': 'أرقامك حتى {date}.',
   'chat.earlier': 'عرض الرسائل السابقة',
   'chat.empty':
@@ -167,10 +167,10 @@ const AR: Record<StringKey, string> = {
   'notice.noSignal': 'لا توجد إشارة. حاول مرة أخرى حين تتوفر الإشارة.',
   'notice.lastNotSent': 'لم يُرسل سؤالك الأخير.',
   'nearby.notice':
-    'يستخدم قرين موقعك ليجد المحلات القريبة منك. تُحفظ مواقعك لمدة 90 يوماً ويمكن لفريق BI الاطلاع عليها.',
+    'يستخدم قرين موقعك ليجد المحلات القريبة منك. تُحفظ مواقعك لهذا اليوم لمدة 90 يوماً ويمكن لفريق BI الاطلاع عليها.',
   'nearby.allow': 'استخدم موقعي',
   'nearby.openMaps': 'افتح في الخرائط',
-  'nearby.denied': 'الموقع مغلق — نعرض المحلات المقترحة لخطك.',
+  'nearby.denied': 'تحديد الموقع متوقف في هاتفك — نعرض المحلات المقترحة لخطك.',
   'nearby.notFound': 'تعذّر العثور على موقعك. هذه هي المحلات المقترحة لخطك.',
   'nearby.refresh': 'تحديث',
 };
