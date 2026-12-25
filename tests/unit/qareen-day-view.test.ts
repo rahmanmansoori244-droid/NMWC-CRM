@@ -224,8 +224,9 @@ describe('does the page on the screen wait for a better one? (asked again a minu
   it.each([
     ['his day, on complete data', ready('ok'), false],
     ['his day without a line on the data', ready(null), false],
-    ['his day, made before the sales had arrived: it is made anew once they do', ready('behind'), true],
-    ['his day on old data', ready('stale'), true],
+    ['his day, made before the sales had arrived: it is made anew once they do', ready('stale'), true],
+    ['his day, and nobody knows how fresh it is', ready('unknown'), true],
+    ['van sales a day late, as on most mornings', ready('behind'), false],
     ['"not ready yet"', { state: 'answered', body: { status: 'not_ready' } } as unknown as QareenResult<DayAnswer>, true],
     ['the engine cannot be reached', { state: 'unreachable' } as unknown as QareenResult<DayAnswer>, true],
   ])('%s', (_, answer, waits) => {

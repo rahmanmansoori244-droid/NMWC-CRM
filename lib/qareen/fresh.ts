@@ -6,7 +6,7 @@
  */
 import type { Reply } from './browser';
 
-/** A page that waits ("not ready yet", or data that was not complete) is read again at a return, this often. */
+/** A page that waits ("not ready yet", or made before the sales came) is read again at a return, this often. */
 const WAITING_EVERY_MS = 60_000;
 /** So long out of sight, and the server is asked even if the phone says that it is the same day. */
 const LONG_AWAY_MS = 4 * 60 * 60 * 1000;
@@ -42,7 +42,7 @@ export function look(page: {
    */
   good: boolean;
   /**
-   * Not a day, but a screen that says why there is none, or a day made on incomplete data
+   * Not a day, but a screen that says why there is none, or a day made too early
    * (./day-view.ts waitsForMore): a kept one is always read again.
    */
   waiting: boolean;
