@@ -6,14 +6,16 @@
 import type { Block, Chip, DayAnswer, Item, QareenResult, Section } from './schema';
 
 /**
- * Does the page on the screen wait for a better one? There is no day yet; or its data was not
- * complete when it was made: the engine makes such a page anew once the sales arrive, so it is
- * asked for again at a return, not only after hours (go-live rehearsal, 2026-12-26).
+ * Does the page on the screen wait for a better one? There is no day yet; or it was made before
+ * the sales of his last day had come ('stale'): the engine makes such a page anew once they arrive,
+ * so it is asked for again at a return, not only after hours (go-live rehearsal, 2026-12-26).
+ * 'behind' (van sales a day late) is an ordinary morning, and no better page comes that day.
  */
 export const waitsForMore = (answer: QareenResult<DayAnswer>): boolean =>
   answer.state !== 'answered' ||
   answer.body.status !== 'ready' ||
-  (answer.body.banner !== null && answer.body.banner.tone !== 'ok');
+  answer.body.banner?.tone === 'stale' ||
+  answer.body.banner?.tone === 'unknown';
 
 type Figure = Extract<Block, { t: 'figure' }>;
 export type HeroCard = {
