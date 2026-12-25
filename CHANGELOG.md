@@ -563,6 +563,14 @@ Three adversarial reviews of the items above found these; each is fixed with a t
 - **Whoever runs those stories** takes a current Chromium (`E2E_CHROMIUM`, or a newly installed headless shell): an older one does not show such a fault, and GitHub does not run them.
 - **Not done:** a real phone.
 
+### Qareen after a full check: three small corrections (2026-12-26; branch `claude/qareen-full-check`)
+- **A branch code is one piece in Arabic.** A customer's number whose branch holds a space or a dot was cut in two, and an Arabic page drew the halves the wrong way round. A colleague's name that ends a sentence and the shop that begins the next were drawn as one name (`lib/qareen/bidi.ts`).
+- **A page made on incomplete data is asked for again after a minute**, not after four hours: the engine makes such a page anew as soon as the sales arrive, and an open phone kept the old one with "Data not complete" (`waitsForMore` in `lib/qareen/day-view.ts`). Only while the banner says that the data is not complete or not known; van sales that come a day late are an ordinary morning, and no better page follows that day.
+- **Five sentences say what is meant** (`lib/qareen/i18n.ts`): the chats of the last 30 days are *shown* here (they are kept longer, as the notice says); in Arabic: "location is off" read "the place is closed"; the helper is named as an AI helper; the location notice says "for this day"; "switched off for your account". The owner has not read the new words yet.
+- **Not changed:** what is sent, what is stored, the settings. No migration, no new package.
+- **Tests:** `qareen-bidi`, `qareen-day-view`, `qareen-i18n` and the browser story that quotes the sentence.
+- **Not done:** a native reader for the Arabic; a real phone.
+
 ### The nightly photo clean-up really deletes the files (owner decision 2026-12-19; F02, deleting half; branch `claude/photo-cleanup`)
 - **What changed:** 30 days after a photo was replaced or removed, the nightly job (`/api/cron/photo-gc`) now deletes its file from the bucket and its row, for good. Until now it put a tag on the file and left the deleting to a bucket rule; Cloudflare R2 does not implement object tagging, so every call failed and no file was ever deleted. **There is no way back for a file deleted this way.** Every photo removed more than 30 days ago whose row is still there is due at once: the first nights end with `behind: true` until those are done.
 - **What it cannot find:** from 10 May to 14 September 2026 the old job dropped a photo's row even when the call had failed. The files of those photos (removed before about 15 August 2026), if there are any, have no row, so neither this job nor the clean start deletes them. They are on the owner's list (04-PENDING-WORK A2).
