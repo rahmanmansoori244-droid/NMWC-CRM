@@ -563,12 +563,13 @@ Three adversarial reviews of the items above found these; each is fixed with a t
 - **Whoever runs those stories** takes a current Chromium (`E2E_CHROMIUM`, or a newly installed headless shell): an older one does not show such a fault, and GitHub does not run them.
 - **Not done:** a real phone.
 
-### Qareen after a full check: three small corrections (2026-12-26; branch `claude/qareen-full-check`)
+### Qareen after a full check: four small corrections (2026-12-26; branch `claude/qareen-full-check`)
 - **A branch code is one piece in Arabic.** A customer's number whose branch holds a space or a dot was cut in two, and an Arabic page drew the halves the wrong way round. A colleague's name that ends a sentence and the shop that begins the next were drawn as one name (`lib/qareen/bidi.ts`).
 - **A page made on incomplete data is asked for again after a minute**, not after four hours: the engine makes such a page anew as soon as the sales arrive, and an open phone kept the old one with "Data not complete" (`waitsForMore` in `lib/qareen/day-view.ts`). Only while the banner says that the data is not complete or not known; van sales that come a day late are an ordinary morning, and no better page follows that day.
 - **Five sentences say what is meant** (`lib/qareen/i18n.ts`): the chats of the last 30 days are *shown* here (they are kept longer, as the notice says); in Arabic: "location is off" read "the place is closed"; the helper is named as an AI helper; the location notice says "for this day"; "switched off for your account". The owner has not read the new words yet.
+- **Too many questions at the same moment is said as what it is** (`notice.others`): the engine answers eight at once, lets a ninth wait for five seconds, and says with `soon` that nothing is wrong. Before, he read that the chat is resting, as in an outage. An engine that does not send `soon` is read as before.
 - **Not changed:** what is sent, what is stored, the settings. No migration, no new package.
-- **Tests:** `qareen-bidi`, `qareen-day-view`, `qareen-i18n` and the browser story that quotes the sentence.
+- **Tests:** `qareen-bidi`, `qareen-day-view`, `qareen-i18n`, `qareen-chat-state`, `qareen-client` and the browser story that quotes the sentence.
 - **Not done:** a native reader for the Arabic; a real phone.
 
 ### The nightly photo clean-up really deletes the files (owner decision 2026-12-19; F02, deleting half; branch `claude/photo-cleanup`)

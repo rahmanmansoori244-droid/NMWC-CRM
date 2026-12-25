@@ -509,6 +509,10 @@ describe('every business state of the contract is an answer', () => {
       answer = says({ outcome, keepText: true, notice: 'limit' });
       expect(await ask(), outcome).toEqual({ state: 'answered', body: { outcome } });
     }
+    answer = says({ outcome: 'resting', keepText: true, notice: 'rest', soon: true });
+    expect(await ask()).toEqual({ state: 'answered', body: { outcome: 'resting', soon: true } });
+    answer = says({ outcome: 'resting', keepText: true, soon: 'yes' });
+    expect(await ask()).toEqual({ state: 'answered', body: { outcome: 'resting' } });
     for (const status of ['not_ready', 'no_page_today', ...CLOSED]) {
       answer = says({ status, outcome: 'not_ready', keepText: true });
       expect(await ask(), status).toEqual({ state: 'answered', body: { outcome: 'not_ready', status } });

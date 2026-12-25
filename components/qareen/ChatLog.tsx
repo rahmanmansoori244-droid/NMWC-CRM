@@ -27,6 +27,7 @@ import { RetryButton } from './RetryButton';
 const NOTICE: Record<Notice, StringKey> = {
   busy: 'notice.busy',
   rest: 'notice.rest',
+  others: 'notice.others',
   long: 'notice.long',
   sendFailed: 'notice.sendFailed',
   tapFailed: 'state.unreachable.title',
