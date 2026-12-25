@@ -113,7 +113,7 @@ describe('what stands on the page', () => {
     expect(
       screen.getByText(/Everything you write here is saved and the BI team can read it\./)
     ).toBeVisible();
-    expect(screen.getByText('Your chats of the last 30 days are kept here.')).toBeVisible();
+    expect(screen.getByText('Your chats of the last 30 days are shown here.')).toBeVisible();
     expect(chat()).toEqual([
       'Sat 1 Mar',
       'You: Question 3',
