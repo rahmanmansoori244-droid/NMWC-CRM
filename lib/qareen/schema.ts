@@ -269,7 +269,11 @@ const chatPage = z.object({
   dataTo: orNull(isoDay),
 });
 const taken = z.object({ outcome: z.enum(['started', 'replay']), day: isoDay, turn: count });
-const notTaken = z.object({ outcome: z.enum(NOT_TAKEN) });
+/** `soon`, with 'resting' only: nothing is wrong, too many questions are being answered at this moment. */
+const notTaken = z.object({
+  outcome: z.enum(NOT_TAKEN),
+  soon: z.boolean().optional().catch(undefined),
+});
 const done = z.object({ ok: z.literal(true), already: z.boolean().catch(false) });
 /**
  * The shops near him. The contract text of the two location calls is not here yet (2026-12-23),

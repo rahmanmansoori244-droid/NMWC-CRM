@@ -93,6 +93,7 @@ describe('the two tables', () => {
       'notice.limit',
       'notice.long',
       'notice.noSignal',
+      'notice.others',
       'notice.rest',
       'notice.sendFailed',
       'notice.signedOut',
