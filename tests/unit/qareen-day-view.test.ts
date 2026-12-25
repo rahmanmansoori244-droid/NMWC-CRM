@@ -11,8 +11,8 @@
  * Every shop, person, label and figure here is made up.
  */
 import { describe, expect, it } from 'vitest';
-import { barWidths, chipCount, heroOf, matches, planFilters } from '@/lib/qareen/day-view';
-import type { Block, Chip, Item, Section } from '@/lib/qareen/schema';
+import { barWidths, chipCount, heroOf, matches, planFilters, waitsForMore } from '@/lib/qareen/day-view';
+import type { Block, Chip, DayAnswer, Item, QareenResult, ReadyDay, Section } from '@/lib/qareen/schema';
 
 const text = (words: string, tone: Extract<Block, { t: 'text' }>['tone'] = null): Block => ({ t: 'text', text: words, tone });
 const figure = (value: string, more: { label?: string; pct?: string } = {}): Block => ({
@@ -210,5 +210,25 @@ describe('the plan’s coloured line and filter buttons', () => {
     expect(shown(null)).toHaveLength(7);
     // The number on a button is the number of shops it shows.
     for (const { label, count } of planFilters(seven)!.labels) expect(shown(label), label).toHaveLength(count);
+  });
+});
+
+describe('does the page on the screen wait for a better one? (asked again a minute later, at a return)', () => {
+  const ready = (tone: 'ok' | 'behind' | 'stale' | 'unknown' | null): QareenResult<DayAnswer> => ({
+    state: 'answered',
+    body: {
+      status: 'ready',
+      banner: tone && { tone, title: 'A title', lines: [], dates: null },
+    } as unknown as ReadyDay,
+  });
+  it.each([
+    ['his day, on complete data', ready('ok'), false],
+    ['his day without a line on the data', ready(null), false],
+    ['his day, made before the sales had arrived: it is made anew once they do', ready('behind'), true],
+    ['his day on old data', ready('stale'), true],
+    ['"not ready yet"', { state: 'answered', body: { status: 'not_ready' } } as unknown as QareenResult<DayAnswer>, true],
+    ['the engine cannot be reached', { state: 'unreachable' } as unknown as QareenResult<DayAnswer>, true],
+  ])('%s', (_, answer, waits) => {
+    expect(waitsForMore(answer)).toBe(waits);
   });
 });

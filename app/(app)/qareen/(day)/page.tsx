@@ -10,6 +10,7 @@ import { DataBanner } from '@/components/qareen/SectionCard';
 import { QareenRoot } from '@/components/qareen/parts';
 import { StateScreen, WaitingScreen } from '@/components/qareen/screens';
 import { getQareenDay } from '@/lib/qareen/client';
+import { waitsForMore } from '@/lib/qareen/day-view';
 import type { QareenLang } from '@/lib/qareen/lang';
 import { qareenVisitor } from '@/lib/qareen/page';
 import type { DayAnswer, QareenResult } from '@/lib/qareen/schema';
@@ -23,7 +24,7 @@ export const metadata = { title: 'Qareen · NMWC' };
 export default async function QareenPage() {
   const { actor, lang, agreed, drawnOn } = await qareenVisitor();
   const answer = await getQareenDay(actor, lang);
-  const waiting = answer.state !== 'answered' || answer.body.status !== 'ready';
+  const waiting = waitsForMore(answer);
   return (
     // The account as the key: a page drawn for another man keeps nothing of the first one's.
     <QareenRoot key={actor.id} lang={lang}>

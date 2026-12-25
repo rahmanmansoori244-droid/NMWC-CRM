@@ -3,7 +3,17 @@
  * stand in the top card, how wide a bar is, how many shops carry a label. No sentence and no
  * figure is made here, and no text of the engine is read for a number.
  */
-import type { Block, Chip, Item, Section } from './schema';
+import type { Block, Chip, DayAnswer, Item, QareenResult, Section } from './schema';
+
+/**
+ * Does the page on the screen wait for a better one? There is no day yet; or its data was not
+ * complete when it was made: the engine makes such a page anew once the sales arrive, so it is
+ * asked for again at a return, not only after hours (go-live rehearsal, 2026-12-26).
+ */
+export const waitsForMore = (answer: QareenResult<DayAnswer>): boolean =>
+  answer.state !== 'answered' ||
+  answer.body.status !== 'ready' ||
+  (answer.body.banner !== null && answer.body.banner.tone !== 'ok');
 
 type Figure = Extract<Block, { t: 'figure' }>;
 export type HeroCard = {
