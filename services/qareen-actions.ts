@@ -15,6 +15,7 @@ import { cookies } from 'next/headers';
 import { authConfig } from '@/auth.config';
 import { getAuditEnvelope, writeAudit } from '@/lib/audit';
 import { AppError, ValidationError, runAction, type SafeAction } from '@/lib/errors';
+import { hisShops } from '@/lib/his-shops';
 import { requireActor } from '@/lib/session';
 import { omanDateISO } from '@/lib/tz';
 import {
@@ -34,6 +35,7 @@ import {
   asQareenLang,
   type QareenLang,
 } from '@/lib/qareen/lang';
+import { ownCard, type NearbyForHim } from '@/lib/qareen/own-shops';
 import {
   QUICK_IDS,
   type AskAnswer,
@@ -212,6 +214,21 @@ async function recordAgreement(me: QareenActor, agreed: boolean): Promise<void> 
 }
 
 /**
+ * The codes of his own customers near him came with the answer: they are looked up in the CRM, and he
+ * gets those whose records lack something. The codes stay here; where he stands is not used for it.
+ */
+async function withHisCustomers(
+  me: QareenActor,
+  r: QareenResult<NearbyAnswer>
+): Promise<QareenResult<NearbyForHim>> {
+  if (r.state !== 'answered') return r;
+  if (!('yourShops' in r.body)) return { state: 'answered', body: r.body };
+  const { yourShops, ...list } = r.body;
+  const toUpdate = ownCard(true, yourShops, await hisShops(me.id, yourShops));
+  return { state: 'answered', body: { ...list, toUpdate } };
+}
+
+/**
  * His position, once per opening or refresh, only after he pressed "Use my location" on Qareen's
  * own screen. It is signed, sent and forgotten: no table, log line, result or address holds it.
  * If the engine does not take it, the list for his route is asked for once.
@@ -221,7 +238,7 @@ export async function sendQareenLocationAction(input: {
   lat: number;
   lon: number;
   accuracyM: number;
-}): SafeAction<QareenResult<NearbyAnswer>> {
+}): SafeAction<QareenResult<NearbyForHim>> {
   return runAction(async () => {
     const me = await salesman();
     const { day, lat, lon, accuracyM } = fieldsOf(input);
@@ -250,7 +267,7 @@ export async function sendQareenLocationAction(input: {
     });
     const inLang = await lang();
     const r = await sendQareenLocation(me, { lat, lon, accuracyM: Math.round(accuracyM) }, inLang);
-    return r.state === 'unreachable' ? getQareenNearby(me, inLang) : r;
+    return withHisCustomers(me, r.state === 'unreachable' ? await getQareenNearby(me, inLang) : r);
   });
 }
 
@@ -262,7 +279,7 @@ export async function sendQareenLocationAction(input: {
 export async function loadQareenNearbyAction(input: {
   day: string;
   refused?: boolean;
-}): SafeAction<QareenResult<NearbyAnswer>> {
+}): SafeAction<QareenResult<NearbyForHim>> {
   return runAction(async () => {
     const me = await salesman();
     const { day, refused } = fieldsOf(input);
@@ -272,6 +289,6 @@ export async function loadQareenNearbyAction(input: {
       if (jar.get(QAREEN_LOCATION_COOKIE)?.value === me.id) await recordAgreement(me, false);
       jar.delete(QAREEN_LOCATION_COOKIE);
     }
-    return getQareenNearby(me, await lang());
+    return withHisCustomers(me, await getQareenNearby(me, await lang()));
   });
 }

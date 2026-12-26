@@ -4,9 +4,11 @@
  * left out, an unknown tone drawn plain. What no screen draws is not read at all. An item or a
  * side text of another shape is left out, never the page it stands on, and the log says so.
  *
- * `figures` holds raw measures and colleagues' rows that the cards leave out on purpose. One
- * thing of it is read: the percentages of the class list, as bare numbers, for the thin bars
- * under its rows (owner, 2026-12-22). No name, no place, not which row is his.
+ * `figures` holds raw measures and colleagues' rows that the cards leave out on purpose. Two
+ * things of it are read: the percentages of the class list, as bare numbers, for the thin bars
+ * under its rows (owner, 2026-12-22; no name, no place, not which row is his), and the codes of
+ * the shops of his own plan, which the CRM looks up among its own records (lib/his-shops.ts) and
+ * does not pass on.
  *
  * No secret here, and only its types reach the browser.
  */
@@ -99,6 +101,8 @@ const item = z.object({
   chips: maybeEach(chip),
   tone: ifKnown(z.enum(['bad'])),
   mapsUrl: maybe,
+  /** The ERP's customer number: the name opens the customer in the CRM, if he may see him there. */
+  customerNo: maybe,
 });
 const block = z.discriminatedUnion('t', [
   z.object({
@@ -181,6 +185,21 @@ function classBars(figures: unknown): number[] | null {
   return bars.map((n) => Math.round(Math.max(0, Math.min(100, n))));
 }
 
+/** A shop as the ERP names it. `skip`: not to be sold to, or nobody has sold to it for a year. */
+export type PlanShop = { customerNo: string; branchCode: string | null; skip: boolean };
+/** The shops of today's plan, in the engine's order; none when in doubt. */
+function planShops(figures: unknown): PlanShop[] {
+  const plan = objectOf(objectOf(figures)?.plan);
+  if (plan?.available !== true || !Array.isArray(plan.items)) return [];
+  return plan.items.flatMap((x): PlanShop[] => {
+    const o = objectOf(x);
+    if (typeof o?.customer_no !== 'string' || o.customer_no === '') return [];
+    const branchCode = typeof o.branch_code === 'string' ? o.branch_code : null;
+    const skip = o.doNotSell === true || o.dormant === true;
+    return [{ customerNo: o.customer_no, branchCode, skip }];
+  });
+}
+
 const readyDay = z
   .object({
     status: z.literal('ready'),
@@ -205,7 +224,11 @@ const readyDay = z
       .catch(() => counted({ available: false, left: null, quickQuestions: [] })),
     figures: z.unknown(),
   })
-  .transform(({ figures, ...day }) => ({ ...day, boardBars: classBars(figures) }));
+  .transform(({ figures, ...day }) => ({
+    ...day,
+    boardBars: classBars(figures),
+    planShops: planShops(figures),
+  }));
 /** No figure of an earlier day: whatever else such an answer holds is not read. */
 const waitingDay = z.object({
   status: z.enum(['not_ready', 'no_page_today']),
@@ -269,16 +292,41 @@ const chatPage = z.object({
   dataTo: orNull(isoDay),
 });
 const taken = z.object({ outcome: z.enum(['started', 'replay']), day: isoDay, turn: count });
-const notTaken = z.object({ outcome: z.enum(NOT_TAKEN) });
+/** `soon`, with 'resting' only: nothing is wrong, too many questions are being answered at this moment. */
+const notTaken = z.object({
+  outcome: z.enum(NOT_TAKEN),
+  soon: z.boolean().optional().catch(undefined),
+});
 const done = z.object({ ok: z.literal(true), already: z.boolean().catch(false) });
+/** `/health`, for the morning job: null when the engine cannot tell. Numbers of people, no name. */
+const health = z.object({
+  today: orNull(
+    z.object({ workingDay: z.boolean(), pilots: count, pages: count, linked: orNull(count) })
+  ),
+});
 /**
  * The shops near him. The contract text of the two location calls is not here yet (2026-12-23),
  * so the reader takes the list and one word, `source`, and nothing else can fail it. The raw
  * shops, the time and the channel beside the list stay on the server: no screen needs them.
+ *
+ * `yourShops`: the customers of his own routes near him, the nearest first, as codes. The CRM looks
+ * them up and shows those whose records lack something; the codes stay on the server. An engine that
+ * does not know them yet leaves them out.
  */
+const yourShop = z.object({
+  customerNo: text.min(1),
+  branchCode: maybe,
+  /** For a shop with a pin of its own; one that is only known by its area has the area's name. */
+  distanceM: ifKnown(z.number().finite().nonnegative()),
+  area: maybe,
+});
 const nearby = z
-  .object({ section: orNull(section), source: orNull(text) })
-  .transform(({ section, source }) => ({ section, ofRoute: source === 'route' }));
+  .object({ section: orNull(section), source: orNull(text), yourShops: maybeEach(yourShop) })
+  .transform(({ section, source, yourShops }) => ({
+    section,
+    ofRoute: source === 'route',
+    yourShops,
+  }));
 
 export type Chip = z.output<typeof chip>;
 export type Item = z.output<typeof item>;
@@ -301,6 +349,11 @@ export type AskAnswer =
   | { outcome: 'not_ready'; status: QareenStatus };
 export type PollAnswer = PolledTurn | ClosedAnswer;
 export type DoneAnswer = z.output<typeof done> | ClosedAnswer;
+/**
+ * `pilots`: the salesmen who should have a page today. `pages`: how many of those are made.
+ * `linked`: how many of these salesmen have a linked CRM account.
+ */
+export type HealthAnswer = z.output<typeof health>;
 /**
  * `ofRoute`: the engine says that this is his route's list, not one near a position. A status that
  * comes alone: the page it was asked from is out of date.
@@ -343,13 +396,18 @@ const statusAlone = (status: ClosedStatus): Parsed<ClosedAnswer> => ({
   strange: status === 'not_salesman',
 });
 
-/** Every answer is an object of the agreed API and names no status we do not know. */
-function envelope(json: unknown): { ok: true; o: Record<string, unknown> } | Refused {
+type Envelope = { ok: true; o: Record<string, unknown> } | Refused;
+/** Every answer is an object of the agreed API. */
+function ofTheApi(json: unknown): Envelope {
   const o = objectOf(json);
   if (!o) return refused('bad_shape');
-  if (o.api !== QAREEN_API) return refused('wrong_api');
-  if (o.status != null && !isIn(STATUSES, o.status)) return unknownCode(o.status);
-  return { ok: true, o };
+  return o.api === QAREEN_API ? { ok: true, o } : refused('wrong_api');
+}
+/** And one about a salesman names no status we do not know. */
+function envelope(json: unknown): Envelope {
+  const e = ofTheApi(json);
+  if (e.ok && e.o.status != null && !isIn(STATUSES, e.o.status)) return unknownCode(e.o.status);
+  return e;
 }
 /** What to log about a turn whose state or code we do not know. */
 function strangeTurn(m: unknown): string | null {
@@ -434,4 +492,16 @@ export function parseNearby(json: unknown): Parsed<NearbyAnswer> {
   const odd = outcome != null && !isIn(['stored', 'outside_oman'], outcome);
   const code = odd ? `unknown:${shown(outcome)}` : shown(outcome ?? status ?? 'list');
   return fits<NearbyAnswer>(nearby, json, code, odd);
+}
+
+/** POST /accounts/sync. The engine takes the whole list or refuses it: nothing else is needed. */
+export function parseAccounts(json: unknown): Parsed<null> {
+  const e = ofTheApi(json);
+  return e.ok ? { ok: true, value: null, code: 'taken', strange: false } : e;
+}
+
+/** GET /health. That there is an answer says that the engine is up and takes our key. */
+export function parseHealth(json: unknown): Parsed<HealthAnswer> {
+  const e = ofTheApi(json);
+  return e.ok ? fits<HealthAnswer>(health, json, 'up') : e;
 }

@@ -232,6 +232,14 @@ describe('what the engine makes of a question', () => {
     expect(after(sending('x'), answer({ outcome: 'too_long' }))).toMatchObject({ notice: 'long', text: 'x' });
   });
 
+  it('too many questions at this moment: that others are asking, never that the chat is resting', () => {
+    const full = after(sending('x'), answer({ outcome: 'resting', soon: true }));
+    expect(full).toMatchObject({ notice: 'others', text: 'x' });
+    expect(mayWrite(full)).toBe(true);
+    // Not said any more once the page is read again: his words still stand in the box.
+    expect(after(full, comes(page([turn(1)])))).toMatchObject({ text: 'x', notice: 'sendFailed' });
+  });
+
   it('resting is not said any more once a page has a box again: then it is that his words were not sent', () => {
     const rests = after(sending('How much?'), answer({ outcome: 'resting' }), comes(page([turn(1)], { available: false })));
     expect(closedLine(rests)).toBe('notice.rest');

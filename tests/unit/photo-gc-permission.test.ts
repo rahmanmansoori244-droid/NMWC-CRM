@@ -176,7 +176,7 @@ describe('photoGcPermission: every combination', () => {
 describe('what /api/health says about the run', () => {
   const now = new Date('2026-12-20T04:00:00.000Z');
   const health = (lastOk: boolean, lastError: string | null, lastDetail?: unknown) => {
-    const others = ['sla-escalate', 'keep-warm', 'retention-sweep', 'email-drain', 'db-backup', 'integrity-watch'];
+    const others = ['sla-escalate', 'keep-warm', 'retention-sweep', 'email-drain', 'db-backup', 'integrity-watch', 'qareen-morning'];
     const row = (key: string, ok: boolean) => ({ key, lastRunAt: new Date(now.getTime() - 60_000), lastOk: ok, lastError, runs: 1, failures: ok ? 0 : 1 });
     const jobs = heartbeatReport([...others.map((k) => row(k, true)), { ...row('photo-gc', lastOk), lastDetail }], now);
     return evaluateHealth({ checks: { db: 'ok' }, jobs, production: false });

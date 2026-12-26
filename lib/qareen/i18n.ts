@@ -5,8 +5,9 @@
  *
  * Approved word for word, in English only: chat.privacy, the three answer.* lines, and notice.limit,
  * notice.rest, notice.long and notice.busy; and on 2026-12-24 notice.signedOut, notice.noSignal,
- * notice.lastNotSent, nearby.notFound and lang.notChanged. All the others, and everything in Arabic,
- * are drafts until he has seen sample pages, and the Arabic waits for a native reader
+ * notice.lastNotSent, nearby.notFound and lang.notChanged; and on 2026-12-26 the new words of
+ * notice.limit and chat.history, notice.others, update.* and gap.*. All the others, and everything in
+ * Arabic, are drafts until he has seen sample pages, and the Arabic waits for a native reader
  * (docs/handover/04-PENDING-WORK.md, A11).
  */
 import type { QareenLang } from './lang';
@@ -51,7 +52,7 @@ const EN = {
   'chat.title': 'Ask Qareen',
   'chat.privacy':
     "Qareen is the company's AI helper. Everything you write here is saved and the BI team can read it. It can be wrong — the cards on your page are the correct figures.",
-  'chat.history': 'Your chats of the last 30 days are kept here.',
+  'chat.history': 'Your chats of the last 30 days are shown here.',
   'chat.dataTo': 'Your figures run to {date}.',
   'chat.earlier': 'Show earlier messages',
   'chat.empty':
@@ -77,8 +78,9 @@ const EN = {
   'answer.refused':
     'I cannot help with that one. Ask me about your sales, your customers, your plan or what to collect.',
   'answer.unfinished': 'I could not finish looking that up. Please ask again in a simpler way.',
-  'notice.limit': "That is all for today — I am back with tomorrow's page.",
+  'notice.limit': 'That is all for today — I am back with your next page.',
   'notice.rest': "Qareen's chat is resting just now. Your page still works.",
+  'notice.others': 'Others are asking just now. Send it again in a few seconds.',
   'notice.long': 'That message is too long. Please send it in shorter parts.',
   'notice.busy': 'I am still answering your last question — a moment, please.',
   'notice.sendFailed': 'Could not send. Your words are still in the box — try again.',
@@ -92,6 +94,27 @@ const EN = {
   'nearby.denied': 'Location is off — showing the shops suggested for your route.',
   'nearby.notFound': 'Your position was not found. These are the shops suggested for your route.',
   'nearby.refresh': 'Refresh',
+  'update.nearTitle': 'Customer data to update near you',
+  'update.planTitle': "Customer data to update on today's plan",
+  'update.count': 'Shops with something missing: {n}',
+  'update.away': '{m} m away',
+  'update.awayKm': '{km} km away',
+  'update.inArea': 'in {area}',
+  'update.open': 'Update',
+  'update.how': 'Do it while you are at the shop: the form takes the location where you stand.',
+  // Near to the labels of the update form (EnrichmentForm.tsx), which is English.
+  'gap.location': 'Location',
+  'gap.shopPhoto': 'Shop photo',
+  'gap.address': 'Address',
+  'gap.phone': 'Phone',
+  'gap.contact': 'Contact person',
+  'gap.channel': 'Channel',
+  'gap.visitDay': 'Visit day',
+  'gap.signboard': 'Signboard photo',
+  'gap.subChannel': 'Sub-channel',
+  'gap.crNumber': 'CR number',
+  'gap.crCopy': 'CR document photo',
+  'gap.more': '+{n}',
 } as const;
 
 export type StringKey = keyof typeof EN;
@@ -124,7 +147,7 @@ const AR: Record<StringKey, string> = {
   'state.dayOff.title': 'لا توجد صفحة اليوم',
   'state.dayOff.body': 'يُجهّز قرين صفحة لأيام العمل فقط.',
   'state.dayOff.next': 'صفحتك القادمة ليوم {date}.',
-  'state.switchedOff.title': 'قرين متوقف لك حاليًا',
+  'state.switchedOff.title': 'أُوقف قرين عن حسابك حاليًا',
   'state.switchedOff.body': 'اسأل مديرك إن كنت ترى أن في ذلك خطأ.',
   'state.unreachable.title': 'تعذّر الوصول إلى قرين الآن',
   'state.unreachable.body': 'باقي عملك في النظام لا يتأثر. حاول مرة أخرى بعد دقائق.',
@@ -132,8 +155,8 @@ const AR: Record<StringKey, string> = {
   'chat.back': 'العودة إلى يومي',
   'chat.title': 'اسأل قرين',
   'chat.privacy':
-    'قرين مساعد ذكي تابع للشركة. كل ما تكتبه هنا يُحفظ ويستطيع فريق BI قراءته. قد يخطئ — الأرقام الصحيحة هي التي في صفحتك.',
-  'chat.history': 'تُحفظ هنا محادثاتك خلال آخر 30 يومًا.',
+    'قرين مساعد يعمل بالذكاء الاصطناعي تابع للشركة. كل ما تكتبه هنا يُحفظ ويستطيع فريق BI قراءته. وقد يخطئ قرين — الأرقام الصحيحة هي التي في صفحتك.',
+  'chat.history': 'تظهر هنا محادثاتك خلال آخر 30 يومًا.',
   'chat.dataTo': 'أرقامك حتى {date}.',
   'chat.earlier': 'عرض الرسائل السابقة',
   'chat.empty':
@@ -158,8 +181,9 @@ const AR: Record<StringKey, string> = {
     'عذرًا — لم أستطع الإجابة هذه المرة. لا يُحسب هذا من أسئلة اليوم. حاول مرة أخرى من فضلك.',
   'answer.refused': 'لا أستطيع المساعدة في هذا. اسألني عن مبيعاتك أو عملائك أو خطتك أو ما تحصّله.',
   'answer.unfinished': 'لم أستطع إكمال البحث عن ذلك. اسأل مرة أخرى بطريقة أبسط من فضلك.',
-  'notice.limit': 'انتهت أسئلة اليوم — أعود إليك مع صفحة الغد.',
+  'notice.limit': 'انتهت أسئلة اليوم — أعود إليك مع صفحتك القادمة.',
   'notice.rest': 'محادثة قرين متوقفة مؤقتًا. صفحتك ما زالت تعمل.',
+  'notice.others': 'يسأل آخرون الآن. أرسل سؤالك مرة أخرى بعد ثوانٍ قليلة.',
   'notice.long': 'الرسالة طويلة جدًا. أرسلها على أجزاء أقصر من فضلك.',
   'notice.busy': 'ما زلت أجيب عن سؤالك السابق — لحظة من فضلك.',
   'notice.sendFailed': 'تعذّر الإرسال. كلماتك ما زالت في المربع — حاول مرة أخرى.',
@@ -167,12 +191,33 @@ const AR: Record<StringKey, string> = {
   'notice.noSignal': 'لا توجد إشارة. حاول مرة أخرى حين تتوفر الإشارة.',
   'notice.lastNotSent': 'لم يُرسل سؤالك الأخير.',
   'nearby.notice':
-    'يستخدم قرين موقعك ليجد المحلات القريبة منك. تُحفظ مواقعك لمدة 90 يوماً ويمكن لفريق BI الاطلاع عليها.',
+    'يستخدم قرين موقعك ليجد المحلات القريبة منك. تُحفظ مواقعك لهذا اليوم لمدة 90 يوماً ويمكن لفريق BI الاطلاع عليها.',
   'nearby.allow': 'استخدم موقعي',
   'nearby.openMaps': 'افتح في الخرائط',
-  'nearby.denied': 'الموقع مغلق — نعرض المحلات المقترحة لخطك.',
+  'nearby.denied': 'تحديد الموقع متوقف في هاتفك — نعرض المحلات المقترحة لخطك.',
   'nearby.notFound': 'تعذّر العثور على موقعك. هذه هي المحلات المقترحة لخطك.',
   'nearby.refresh': 'تحديث',
+  'update.nearTitle': 'بيانات عملاء قريبين منك تحتاج إلى تحديث',
+  'update.planTitle': 'بيانات عملاء في خطة اليوم تحتاج إلى تحديث',
+  'update.count': 'محلات تنقصها بيانات: {n}',
+  'update.away': 'على بعد {m} م',
+  'update.awayKm': 'على بعد {km} كم',
+  'update.inArea': 'في {area}',
+  'update.open': 'تحديث البيانات',
+  'update.how':
+    'حدّث البيانات وأنت في المحل: يأخذ النموذج الموقع من مكان وقوفك. النموذج باللغة الإنجليزية.',
+  'gap.location': 'الموقع',
+  'gap.shopPhoto': 'صورة المحل',
+  'gap.address': 'العنوان',
+  'gap.phone': 'الهاتف',
+  'gap.contact': 'الشخص المسؤول',
+  'gap.channel': 'قناة البيع',
+  'gap.visitDay': 'يوم الزيارة',
+  'gap.signboard': 'صورة اللوحة',
+  'gap.subChannel': 'القناة الفرعية',
+  'gap.crNumber': 'رقم السجل التجاري',
+  'gap.crCopy': 'صورة السجل التجاري',
+  'gap.more': '+{n}',
 };
 
 const STRINGS: Record<QareenLang, Record<StringKey, string>> = { en: EN, ar: AR };

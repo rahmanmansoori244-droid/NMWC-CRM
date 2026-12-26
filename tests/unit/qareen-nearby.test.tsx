@@ -15,6 +15,9 @@
  *   - a no of his browser takes his yes back;
  *   - the notice stands in every state, and a refusal is a list for his route, not an error.
  *
+ * And of the CRM's own card under it, his customers whose data lacks something: those near him take
+ * the place of those of today's plan, and what he has just sent is not asked of him again.
+ *
  * The real card runs inside the real page parts (FreshDay, DayBody). The phone, the browser's
  * permission, the clock and the network are in the test's hand. Every shop and place is made up.
  */
@@ -34,6 +37,10 @@ import { QareenRoot } from '@/components/qareen/parts';
 import { noteRefusal } from '@/lib/qareen/browser';
 import { t } from '@/lib/qareen/i18n';
 import type { QareenLang } from '@/lib/qareen/lang';
+import { ownCard, type OwnCard } from '@/lib/qareen/own-shops';
+import { forgetPhoto, notePhoto, savedSinceLoad } from '@/lib/saved-since-load';
+import type { Gap } from '@/lib/shop-gaps';
+import { foundShop, namedShop } from '../support/his-customers';
 import {
   ACCOUNT,
   TODAY,
@@ -78,7 +85,8 @@ beforeEach(() => {
   route = standInRoute();
   questions = [];
   allows('prompt');
-  noteRefusal(false); // a new tab: it remembers no refusal
+  noteRefusal(true); // a new tab: it remembers no press of his,
+  noteRefusal(false); // and no refusal
   for (const f of [h.router.push, h.router.refresh, h.load]) f.mockReset();
   Object.defineProperties(navigator, {
     permissions: { configurable: true, value: { query: () => browser() } },
@@ -116,22 +124,33 @@ function sight(state: 'hidden' | 'visible'): void {
 
 type Shown = {
   lang?: QareenLang;
+  /** Whose page it is; the one man's of these tests, if nothing else is said. */
+  account?: string;
   /** He pressed the button here before. */
   agreed?: boolean;
   /** The engine's own card of the morning, or none. */
   morning?: RawSection | null;
   /** Another card before it, as on another day. */
   first?: string[];
+  /** The CRM's own card, for the shops of today's plan. */
+  toUpdate?: OwnCard | null;
 };
 /** His day: what he is to collect, the shops near him, the tip. Made anew for each drawing. */
-function day({ lang = 'en', agreed = false, morning, first = [] }: Shown = {}) {
+function day({
+  lang = 'en',
+  account = ACCOUNT,
+  agreed = false,
+  morning,
+  first = [],
+  toUpdate = null,
+}: Shown = {}) {
   const all = fullDay(lang);
   const part = (id: string) => all.sections.find((s) => s.id === id)!;
   const near = morning === undefined ? nearbySection(lang, 'of the morning') : morning;
   const sections = [...first.map(part), part('collect'), ...(near ? [near] : []), part('coach')];
   const answer = asAnswer({ ...all, sections });
   if (answer.state !== 'answered' || !('sections' in answer.body)) throw new Error('not a day');
-  const who = { account: ACCOUNT, lang };
+  const who = { account, lang };
   return (
     <QareenRoot lang={lang}>
       <FreshDay {...who} drawn={{ day: TODAY, waiting: false }}>
@@ -141,6 +160,8 @@ function day({ lang = 'en', agreed = false, morning, first = [] }: Shown = {}) {
           agreed={agreed}
           sections={answer.body.sections}
           boardBars={null}
+          toUpdate={toUpdate}
+          opens={null}
           footer={null}
           hero={null}
         >
@@ -570,6 +591,42 @@ describe('when there is no position to be had', () => {
     expect([says(OFF) + says(NOT_FOUND), says(why), button().disabled]).toEqual([1, 1, false]);
     await pass(10 * MINUTE);
     expect([questions.length, route.ops()]).toEqual([1, ['nearby']]);
+  });
+
+  it('he presses for the first time, opens a customer and goes Back: the page from before asks his phone by itself, for him only', async () => {
+    route.says.location = shops('en', 'near him');
+    route.says.here = hereIs(TODAY);
+    const before = day({ agreed: false });
+    const first = render(before);
+    await settled();
+    allows('granted'); // his answer to the browser's own question
+    await press();
+    await phoneFinds();
+    expect(titles()).toEqual(NEAR_HIM);
+    first.unmount();
+    questions = [];
+    route.calls.length = 0;
+    // Next hands out the very page of before, which says that he never agreed.
+    const back = render(before);
+    await settled();
+    await phoneFinds();
+    expect([questions.length, route.ops()]).toEqual([1, ['here', 'location']]);
+    expect(titles()).toEqual(NEAR_HIM);
+    back.unmount();
+
+    // Another man signs in on this phone, in the same document: his phone is not asked before he presses.
+    const other = render(day({ account: 'another-account', agreed: false }));
+    await settled();
+    await pass(MINUTE);
+    expect([questions.length, button().textContent]).toEqual([1, 'Use my location']);
+    other.unmount();
+    // The first man blocks the location for the CRM and allows it again: that yes is gone.
+    noteRefusal(true);
+    noteRefusal(false);
+    render(day({ agreed: false }));
+    await settled();
+    await pass(MINUTE);
+    expect([questions.length, button().textContent]).toEqual([1, 'Use my location']);
   });
 
   it('he blocks it, and allows it again for the CRM’s own forms: also a page from before does not send by itself, until he presses', async () => {
@@ -1045,6 +1102,106 @@ describe('what does not send a second position', () => {
     await settled();
     expect(titles()).toEqual(NEAR_HIM);
     expect([questions.length, route.ops()]).toEqual([1, ['here', 'location']]);
+  });
+});
+
+describe('his customers whose data lacks something, a card of the CRM’s own under this one', () => {
+  /** The card of these shops, as the engine named them one after the other, and what each lacks. */
+  const cardOf = (near: boolean, ...lacking: Array<[n: number, ...gaps: Gap[]]>) =>
+    ownCard(
+      near,
+      lacking.map(([n]) => namedShop(n, near ? { distanceM: 120 } : {})),
+      lacking.map(([n, ...gaps]) => foundShop(n, gaps))
+    );
+  const PLAN = cardOf(false, [1, 'location'], [2, 'location', 'phone']);
+  const OF_THE_PLAN = t('en', 'update.planTitle');
+  const NEAR = t('en', 'update.nearTitle');
+  /** Whose form each "Update" on the page opens. */
+  const updates = () =>
+    [...document.querySelectorAll('a[href$="/edit"]')].map(
+      (a) => /^\/customers\/customer-(\d+)\/edit$/.exec(a.getAttribute('href')!)?.[1]
+    );
+  const nearHim = (toUpdate: OwnCard | null) => shops('en', 'near him', 'phone', toUpdate);
+  /** An update that went off, as the form of a customer notes it (lib/saved-since-load.ts). */
+  const SENT = '11111111-1111-4111-8111-111111111111';
+  afterEach(() => {
+    savedSinceLoad.clear();
+    forgetPhoto('shop:shop-4');
+  });
+
+  it('those of today’s plan come with the page, and nothing is asked for them', async () => {
+    await open({ toUpdate: PLAN });
+    const all = ['Fixture dues', 'Fixture shops of the morning', OF_THE_PLAN, 'Fixture tip'];
+    expect([titles(), chips()]).toEqual([all, all]);
+    expect(updates()).toEqual(['1', '2']);
+    expect([questions, sent()]).toEqual([[], []]);
+  });
+
+  it('those near him take their place, the nearest first; without any, the plan’s are back', async () => {
+    route.says.location = nearHim(cardOf(true, [3, 'shopPhoto'], [1, 'location']));
+    await open({ toUpdate: PLAN });
+    const his = card();
+    await press();
+    await phoneFinds();
+    const near = ['Fixture dues', 'Fixture shops near him', NEAR, 'Fixture tip'];
+    expect([titles(), chips()]).toEqual([near, near]);
+    expect(updates()).toEqual(['3', '1']);
+    // The card that asks for his location is the same one: made anew it would ask once more.
+    expect([card() === his, button().textContent]).toEqual([true, 'Refresh']);
+    expect(sent()).toHaveLength(1);
+
+    route.says.location = nearHim(null);
+    await press();
+    await phoneFinds();
+    expect(titles()).toEqual(['Fixture dues', 'Fixture shops near him', OF_THE_PLAN, 'Fixture tip']);
+    expect(updates()).toEqual(['1', '2']);
+  });
+
+  it('they stand also where the engine has no list of shops for him', async () => {
+    route.says.location = shops('en', 'none', 'phone', cardOf(true, [3, 'phone']));
+    await open({ toUpdate: PLAN });
+    await press();
+    await phoneFinds();
+    expect(titles()).toEqual(['Fixture dues', 'Fixture shops of the morning', NEAR, 'Fixture tip']);
+    expect(updates()).toEqual(['3']);
+  });
+
+  it.each([
+    ['on a morning with a list', undefined],
+    ['on a morning without one', null],
+  ])('it has a place of its own on the page, to which its chip leads (%s)', async (_what, morning) => {
+    await open({ toUpdate: PLAN, morning });
+    const ids = [...document.querySelectorAll('section[id^="q-s"]')].map((s) => s.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const chip = [...document.querySelectorAll('.sticky a')].find((a) => a.textContent === OF_THE_PLAN)!;
+    const own = document.querySelector(chip.getAttribute('href')!)!;
+    expect(own.querySelector('h2')!.textContent).toBe(OF_THE_PLAN);
+    fireEvent.click(chip);
+    expect(document.activeElement).toBe(own);
+  });
+
+  it('back from the form he has sent: that customer is not on it, though the page is the one from before', async () => {
+    savedSinceLoad.set('customer-1', SENT);
+    savedSinceLoad.set('customer-2', 'a value saved since'); // taken over in a conflict, nothing sent
+    await open({ toUpdate: PLAN });
+    expect(updates()).toEqual(['2']);
+    cleanup();
+    savedSinceLoad.set('customer-2', SENT);
+    await open({ toUpdate: PLAN });
+    expect([titles(), chips()]).toEqual([OF_THE_MORNING, OF_THE_MORNING]);
+  });
+
+  it('back from the form where he only added the photo that was missing: that shop is not on it', async () => {
+    notePhoto('shop:shop-4', null, 'photo-1');
+    await open({ toUpdate: cardOf(false, [4, 'shopPhoto'], [5, 'shopPhoto']) });
+    expect(updates()).toEqual(['5']);
+  });
+
+  it('in Arabic it is the same card, in his language', async () => {
+    await open({ lang: 'ar', toUpdate: PLAN });
+    expect(says(t('ar', 'update.planTitle'))).toBe(2); // the card and its chip
+    expect(screen.getAllByRole('link', { name: t('ar', 'update.open') })).toHaveLength(2);
+    expect(updates()).toEqual(['1', '2']);
   });
 });
 

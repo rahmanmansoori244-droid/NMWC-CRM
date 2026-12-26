@@ -46,6 +46,7 @@ import {
   mintSessionCookie,
   planQareen,
   requireLaunchEnv,
+  seedPhotoRows,
   seenByQareen,
   type FixtureUser,
   type World,
@@ -61,6 +62,15 @@ import {
   tabBar,
 } from './support/salesman-phone-helpers';
 import { runOutSignIn } from './support/sign-in-limit-helpers';
+import { temixCodeFor } from './support/temix-codes';
+import {
+  branchSection,
+  gpsButton,
+  gpsChip,
+  submitButton,
+  submittedEditOn,
+  waitHydrated,
+} from './support/update-flow-helpers';
 
 const DAY_URL = /\/qareen$/;
 const CHAT_URL = /\/qareen\/chat$/;
@@ -94,7 +104,9 @@ const USE_LOCATION = 'Use my location';
 const LOCATION_NOTICE =
   'Qareen uses your location to find shops near you. Your positions today are kept for 90 days and BI can see them.';
 const LOCATION_OFF = 'Location is off — showing the shops suggested for your route.';
-const ALL_FOR_TODAY = "That is all for today — I am back with tomorrow's page.";
+const TO_UPDATE_TODAY = "Customer data to update on today's plan";
+const TO_UPDATE_NEAR = 'Customer data to update near you';
+const ALL_FOR_TODAY = 'That is all for today — I am back with your next page.';
 
 const QUESTION = 'How much does Blue Door owe?';
 /** The engine goes on writing until the story says so: more polls than a story can wait for. */
@@ -890,7 +902,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     const { page, asked } = await phone(browser, user, { clock: TEN });
     await page.goto('/qareen/chat');
     await expect(words(page, "You can ask again once today's page is ready.")).toBeVisible();
-    await expect(words(page, 'Your chats of the last 30 days are kept here.')).toBeVisible();
+    await expect(words(page, 'Your chats of the last 30 days are shown here.')).toBeVisible();
     await expect(box(page)).toHaveCount(0);
 
     asked.length = 0;
@@ -1805,12 +1817,124 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
       );
       await expectNoSideScroll(page);
       expect(await outside(top.getByRole('link').first(), 'bdi'), `the month at ${size}`).toBe(0);
+      // What is still to go stands in its own yellow pill, not beside it: on a small phone too.
+      const pill = top.locator('span[class*="from-amber-200"]');
+      for (const width of [320, 360]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(await outside(pill, 'bdi'), `what is to go at ${size} on ${width} px`).toBe(0);
+      }
       for (const tile of await standing.locator('.grid > div').all()) {
         expect(await outside(tile, 'bdi'), `a tile at ${size}`).toBe(0);
       }
       // Two letters a line would be no name.
       const name = await toEdges(top.getByRole('heading').locator('..'));
       expect(360 - name.left - name.right, `the name at ${size}`).toBeGreaterThan(120);
+    }
+  });
+
+  // ── 12. What the CRM lacks about his customers ──────────────────────────────
+
+  test('a customer of today’s plan has no location in the CRM: his day says so, and near him how far it is; "Update" opens its form, he sends the location, and it is gone from his day. A shop of another man is never named', async ({
+    browser,
+  }) => {
+    const user = await salesman('DATA');
+    await world.addRoute({ key: 'DATB', region: 'R1' });
+    // Complete under both submit gates but for the location: this story is about nothing else.
+    const whole = { phone: true, contact: 'Fixture Person', crNumber: true, subChannel: true };
+    const [his, another] = [
+      await world.addCustomer({
+        key: 'DOOR',
+        ...whole,
+        temixCode: temixCodeFor(world),
+        branches: [{ key: 'S', route: 'DATA', day: 'TODAY' }],
+      }),
+      await world.addCustomer({
+        key: 'GATE',
+        temixCode: temixCodeFor(world),
+        branches: [{ key: 'S', route: 'DATB', day: 'TODAY' }],
+      }),
+    ];
+    const photos = await seedPhotoRows(world, [
+      { kind: 'SHOP', wire: 'SHOP', capturedBy: 'DATA', branchId: his.branch.id },
+      { kind: 'SIGNBOARD', wire: 'SIGNBOARD', capturedBy: 'DATA', branchId: his.branch.id },
+      { kind: 'CR', wire: 'CR', capturedBy: 'DATA', customerId: his.id },
+    ]);
+    const codes = await db.customer.findMany({
+      where: { id: { in: [his.id, another.id] } },
+      select: { temixCode: true },
+    });
+    const named = codes.map((c) => ({ customerNo: c.temixCode!, branchCode: null }));
+    await planQareen(user, {
+      planShops: named,
+      yourShops: named.map((shop) => ({ ...shop, distanceM: 120, area: null })),
+    });
+
+    const { ctx, page } = await phone(browser, user);
+    // The rows of those photos are there, their files are not: this suite may run without a store.
+    await page.route('**/api/photos/**', (route) =>
+      route.fulfill({ contentType: 'image/jpeg', body: photos[0]!.bytes })
+    );
+    const sent = await (await page.goto('/qareen'))!.text();
+    await alive(page);
+    const today = card(page, TO_UPDATE_TODAY);
+    await expect(today.getByRole('listitem')).toHaveCount(1);
+    await expect(today).toContainText('Shops with something missing: 1');
+    await expect(today.getByRole('listitem')).toHaveText(
+      new RegExp(`^${his.branch.name}${his.code}Location\\s*Update$`)
+    );
+    for (const html of [sent, await page.content()]) {
+      expect(html).toContain(his.legalName);
+      for (const { customerNo } of named) expect(html).not.toContain(customerNo);
+      expect(html).not.toContain(another.legalName);
+    }
+
+    // Without a signal a tap leaves him on his day, and he reads why where he tapped. The words go
+    // when the signal is back.
+    const why = today.getByText('No signal. Try again when you have signal.');
+    await ctx.setOffline(true);
+    for (const [i, name] of [his.branch.name, 'Update'].entries()) {
+      await today.getByRole('link', { name, exact: true }).click();
+      await expect(why, name).toHaveCount(i + 1);
+    }
+    await expect(page).toHaveURL(/\/qareen$/);
+    await expect(words(page, HELLO.en)).toBeVisible();
+    await ctx.setOffline(false);
+    await expect(why).toHaveCount(0);
+
+    // His name opens him in the CRM; Back brings his day.
+    await today.getByRole('link', { name: his.branch.name, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/customers/${his.id}$`));
+    await expect(page.getByRole('heading', { name: his.legalName }).first()).toBeVisible();
+    await page.goBack();
+    await alive(page);
+
+    await button(page, USE_LOCATION).click();
+    const near = card(page, TO_UPDATE_NEAR);
+    await expect(near.getByRole('listitem')).toHaveCount(1);
+    await expect(near.getByRole('listitem')).toContainText('120 m away');
+    await expect(title(page, TO_UPDATE_TODAY), 'one card, not two').toHaveCount(0);
+    await expect(words(page, another.legalName)).toHaveCount(0);
+
+    await near.getByRole('link', { name: 'Update', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/customers/${his.id}/edit$`));
+    await waitHydrated(page);
+    const { section } = await branchSection(page, his.branch.name);
+    await gpsButton(section).click();
+    await expect(gpsChip(section)).toHaveAttribute('data-accuracy-band', 'good');
+    await submitButton(page).click();
+    await expect(page).toHaveURL(new RegExp(`/customers/${his.id}$`), { timeout: 30_000 });
+    world.adopt.edit((await submittedEditOn(his.id)).id);
+
+    // At once, from the page the phone still has; and after a reload, as the server draws it.
+    await tabBar(page).getByRole('link', { name: 'Qareen' }).click();
+    for (const how of ['by the tab', 'after a reload']) {
+      if (how === 'after a reload') await page.reload();
+      await alive(page);
+      await expect(title(page, NEAR_SHOPS), how).toBeVisible();
+      await settled(page);
+      for (const name of [TO_UPDATE_NEAR, TO_UPDATE_TODAY]) {
+        await expect(title(page, name), how).toHaveCount(0);
+      }
     }
   });
 

@@ -50,7 +50,7 @@ and it says where they are out of date ([§2.5](#25-read-first-and-what-is-stale
 | Errors and traces | Sentry (`NEXT_PUBLIC_SENTRY_DSN`) | See [§10](#10-health-and-monitoring). |
 | CI, backups, drills, checks | GitHub Actions in this repository ([`.github/workflows/`](../../.github/workflows)) | See [§4.4](#44-what-ci-does-and-what-green-means) and [§9](#9-scheduled-jobs). |
 | Schedules | Vercel cron, GitHub Actions schedules, and cron-job.org (being retired) | See [§9](#9-scheduled-jobs). |
-| Salesman's companion (Qareen) | An engine on the NMWC sales dashboard, another system; the CRM server calls it | Off unless three Production variables are set. The CRM keeps nothing of it ([OPERATIONS §5o](../OPERATIONS.md)). |
+| Salesman's companion (Qareen) | An engine on the NMWC sales dashboard, another system; the CRM server calls it | Off unless three Production variables are set. The CRM keeps nothing of it. One job a morning looks whether it is there ([§9](#9-scheduled-jobs), [OPERATIONS §5o](../OPERATIONS.md)). |
 
 Console links for each provider are in [OPERATIONS §2](../OPERATIONS.md#2-where-data-lives).
 [SECRETS-INVENTORY §2](../SECRETS-INVENTORY.md#2-runtime-variables-vercel--production--environment-variables)
@@ -943,6 +943,8 @@ Times are UTC. Oman is UTC+4, so `3-14` means 07:00–18:59 in Oman.
 | `photo-gc` | **Deletes for good** the files of photos soft-deleted more than 30 days ago, with their rows (owner decision 2026-12-19). So too the photos of a renewed credit paper that was sent back more than 30 days ago and not sent again. When R2 refuses a delete, the row is kept and the run records a failure. On a database that is not production's but with production's bucket it deletes nothing and records a skipped, healthy run ([`app/api/cron/photo-gc/route.ts`](../../app/api/cron/photo-gc/route.ts); [OPERATIONS §5n](../OPERATIONS.md)). | `0 3 * * *` | — | — | warning |
 | `retention-sweep` | The personal-data retention sweep | `30 3 * * *` | — | — | warning |
 | `email-drain` | F1 (2026-10-05, not yet merged): sends the notification e-mail digests; does nothing until `NOTIFY_EMAIL_ENABLED=on` ([OPERATIONS §5i](../OPERATIONS.md)) | `*/10 3-14 * * *` | — | — | warning |
+| `integrity-watch` | Checks the data every night, seals the ledgers and copies the seal to R2 ([OPERATIONS §5k](../OPERATIONS.md)) | `30 2 * * *` | — | — | warning |
+| `qareen-morning` | Sends the salesmen's accounts to Qareen's engine and asks whether it is up, takes the key and has made today's pages: if not, one alert, `qareen.morning`. Does nothing while Qareen is not connected ([OPERATIONS §5o](../OPERATIONS.md)) | `20 3 * * *` | — | — | warning |
 | `db-backup` | The nightly encrypted dump | — | `db-backup.yml`, `0 2 * * *` | — | **critical**; `stale` after 40 h |
 | Restore drill | The monthly proof that a restore works | — | `restore-drill.yml`, `0 4 1 * *` | — | — |
 | R2 bucket settings | Checks backup retention and photo versioning | — | `r2-config.yml`, `0 5 * * *` | — | — |
@@ -989,7 +991,7 @@ How the schedules authenticate and where to look:
 | Service status page (`/status`) | Six service-level objectives, measured live, and the list of scheduled jobs | For the Data Steward and the Managers. The targets are in [SERVICE-LEVELS.md](../SERVICE-LEVELS.md). |
 | Sentry | Unhandled errors from the server, edge and browser. It traces 10% of requests. | Search for a user's error **Reference** as the `digest` tag ([OPERATIONS §5g](../OPERATIONS.md#5g-finding-what-happened--logs-and-the-error-reference-item-10-2026-09-27)). |
 | Vercel logs | Every request. `request.error` lines carry the Reference. | Kept for 30 days only with Observability Plus. Confirming that it is on is still open ([HANDOVER §6.2](../HANDOVER.md#62-only-the-owner-can-do-or-must-confirm)). |
-| Alert webhook (`ALERT_WEBHOOK_URL`) | Pushes `cron.failed`, `sla.escalated` and `import.rejections` to a chat channel | **Recorded as not set.** Until it is set, nothing is pushed and you must look for yourself ([OPERATIONS §5f](../OPERATIONS.md#5f-outbound-alerts--the-only-way-this-system-can-reach-you-gap-2-2026-09-24)). |
+| Alert webhook (`ALERT_WEBHOOK_URL`) | Pushes `cron.failed`, `sla.escalated`, `import.rejections`, `integrity.failed` and `qareen.morning` to a chat channel | **Recorded as not set.** Until it is set, nothing is pushed and you must look for yourself ([OPERATIONS §5f](../OPERATIONS.md#5f-outbound-alerts--the-only-way-this-system-can-reach-you-gap-2-2026-09-24)). |
 
 **The bearer value** ([`app/api/health/route.ts`](../../app/api/health/route.ts)):
 
@@ -1124,6 +1126,7 @@ start:
 | **R2 bucket settings** run is red | Which of its two checks failed | Expected until the admin tokens exist. The photo-versioning check stays red after that too, because R2 does not support versioning, until F02's backup half is decided ([§8](#8-backups-and-restores)). It never means a backup failed. |
 | A user quotes an error Reference | Vercel Logs and a Sentry search | [OPERATIONS §5g](../OPERATIONS.md#5g-finding-what-happened--logs-and-the-error-reference-item-10-2026-09-27) |
 | Every salesman reads "Qareen cannot be reached" | The `qareen.call` lines in Vercel's logs: the status and the `ref` | [OPERATIONS §5o](../OPERATIONS.md). The rest of the CRM is not affected |
+| An alert `qareen.morning`, or `qareen-morning:…` among the probe's `warnings` | Its scope: `pages`, `engine` or `key` | [OPERATIONS §5o](../OPERATIONS.md), "What watches it" |
 | A script fails with `B4: DELETE on "AuditLog" is forbidden` | Nothing is wrong: the audit tables are append-only | [OPERATIONS §5e](../OPERATIONS.md#5e-opening-an-audit-maintenance-window-owner-only) |
 | Bad data written | Stop the cause first | [OPERATIONS §6.2](../OPERATIONS.md#62-recovery-objectives), path A |
 

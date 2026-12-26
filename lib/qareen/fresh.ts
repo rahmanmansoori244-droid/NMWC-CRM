@@ -6,7 +6,7 @@
  */
 import type { Reply } from './browser';
 
-/** A page that waits for its day ("not ready yet") is read again at a return, this often. */
+/** A page that waits ("not ready yet", or made before the sales came) is read again at a return, this often. */
 const WAITING_EVERY_MS = 60_000;
 /** So long out of sight, and the server is asked even if the phone says that it is the same day. */
 const LONG_AWAY_MS = 4 * 60 * 60 * 1000;
@@ -41,7 +41,10 @@ export function look(page: {
    * would hold back his next tap, and one that is lost would take a day he can read off the screen.
    */
   good: boolean;
-  /** Not a day, but a screen that says why there is none: a kept one is always read again. */
+  /**
+   * Not a day, but a screen that says why there is none, or a day made too early
+   * (./day-view.ts waitsForMore): a kept one is always read again.
+   */
   waiting: boolean;
   awayMs: number;
   sinceReadMs: number;

@@ -93,6 +93,7 @@ describe('the two tables', () => {
       'notice.limit',
       'notice.long',
       'notice.noSignal',
+      'notice.others',
       'notice.rest',
       'notice.sendFailed',
       'notice.signedOut',
@@ -298,17 +299,17 @@ describe('the owner’s texts', () => {
     [
       'chat.privacy',
       "Qareen is the company's AI helper. Everything you write here is saved and the BI team can read it. It can be wrong — the cards on your page are the correct figures.",
-      'قرين مساعد ذكي تابع للشركة. كل ما تكتبه هنا يُحفظ ويستطيع فريق BI قراءته. قد يخطئ — الأرقام الصحيحة هي التي في صفحتك.',
+      'قرين مساعد يعمل بالذكاء الاصطناعي تابع للشركة. كل ما تكتبه هنا يُحفظ ويستطيع فريق BI قراءته. وقد يخطئ قرين — الأرقام الصحيحة هي التي في صفحتك.',
     ],
     [
       'nearby.notice',
       'Qareen uses your location to find shops near you. Your positions today are kept for 90 days and BI can see them.',
-      'يستخدم قرين موقعك ليجد المحلات القريبة منك. تُحفظ مواقعك لمدة 90 يوماً ويمكن لفريق BI الاطلاع عليها.',
+      'يستخدم قرين موقعك ليجد المحلات القريبة منك. تُحفظ مواقعك لهذا اليوم لمدة 90 يوماً ويمكن لفريق BI الاطلاع عليها.',
     ],
     [
       'notice.limit',
-      "That is all for today — I am back with tomorrow's page.",
-      'انتهت أسئلة اليوم — أعود إليك مع صفحة الغد.',
+      'That is all for today — I am back with your next page.',
+      'انتهت أسئلة اليوم — أعود إليك مع صفحتك القادمة.',
     ],
     [
       'notice.rest',

@@ -82,7 +82,7 @@ const CANNOT_BE_REACHED = 'Qareen cannot be reached just now';
 const NO_SIGNAL = 'No signal. Try again when you have signal.';
 const NOT_CHANGED = 'The language was not changed. Try again.';
 const LAST_NOT_SENT = 'Your last question was not sent.';
-const LIMIT = "That is all for today — I am back with tomorrow's page.";
+const LIMIT = 'That is all for today — I am back with your next page.';
 const RESTING = "Qareen's chat is resting just now. Your page still works.";
 const NOT_YET = "You can ask again once today's page is ready.";
 const WRITING = 'Qareen: Qareen is writing…';
@@ -113,7 +113,7 @@ describe('what stands on the page', () => {
     expect(
       screen.getByText(/Everything you write here is saved and the BI team can read it\./)
     ).toBeVisible();
-    expect(screen.getByText('Your chats of the last 30 days are kept here.')).toBeVisible();
+    expect(screen.getByText('Your chats of the last 30 days are shown here.')).toBeVisible();
     expect(chat()).toEqual([
       'Sat 1 Mar',
       'You: Question 3',

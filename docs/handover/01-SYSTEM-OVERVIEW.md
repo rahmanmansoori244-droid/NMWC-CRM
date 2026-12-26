@@ -137,13 +137,13 @@ flowchart LR
 |---|---|---|
 | Web app | Next.js 15.5 App Router, React 19, TypeScript, Tailwind 3.4. Server components and server actions. `typedRoutes` is on. | `app/`, `components/nmwc/`, `next.config.ts` |
 | Server logic | `'use server'` modules export the server actions. Shared domain and infrastructure code lives in `lib/`. | `services/*.ts`, `lib/*.ts` |
-| HTTP routes | 19 route handlers: auth, field-form submits, photos, exports, health, crons, ops, a perf probe, Qareen. | `app/api/**/route.ts` |
+| HTTP routes | 20 route handlers: auth, field-form submits, photos, exports, health, crons, ops, a perf probe, Qareen. | `app/api/**/route.ts` |
 | Auth | next-auth 5 (beta.32), Credentials provider, JWT sessions; a sign-in lasts at most 8 hours from signing in, however active (`lib/sign-in-limit.ts`, since 2026-11-11), `__Host-` cookie. | `auth.config.ts`, `lib/auth.ts`, `lib/session.ts`, `middleware.ts` |
 | Salesman's companion | Qareen (2026-12): the CRM server asks an engine on another NMWC system, each call signed. No new dependency; absent unless its three variables are set. | `lib/qareen/`, `services/qareen-actions.ts`, `app/(app)/qareen/`, `app/api/qareen/[op]`, `components/qareen/` |
 | Database | Prisma 6 on PostgreSQL hosted by Neon. 24 models, 23 migrations. | `prisma/schema.prisma`, `prisma/migrations/`, `lib/db.ts` |
 | Files | Cloudflare R2, two buckets: `nmwc-photos` (photos and documents) and `nmwc-backups` (encrypted nightly database dumps). Separate credentials per bucket. | `lib/r2.ts`, `.github/workflows/db-backup.yml` |
 | Hosting | Vercel Pro, functions in region `iad1`, `maxDuration` 60 s. | `vercel.json` |
-| Scheduled jobs | Five Vercel crons (the fifth, `email-drain`, since F1), plus GitHub Actions workflows for backups, the restore drill and R2 checks. | `vercel.json`, `.github/workflows/` |
+| Scheduled jobs | Seven Vercel crons (§4.15), plus GitHub Actions workflows for backups, the restore drill and R2 checks. | `vercel.json`, `.github/workflows/` |
 | Errors and logs | Sentry on all three runtimes, with scrubbers. Structured logs through pino, scrubbed of phones, e-mails and digit runs. No source-map upload. | `sentry.*.config.ts`, `instrumentation*.ts`, `lib/sentry-scrub.ts`, `lib/logger.ts`, `lib/scrub.ts` |
 | Excel | exceljs 4.4: import parsing and a streaming writer for exports. | `lib/excel.ts` |
 
@@ -747,6 +747,8 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
 | `/api/cron/photo-gc` | 03:00 daily | Deletes for good the files and rows of photos soft-deleted more than 30 days ago, and the photos of renewed credit papers that were sent back more than 30 days ago and not sent again (see 4.5). |
 | `/api/cron/retention-sweep` | 03:30 daily | Prunes stale rate-limit rows, notifications, cron-run rows and old import payloads, per [`docs/compliance/DATA-RETENTION-SCHEDULE.md`](../compliance/DATA-RETENTION-SCHEDULE.md). Never touches the audit ledgers. |
 | `/api/cron/email-drain` | every 10 minutes, 03:00–14:59 | F1: sends the notification e-mail digests (above). Does nothing until `NOTIFY_EMAIL_ENABLED=on`. Warning-tier heartbeat. |
+| `/api/cron/integrity-watch` | 02:30 daily | Checks the data, seals the ledgers and copies the seal to R2 ([OPERATIONS §5k](../OPERATIONS.md)). |
+| `/api/cron/qareen-morning` | 03:20 daily | Sends the list of the salesmen's accounts to Qareen's engine, and raises an alert when the engine is away, refuses the key or has not made every page of today (§4.19). Does nothing while Qareen is not connected. Warning-tier heartbeat. |
 
 - **SLA budgets:** Supervisor 8 working hours, Accountant 9. The Finance Manager, GM and
   Manager budgets are placeholders (owner question "Q-sla"). The budgets are frozen onto
@@ -769,8 +771,8 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
   ([AUDITOR-BRIEF §15](../../AUDITOR-BRIEF.md#15-docs-versus-code--known-contradictions)).
   The fallback applies only to the region-scoped Supervisor step; a GM-step breach always
   goes to all Managers and the Steward.
-- **Heartbeats:** six jobs record one (`CronHeartbeat`, plus one `CronRun` row per run)
-  through `lib/heartbeat.ts`: the five Vercel crons and the nightly backup (which reports
+- **Heartbeats:** eight jobs record one (`CronHeartbeat`, plus one `CronRun` row per run)
+  through `lib/heartbeat.ts`: the seven Vercel crons and the nightly backup (which reports
   through `/api/ops/backup-report`). The detailed `/api/health` alarms on a failed, stale
   or never-run job.
 
@@ -804,8 +806,9 @@ is retired
   (`lib/health.ts`).
 - `/status` (Steward and Manager): service levels against
   [`docs/SERVICE-LEVELS.md`](../SERVICE-LEVELS.md), computed by `lib/service-levels.ts`.
-- `lib/alert.ts` posts three event types (`sla.escalated`, `cron.failed`,
-  `import.rejections`) to `ALERT_WEBHOOK_URL`. Unset, it does nothing.
+- `lib/alert.ts` posts five event types (`sla.escalated`, `cron.failed`,
+  `import.rejections`, `integrity.failed`, `qareen.morning`) to `ALERT_WEBHOOK_URL`. Unset,
+  it does nothing.
 - `npm run smoke` (`scripts/ops/smoke.ts`) makes read-only, anonymous checks against
   production. Run it before and after any production change.
 
@@ -888,12 +891,21 @@ the owner has switched it on ([OPERATIONS §5o](../OPERATIONS.md)). The app stil
   page that is alive talks to `app/api/qareen/[op]`, which runs the server actions. The CRM
   works out no figure and keeps none of the answers.
 - **Who is asking** is his CRM account id, read again from the database at each call
-  (`lib/qareen/identity.ts`). The dashboard's administrator links the accounts.
+  (`lib/qareen/identity.ts`). The dashboard's administrator links the accounts, from a list
+  that the CRM sends every morning (`lib/qareen/accounts.ts`): salesmen only, also those who
+  never opened Qareen.
 - **Language.** English or Arabic, for these two screens only (`lib/qareen/i18n.ts`).
 - **Shops near him.** After he has pressed "Use my location" on the screen, his position goes
   to the dashboard each time he opens it on a working day between 06:00 and 20:00, and whenever
   he presses. The CRM keeps none; the audit log says that he agreed, and when.
-- **When the engine does not answer,** the screen says so and the rest of the CRM goes on.
+- **Customer data to update.** One card is the CRM's own: which shops of today's plan, or near him,
+  are customers of his route here and lack something that the update form asks for. The dashboard
+  sends codes; the CRM looks them up in its own database (`lib/his-shops.ts`, `lib/shop-gaps.ts`)
+  and tells it nothing. "Update" opens the form.
+- **The names of the shops** on his cards open his own customers in the CRM; other names are text.
+- **When the engine does not answer,** the screen says so and the rest of the CRM goes on. The
+  operators hear of it once a day, from the morning check (§4.15,
+  [OPERATIONS §5o](../OPERATIONS.md)).
 
 ---
 

@@ -42,7 +42,15 @@ export type Phase =
  * said that it has no signal, or his sign-in has ended. As it was when it failed, not later.
  */
 type Why = 'noSignal' | 'signedOut';
-export type Notice = 'busy' | 'rest' | 'long' | 'sendFailed' | 'tapFailed' | 'notConnected' | Why;
+export type Notice =
+  | 'busy'
+  | 'rest'
+  | 'others'
+  | 'long'
+  | 'sendFailed'
+  | 'tapFailed'
+  | 'notConnected'
+  | Why;
 
 export type ChatState = {
   /** 'shown', or why there is only a card. */
@@ -287,7 +295,7 @@ function withPage(s: ChatState, p: ChatPage, now: number): ChatState {
     filledFor: retryKey ?? s.filledFor,
     phase,
     // It came, so he is signed in.
-    notice: waits ? without(said, 'rest', 'signedOut') : without(said, 'rest', 'signedOut', 'busy'),
+    notice: without(said, 'rest', 'others', 'signedOut', ...(waits ? [] : (['busy'] as const))),
     earlier: s.earlier === 'signedOut' ? 'idle' : s.earlier,
     old: null,
     signedOut: 0,
@@ -395,7 +403,7 @@ function answered(s: ChatState, sent: Sent, a: AskAnswer, sentAt: number): ChatS
     case 'allowance':
       return { ...refused, left: 0 };
     case 'resting':
-      return { ...refused, notice: 'rest' };
+      return { ...refused, notice: a.soon ? 'others' : 'rest' };
     case 'too_long':
       return { ...refused, notice: 'long' };
     case 'busy':

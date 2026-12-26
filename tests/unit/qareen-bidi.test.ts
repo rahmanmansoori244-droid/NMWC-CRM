@@ -96,6 +96,8 @@ describe('the pieces put together are the sentence, letter for letter', () => {
     ['one letter and spaces', `A${' '.repeat(4_999)}`],
     ['letters, each with a digit', 'A1 '],
     ['numbers of customers without an end', 'A111-'],
+    ['numbers of customers one after the other', 'A111 '],
+    ['a branch without an end', 'A111-B B'],
     ['a currency without an amount', 'OMR '],
     ['amounts without a space', 'OMR 5'],
     ['Arabic letters, each with a digit', 'س1'],
@@ -136,6 +138,29 @@ describe('in an Arabic sentence', () => {
   it('a customer’s number is one piece, in either of its forms', () => {
     expect(kept('ZZ4401-B7 · زيارة قبل 3 أيام', 'ar')).toEqual(['isolate: ZZ4401-B7']);
     expect(kept('ZZ-4401 · زيارة قبل 3 أيام', 'ar')).toEqual(['isolate: ZZ-4401']);
+  });
+
+  it('and with a branch that holds a space or a dot, before the line goes on or in its bracket', () => {
+    for (const code of ['ZZ4401-C7 8TH', 'ZZ4401-C12 AL', 'ZZ4401-W.K', 'ZZ4401-SUR H', 'ZZ4401-B7 A 2']) {
+      expect(kept(`${code} · زيارة قبل 3 أيام`, 'ar')).toEqual([`isolate: ${code}`]);
+      expect(kept(`Blue Door (${code}): زيارة قبل 3 أيام`, 'ar', ['Blue Door'])).toEqual(['name: Blue Door', `isolate: ${code}`]);
+      expect(kept(`${code} · last visit 3 days ago`, 'en')).toEqual([`isolate: ${code}`]);
+    }
+    // Nothing that only follows a number becomes a part of it: not an amount, not a word of the sentence.
+    expect(kept('ZZ4401 OMR 64 · زيارة قبل 3 أيام', 'ar')).toEqual(['isolate: ZZ4401', 'nowrap: OMR 64']);
+    expect(kept('ZZ4401-B7. Tea 330ml', 'en')).toEqual(['isolate: ZZ4401-B7']);
+  });
+
+  it('a name that ends a sentence and the shop that begins the next are two pieces', () => {
+    const text = 'Blue Door: زيارة قبل 3 أيام · عليه OMR 64 — لدى Colleague Name. Corner Step: زيارة قبل 9 أيام.';
+    expect(kept(text, 'ar', ['Blue Door', 'Corner Step'])).toEqual([
+      'name: Blue Door',
+      'nowrap: OMR 64',
+      'isolate: Colleague Name',
+      'name: Corner Step',
+    ]);
+    // A known name inside a longer one does not cut it.
+    expect(kept('جرّب: Green Tea Shop', 'ar', ['Tea'])).toEqual(['isolate: Green Tea Shop']);
   });
 
   it('an amount, a percentage and a range are one piece each, and do not break across lines', () => {
