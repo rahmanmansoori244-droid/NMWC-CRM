@@ -19,7 +19,8 @@
 -- Locks: a foreign key takes SHARE ROW EXCLUSIVE on the table it points at, so a
 -- write to Branch or Route waits for the moment this takes. The new tables are
 -- empty: nothing is scanned. After 10 seconds of waiting for a long write it gives
--- up, nothing is changed, and it can be run again.
+-- up and nothing is changed. Prisma then refuses the next deploy until this one is
+-- marked rolled back (docs/OPERATIONS.md §5, "A migration refused by a lock").
 --
 -- Going back: an older build does not know the tables and runs as before; leave
 -- them there. Taking them away is a migration of its own (DROP TABLE "BranchPlan";

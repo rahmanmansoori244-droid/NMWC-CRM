@@ -6,7 +6,7 @@
  * engine; and for a route without a plan, or while Qareen is not connected, the page is the one it
  * was (today-pagination.test.tsx, which knows no plan, is the other half of that).
  *
- * How Postgres reads the two questions: tests/integration/route-plan.test.ts. All data is made up.
+ * How Postgres reads the two questions: tests/integration/route-plan.test.tsx. All data is made up.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';

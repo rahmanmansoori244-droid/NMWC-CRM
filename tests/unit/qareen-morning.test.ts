@@ -102,6 +102,7 @@ import { heartbeatReport, type HeartbeatRow } from '@/lib/heartbeat';
 import { qareenAccounts } from '@/lib/qareen/accounts';
 import { sendQareenAccounts } from '@/lib/qareen/client';
 import { qareenIdentity } from '@/lib/qareen/identity';
+import { KEEP_PLAN_MS } from '@/lib/route-plan-db';
 import { startFakeQareen, type Plan, type Seen } from '../e2e/launch/support/fake-qareen';
 
 const HOOK = 'https://hooks.example.test/made-up/HOOKSECRET';
@@ -632,13 +633,31 @@ describe('RoutePro’s plan, for Today', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     try {
       const running = run();
-      await vi.waitFor(() => expect(h.tables.done).toEqual(['customers 3']));
+      await vi.waitFor(() => expect(h.tables.done.at(-1)).toBe('customers 3'));
       await vi.advanceTimersByTimeAsync(15_000);
       expect((await running).body).toMatchObject({ accounts: 3, pages: 8, dbErrors: 1 });
     } finally {
       vi.useRealTimers();
     }
     expect(probe()).toEqual(FAILED);
+  });
+
+  it('the database is as slow as it may be, and the plan is kept: the run waits for it, and says so', async () => {
+    await plan({ routePlan: routePlan(THREE) });
+    let answer = () => {};
+    h.tables.hangsAt = 'customers 3';
+    h.tables.until = new Promise<void>((done) => (answer = done));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      const running = run();
+      await vi.waitFor(() => expect(h.tables.done.at(-1)).toBe('customers 3'));
+      await vi.advanceTimersByTimeAsync(KEEP_PLAN_MS);
+      answer();
+      expect((await running).body).toMatchObject({ planShops: 3, dbErrors: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(kept()).toHaveLength(3);
   });
 });
 

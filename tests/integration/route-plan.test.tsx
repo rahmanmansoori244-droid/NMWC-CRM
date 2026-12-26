@@ -5,7 +5,7 @@
  * real one, on real rows.
  *
  *   - the plan is replaced as a whole or not at all: an answer that is empty or much smaller, a rule
- *     of the database that says no in the middle, two runs at once;
+ *     of the database that says no in the middle, two runs at once, a run that stands still;
  *   - nothing is written when nothing has changed, and never a row of Branch or of its history;
  *   - a shop that has another route, or was archived, since the morning is on nobody's Today by the
  *     old plan;
@@ -49,6 +49,14 @@ vi.mock('@/lib/tz', async (original) => ({
   ...(await original<typeof import('@/lib/tz')>()),
   omanDayOfWeek: () => h.day,
 }));
+
+type Work = (tx: Prisma.TransactionClient) => Promise<unknown>;
+/** Something that is waited for, and how to say that it is there. */
+const gate = () => {
+  let open = () => {};
+  const opened = new Promise<void>((done) => (open = done));
+  return { open, opened };
+};
 
 describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
   let prisma: PrismaClient;
@@ -279,6 +287,85 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     );
   });
 
+  it('a run that waits for another one goes by the CRM’s shops as they are when its turn comes', async () => {
+    await keepPlan(plan());
+    const locked = gate();
+    const released = gate();
+    const first = prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('nmwc:route-plan', 42))`;
+        locked.open();
+        await released.opened;
+      },
+      { timeout: 60_000 }
+    );
+    const waiting = () => prisma.$queryRaw<unknown[]>`
+      SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+    const putA = (routeId: string) =>
+      db.branch.update({ where: { id: shop.A! }, data: { routeId } });
+    try {
+      await Promise.race([locked.opened, first]);
+      const second = keepPlan(plan({ version: 'v2' }));
+      await vi.waitFor(async () => expect(await waiting()).toHaveLength(1), { timeout: 10_000 });
+      await putA(w.routes[1]!);
+      released.open();
+      expect(await second).toEqual({
+        outcome: 'replaced',
+        shops: 2,
+        notFound: 0,
+        otherRoute: 1,
+      });
+      expect(await daysOf()).toEqual({ B: 'WED', C: 'SAT' });
+    } finally {
+      released.open();
+      await first;
+      await putA(w.route);
+    }
+  });
+
+  it('a run that stands still in the middle: Postgres ends it, and no shop stays locked', async () => {
+    await keepPlan(plan());
+    const before = await kept();
+    const written = gate();
+    const awake = gate();
+    /** A server that has answered may stand still: nothing runs in it, not even Prisma's own limit. */
+    const standsStill = (work: Work) =>
+      prisma.$transaction(
+        async (tx) => {
+          await work(tx);
+          written.open();
+          await awake.opened;
+        },
+        { timeout: 120_000 }
+      );
+    vi.doMock('@/lib/db', () => ({ prisma: { $transaction: standsStill } }));
+    vi.resetModules();
+    try {
+      const { keepPlan: keepAndStop } = await import('@/lib/route-plan-db');
+      const run = keepAndStop(plan({ version: 'v2' })).catch((err: unknown) => err);
+      const came = await Promise.race([written.opened.then(() => 'written'), run]);
+      expect(came).toBe('written');
+      // A new photo of the shop takes its row for itself (services/photos.ts). It waits this long here.
+      const photo = prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SET LOCAL lock_timeout = '15s'`;
+          return tx.$queryRaw`SELECT "id" FROM "Branch" WHERE "id" = ${shop.A!} FOR UPDATE`;
+        },
+        { timeout: 30_000 }
+      );
+      await expect(photo).resolves.toEqual([{ id: shop.A }]);
+      awake.open();
+      expect(await run).toBeInstanceOf(Error);
+    } finally {
+      awake.open();
+      vi.doUnmock('@/lib/db');
+      vi.resetModules();
+    }
+    expect(await kept()).toEqual(before);
+    expect(await keepPlan(plan({ version: 'v2' }))).toMatchObject({ outcome: 'replaced' });
+  });
+
   it('a shop that gets another route, or is archived, leaves his Today at once, and the plan the next morning', async () => {
     const [, routeB] = w.routes;
     const put = (id: string, data: Prisma.BranchUncheckedUpdateInput) =>
@@ -355,15 +442,12 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     const [role] = await prisma.$queryRaw<{ n: number }[]>`
       SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'nmwc_app'`;
     if (role!.n === 0) return; // set up by app-role.ts in CI and in the local run
-    type Work = (tx: Prisma.TransactionClient) => Promise<unknown>;
     const asApp = (work: Work, options?: { maxWait?: number; timeout?: number }) =>
       prisma.$transaction(async (tx) => {
         await tx.$executeRawUnsafe('SET LOCAL ROLE nmwc_app');
         return work(tx);
       }, options);
-    vi.doMock('@/lib/db', () => ({
-      prisma: { route: prisma.route, customer: prisma.customer, $transaction: asApp },
-    }));
+    vi.doMock('@/lib/db', () => ({ prisma: { $transaction: asApp } }));
     vi.resetModules();
     try {
       const { keepPlan: keepAsApp } = await import('@/lib/route-plan-db');

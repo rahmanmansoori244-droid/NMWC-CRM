@@ -19,11 +19,21 @@ import { placePlan, type CrmCustomer, type EnginePlan } from './route-plan';
 const LOT = 1_000;
 const CAUSE = { actorId: null, source: src.cron('qareen-morning') } as const;
 /**
- * A shop whose photo is being approved is locked for that moment, and a row about it waits. Postgres
- * ends a wait that lasts: the old plan stays then, and tomorrow is another morning. SET takes no
- * bound parameter; this is a constant.
+ * How long a run may wait for a connection, and how long the rest of it may take. The job waits a
+ * little longer than both (app/api/cron/qareen-morning), so what it says is what is kept.
  */
-const SET_TIMEOUT = Prisma.raw('SET LOCAL statement_timeout = 10000');
+const LIMITS = { maxWait: 2_000, timeout: 12_000 } as const;
+export const KEEP_PLAN_MS = LIMITS.maxWait + LIMITS.timeout;
+/**
+ * Prisma looks at its limit between two statements only, so Postgres has two of its own. A shop whose
+ * photo is being saved is locked for that moment, and a row about it waits: a wait that lasts is
+ * ended. And so is a transaction that nobody goes on with, because a process that has answered may
+ * stand still, and every shop of the plan would stay locked against its photos. The old plan stays
+ * then, and tomorrow is another morning.
+ */
+const SET_LIMITS = Prisma.sql`
+  SELECT set_config('statement_timeout', '10000', true),
+         set_config('idle_in_transaction_session_timeout', '5000', true)`;
 
 export type KeptPlan = {
   /** `held`: the answer was empty, or much smaller than what is kept. That stays. */
@@ -41,15 +51,16 @@ export type KeptPlan = {
  * archived, one on another route.
  */
 export async function keepPlan(plan: EnginePlan | null): Promise<KeptPlan> {
-  const placed = plan && placePlan(plan, ...(await crmShopsOf(plan)));
-  const { notFound, otherRoute } = placed ?? { notFound: 0, otherRoute: 0 };
   return withChangeContext(
     prisma,
     CAUSE,
     async (tx): Promise<KeptPlan> => {
-      await tx.$executeRaw(SET_TIMEOUT);
-      // Two runs at once: the second waits here, and then finds what the first has kept.
+      await tx.$executeRaw(SET_LIMITS);
+      // Two runs at once: the second waits here, and then finds what the first has kept, and the
+      // CRM's shops as they are by then.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('nmwc:route-plan', 42))`;
+      const placed = plan && placePlan(plan, ...(await crmShopsOf(tx, plan)));
+      const { notFound, otherRoute } = placed ?? { notFound: 0, otherRoute: 0 };
       const routes = await tx.routePlan.findMany({
         select: { routeId: true, version: true, planDate: true },
       });
@@ -93,20 +104,21 @@ export async function keepPlan(plan: EnginePlan | null): Promise<KeptPlan> {
       for (const some of inLots(placed.shops)) await tx.branchPlan.createMany({ data: some });
       return { outcome: 'replaced', shops: placed.shops.length, notFound, otherRoute };
     },
-    { maxWait: 5_000, timeout: 12_000 }
+    LIMITS
   );
 }
 
 /** The CRM's routes, and the customers the plan names, with all their shops. */
 async function crmShopsOf(
+  tx: Prisma.TransactionClient,
   plan: EnginePlan
 ): Promise<[{ id: string; code: string }[], CrmCustomer[]]> {
-  const routes = await prisma.route.findMany({ select: { id: true, code: true } });
+  const routes = await tx.route.findMany({ select: { id: true, code: true } });
   const customers: CrmCustomer[] = [];
   const codes = [...new Set(plan.rows.map((r) => engineCustomerCode(r.customerNo)))];
   // Customer.nmwcCode (unique) and Customer.temixCode are indexed, and Branch by customerId.
   for (const some of inLots(codes)) {
-    const found = await prisma.customer.findMany({
+    const found = await tx.customer.findMany({
       where: { OR: [{ nmwcCode: { in: some } }, { temixCode: { in: some } }], deletedAt: null },
       select: {
         nmwcCode: true,
