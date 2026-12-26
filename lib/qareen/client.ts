@@ -6,27 +6,32 @@ import 'server-only';
  * that is not of the agreed size, or whose needed fields do not fit, is one result,
  * `unreachable`; the reason goes to the log as a code, with the engine's own reference. An item
  * or a side text that does not fit is left out, and the log says `left_out`.
- * Never logged: the key, a signature, who asked, his words, an answer, the engine's address.
+ * Never logged: the key, a signature, who asked, his words, an answer, a row of the list of
+ * accounts, the engine's address.
  */
 import { createHash, createHmac } from 'node:crypto';
 import { logger } from '@/lib/logger';
 import { checkLimitLocal } from '@/lib/rate-limit';
 import { omanDateISO } from '@/lib/tz';
+import type { QareenAccount } from './accounts';
 import { qareenConfigured } from './config';
 import type { QareenActor } from './identity';
 import type { QareenLang } from './lang';
 import {
   QAREEN_API,
+  parseAccounts,
   parseAsk,
   parseChat,
   parseDay,
   parseDone,
+  parseHealth,
   parseNearby,
   parseTurn,
   type AskAnswer,
   type ChatAnswer,
   type DayAnswer,
   type DoneAnswer,
+  type HealthAnswer,
   type NearbyAnswer,
   type Parsed,
   type PollAnswer,
@@ -50,6 +55,8 @@ const MAX_OBJECTS = 5_000;
  * known: one of them in a loop must not use it up. An ordinary day never meets this limit.
  */
 const PER_SALESMAN = { capacity: 120, refillPerSec: 2 };
+/** The morning job asks for nobody: a bucket of its own. No account's id is this short. */
+const NOBODY = 'morning';
 /** The contract's error codes: the only words of a refusal that reach a log. */
 const ERROR_CODES = new Set([
   'bad_request',
@@ -97,12 +104,13 @@ export function sign(input: {
   };
 }
 
-type Op = 'day' | 'chat' | 'ask' | 'poll' | 'done' | 'location' | 'nearby';
+type Op = 'day' | 'chat' | 'ask' | 'poll' | 'done' | 'location' | 'nearby' | 'accounts' | 'health';
 type Call<T> = {
   op: Op;
   method: 'GET' | 'POST';
   path: string;
-  actor: QareenActor;
+  /** Null on the two calls of the morning job: they are about nobody who is signed in. */
+  actor: QareenActor | null;
   body?: Record<string, unknown>;
   timeoutMs?: number;
   parse: (json: unknown) => Parsed<T>;
@@ -165,10 +173,12 @@ async function call<T>(c: Call<T>): Promise<Raw<T>> {
     write(level, code);
     return { state: 'unreachable', code };
   };
-  if (!checkLimitLocal(`qareen:${c.actor.id}`, PER_SALESMAN).ok) return lost('too_many');
+  const bucket = `qareen:${c.actor?.id ?? NOBODY}`;
+  if (!checkLimitLocal(bucket, PER_SALESMAN).ok) return lost('too_many');
   try {
     const url = new URL(BASE + c.path, new URL((process.env.NMWC_ENGINE_URL ?? '').trim()).origin);
-    const actor = Buffer.from(JSON.stringify(c.actor), 'utf8').toString('base64url');
+    const actor =
+      c.actor === null ? null : Buffer.from(JSON.stringify(c.actor), 'utf8').toString('base64url');
     // One set of bytes: hashed and sent.
     const bytes = c.body === undefined ? null : new TextEncoder().encode(JSON.stringify(c.body));
     const res = await fetch(url, {
@@ -308,4 +318,31 @@ export async function getQareenNearby(
 ): Promise<QareenResult<NearbyAnswer>> {
   const path = `/me/nearby?lang=${lang}`;
   return plain(await call({ op: 'nearby', method: 'GET', path, actor, parse: parseNearby }));
+}
+
+/**
+ * `refused`: the engine itself refuses the key, its id or our clock, and every call fails until
+ * that is put right. Whatever else is no answer is `unreachable`.
+ */
+const orRefused = <T>(r: Raw<T>): QareenResult<T> | { state: 'refused' } =>
+  r.state === 'unreachable' && r.code === 'unauthorized' ? { state: 'refused' } : plain(r);
+
+/** The salesmen's accounts, for whoever links them at the engine. It takes all of them or none. */
+export async function sendQareenAccounts(
+  accounts: QareenAccount[]
+): Promise<QareenResult<null> | { state: 'refused' }> {
+  const path = '/accounts/sync';
+  const body = { accounts };
+  return orRefused(
+    await call({ op: 'accounts', method: 'POST', path, actor: null, body, parse: parseAccounts })
+  );
+}
+
+/** Whether the engine is up, takes our key and has made the pages of today. */
+export async function getQareenHealth(): Promise<
+  QareenResult<HealthAnswer> | { state: 'refused' }
+> {
+  return orRefused(
+    await call({ op: 'health', method: 'GET', path: '/health', actor: null, parse: parseHealth })
+  );
 }

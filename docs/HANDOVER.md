@@ -311,7 +311,8 @@ back; PDF files.
   The two systems stay separate.
 - **Sign-in.** One sign-in, the CRM's. The dashboard knows a salesman by his CRM account id,
   never by his sign-in name, so a hand-over of a route never shows one man another's page. The
-  dashboard's administrator links the accounts.
+  dashboard's administrator links the accounts, from a list of the salesmen's accounts that
+  the CRM sends there every morning (since 2026-12-26).
 - **Where.** The first tab for a salesman. The CRM still opens on **Today**.
 - **Language.** He can switch Qareen's screens between English and Arabic; no other screen of
   the CRM has Arabic. This narrows the answer of May 2026, "English only" (`docs/BUILD-REPORT.md`).

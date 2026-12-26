@@ -107,7 +107,7 @@ describe('the registry', () => {
     // Every listed job is a job the schedule knows.
     for (const key of ALERTING_JOBS) expect(Object.keys(HEARTBEAT_EXPECTATIONS)).toContain(key);
     // The housekeeping and courtesy jobs are not listed: their missed runs are information.
-    for (const key of ['keep-warm', 'email-drain', 'photo-gc', 'retention-sweep']) {
+    for (const key of ['keep-warm', 'email-drain', 'photo-gc', 'retention-sweep', 'qareen-morning']) {
       expect(Object.keys(HEARTBEAT_EXPECTATIONS)).toContain(key);
       expect(ALERTING_JOBS).not.toContain(key);
     }

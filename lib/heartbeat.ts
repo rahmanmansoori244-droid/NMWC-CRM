@@ -25,7 +25,8 @@ export type HeartbeatKey =
   | 'db-backup'
   | 'retention-sweep'
   | 'email-drain'
-  | 'integrity-watch';
+  | 'integrity-watch'
+  | 'qareen-morning';
 
 /**
  * Item 11 (re-benchmark, 2026-09-24): "health goes red for minor things".
@@ -117,6 +118,17 @@ export const HEARTBEAT_EXPECTATIONS: Record<HeartbeatKey, HeartbeatExpectation> 
     severity: 'warning',
     everyMinutes: 24 * 60,
     staleAfterMinutes: 36 * 60,
+  },
+  // vercel.json crons: '20 3 * * *' (07:20 Oman; the engine makes the salesmen's pages at
+  // 06:30, docs/OPERATIONS.md 5o). The CRM works without Qareen: warning. What the check
+  // finds is no failed run: it raises its own alert (`qareen.morning`) and stands here under
+  // `lookAt`. With Qareen not connected a run is a healthy one. 36 h, as above.
+  'qareen-morning': {
+    label: 'Qareen morning check',
+    severity: 'warning',
+    everyMinutes: 24 * 60,
+    staleAfterMinutes: 36 * 60,
+    lookAt: ['unreachable', 'keyRefused', 'missing', 'leftOut'],
   },
 };
 

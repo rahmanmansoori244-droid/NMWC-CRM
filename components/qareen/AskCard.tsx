@@ -23,6 +23,8 @@ import { useLive } from './use-return';
 /** Why his tap did not take him into the chat. */
 const TOLD = {
   busy: 'notice.busy',
+  others: 'notice.others',
+  rest: 'notice.rest',
   failed: 'state.unreachable.title',
   no_signal: 'notice.noSignal',
 } as const;
@@ -56,15 +58,18 @@ export function AskCard({
       setState('idle');
       return day.leave();
     }
-    if (r.kind === 'answered' && r.body.outcome !== 'busy') {
+    // Not taken (an earlier one is still being answered, too many are asking, or the chat rests): he
+    // is told here, where he tapped. The chat would open and say nothing of it.
+    if (r.kind === 'answered' && r.body.outcome === 'busy') return setState('busy');
+    if (r.kind === 'answered' && r.body.outcome === 'resting')
+      return setState(r.body.soon ? 'others' : 'rest');
+    if (r.kind === 'answered') {
       setState('idle');
       // Not if he has gone on meanwhile: what came of it stands in the chat, whenever he opens it.
       if (day.stays()) go(() => router.push('/qareen/chat'));
       return;
     }
-    // An earlier question is still being answered: this one was not asked, and he is told here.
-    if (r.kind === 'answered') setState('busy');
-    else setState(noSignal() ? 'no_signal' : 'failed');
+    setState(noSignal() ? 'no_signal' : 'failed');
   }
   const off = state === 'asking' || going;
 

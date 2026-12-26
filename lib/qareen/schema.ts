@@ -275,6 +275,12 @@ const notTaken = z.object({
   soon: z.boolean().optional().catch(undefined),
 });
 const done = z.object({ ok: z.literal(true), already: z.boolean().catch(false) });
+/** `/health`, for the morning job: null when the engine cannot tell. Numbers of people, no name. */
+const health = z.object({
+  today: orNull(
+    z.object({ workingDay: z.boolean(), pilots: count, pages: count, linked: orNull(count) })
+  ),
+});
 /**
  * The shops near him. The contract text of the two location calls is not here yet (2026-12-23),
  * so the reader takes the list and one word, `source`, and nothing else can fail it. The raw
@@ -305,6 +311,11 @@ export type AskAnswer =
   | { outcome: 'not_ready'; status: QareenStatus };
 export type PollAnswer = PolledTurn | ClosedAnswer;
 export type DoneAnswer = z.output<typeof done> | ClosedAnswer;
+/**
+ * `pilots`: the salesmen who should have a page today. `pages`: how many of those are made.
+ * `linked`: how many of these salesmen have a linked CRM account.
+ */
+export type HealthAnswer = z.output<typeof health>;
 /**
  * `ofRoute`: the engine says that this is his route's list, not one near a position. A status that
  * comes alone: the page it was asked from is out of date.
@@ -347,13 +358,18 @@ const statusAlone = (status: ClosedStatus): Parsed<ClosedAnswer> => ({
   strange: status === 'not_salesman',
 });
 
-/** Every answer is an object of the agreed API and names no status we do not know. */
-function envelope(json: unknown): { ok: true; o: Record<string, unknown> } | Refused {
+type Envelope = { ok: true; o: Record<string, unknown> } | Refused;
+/** Every answer is an object of the agreed API. */
+function ofTheApi(json: unknown): Envelope {
   const o = objectOf(json);
   if (!o) return refused('bad_shape');
-  if (o.api !== QAREEN_API) return refused('wrong_api');
-  if (o.status != null && !isIn(STATUSES, o.status)) return unknownCode(o.status);
-  return { ok: true, o };
+  return o.api === QAREEN_API ? { ok: true, o } : refused('wrong_api');
+}
+/** And one about a salesman names no status we do not know. */
+function envelope(json: unknown): Envelope {
+  const e = ofTheApi(json);
+  if (e.ok && e.o.status != null && !isIn(STATUSES, e.o.status)) return unknownCode(e.o.status);
+  return e;
 }
 /** What to log about a turn whose state or code we do not know. */
 function strangeTurn(m: unknown): string | null {
@@ -438,4 +454,16 @@ export function parseNearby(json: unknown): Parsed<NearbyAnswer> {
   const odd = outcome != null && !isIn(['stored', 'outside_oman'], outcome);
   const code = odd ? `unknown:${shown(outcome)}` : shown(outcome ?? status ?? 'list');
   return fits<NearbyAnswer>(nearby, json, code, odd);
+}
+
+/** POST /accounts/sync. The engine takes the whole list or refuses it: nothing else is needed. */
+export function parseAccounts(json: unknown): Parsed<null> {
+  const e = ofTheApi(json);
+  return e.ok ? { ok: true, value: null, code: 'taken', strange: false } : e;
+}
+
+/** GET /health. That there is an answer says that the engine is up and takes our key. */
+export function parseHealth(json: unknown): Parsed<HealthAnswer> {
+  const e = ofTheApi(json);
+  return e.ok ? fits<HealthAnswer>(health, json, 'up') : e;
 }

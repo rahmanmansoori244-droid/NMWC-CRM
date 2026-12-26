@@ -37,7 +37,9 @@ export type AlertEvent =
   | 'cron.failed'
   | 'import.rejections'
   // Gap 29: the nightly integrity check found problems (counts only).
-  | 'integrity.failed';
+  | 'integrity.failed'
+  // Qareen (2026-12): what the morning check found (app/api/cron/qareen-morning; counts only).
+  | 'qareen.morning';
 
 export type AlertSeverity = 'info' | 'warn' | 'critical';
 

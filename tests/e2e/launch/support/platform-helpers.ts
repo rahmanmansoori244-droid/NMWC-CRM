@@ -589,7 +589,7 @@ export async function seedOutboxNotifications(
 
 // ── cron bookkeeping (read-only) ──────────────────────────────────────────────
 
-export const CRON_KEYS = ['photo-gc', 'retention-sweep', 'keep-warm', 'sla-escalate', 'email-drain'] as const;
+export const CRON_KEYS = ['photo-gc', 'retention-sweep', 'keep-warm', 'sla-escalate', 'email-drain', 'qareen-morning'] as const;
 
 export async function cronRunsByKey(): Promise<Record<string, number>> {
   const rows = await db.cronHeartbeat.findMany({ where: { key: { in: [...CRON_KEYS] } }, select: { key: true, runs: true } });

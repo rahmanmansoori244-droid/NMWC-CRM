@@ -427,7 +427,7 @@ Built: a salesman's day, his chat and the shops near him, drawn from an engine o
 
 | Question | Default built | P |
 |---|---|---|
-| **The register's blanks** (DATA-RESIDENCY-REGISTER P10, P11 and action 4c): where the dashboard runs, under which agreements, how long it keeps a salesman's words, who besides BI reads them and sees where he was, whether the salesmen were told. | [marked **[OWNER]**] | P1 |
+| **The register's blanks** (DATA-RESIDENCY-REGISTER P10, P11 and action 4c): where the dashboard runs, under which agreements, how long it keeps a salesman's words, who besides BI reads them and sees where he was, whether the salesmen were told. Since 2026-12-26 the last one is about every salesman: the list of accounts that goes there every morning also names the men who never open Qareen, and those whose account is switched off. | [marked **[OWNER]**] | P1 |
 | **The words.** The privacy notice and twelve more lines are approved, in English only (`lib/qareen/i18n.ts` names them). All the other wording is the owner's draft until he has seen sample pages, and the Arabic waits for a native reader. Three remarks for that reader: in the privacy notice "it can be wrong" can be read as said of the BI team, "switched off for you" does not sound natural, and the Arabic of the five lines of 2026-12-24 was written here, not by the owner. | [the drafts, word for word] | P1 |
 | **The contract text** of the engine's two location calls; above all its word for his route's list, read as `route`: "Location is off" and "Your position was not found" stand only under such a list or this morning's, so with another word both would be missing under every newer one. And whether its list can be "near his last position" after he switched location off, or when no position was found: he reads no reason under that one, and a reason there needs a sentence from the owner. | [read with tolerance: only the list and whether it is his route's] | P2 |
 | **Lines without an approved text:** the phone is looking for his position; a title for the location card where the day has no such list. | [none: the button turns until there is an answer, and the card stands without a title and without a chip] | P2 |
@@ -556,7 +556,7 @@ The source is AUDITOR-BRIEF Appendix B.
 
 - **Branches.** `git branch -r --no-merged origin/main` can list a branch that was in fact merged: a PR merged with GitHub's Rebase and merge lands as new commits. (A merge executed by pushing the CI-green commit keeps the branch's own commits, C10.) Check `gh pr list` before deleting any branch. **Who:** Engineer. **Effort:** S. **P3.**
 - **Worktrees.** Old agent worktrees under `.claude/worktrees/` on the previous owner's machine are removed only with the owner (HANDOVER §6.4). **On Windows**, `git worktree remove --force` follows a `node_modules` junction and empties the folder it points to. Remove the junction first (`cmd /c rmdir <worktree>\node_modules`), check that it is gone, then remove the worktree. **Who:** Owner with the Engineer. **Effort:** S. **P3.**
-- **Vercel's scheduler.** Vercel's documentation of December 2026 calls Cron Jobs a legacy feature that "will be migrated to Schedules in the future". It names no date and does not say what becomes of `crons` in `vercel.json`, on which six jobs depend, the nightly watch and the photo clean-up among them. Read Vercel's notices. When a date is named, plan the move, and check on Service status afterwards that every job still runs. **Who:** Engineer. **Effort:** S–M. **P3.**
+- **Vercel's scheduler.** Vercel's documentation of December 2026 calls Cron Jobs a legacy feature that "will be migrated to Schedules in the future". It names no date and does not say what becomes of `crons` in `vercel.json`, on which seven jobs depend, the nightly watch and the photo clean-up among them. Read Vercel's notices. When a date is named, plan the move, and check on Service status afterwards that every job still runs. **Who:** Engineer. **Effort:** S–M. **P3.**
 - **Moving the working folder.** If the folder is copied to another computer, leave out `node_modules` (run `npm ci` there) and `.claude/worktrees/`. Private files (`.env` files, `golive-data/`) travel only in the encrypted private pack, never through Git. B7.1 is done, so Git ignores any env file the copy carries, but leave them out anyway. On the previous owner's computer, the main checkout's `.env` points at production (the `AGENTS.md` preface says so too). Do not recreate that on the new computer: keep the production env file outside every checkout and pass it explicitly (step 11 of "Working an item"). **Who:** Owner. **Effort:** S. **P1.**
 
 ### B7. Hardening follow-ups recorded in AUDITOR-BRIEF
@@ -646,7 +646,7 @@ These need account access or an owner decision, not code. Whether each one is al
 ### C2. Alerts and uptime — P1
 
 - **What.** Set `ALERT_WEBHOOK_URL` in Vercel Production, then redeploy. Point it at a channel two people read (SECRETS-INVENTORY §1). Point an external uptime monitor at `/api/health` with the `HEALTH_BEARER` header, and alert on anything other than 200. `HEALTH_BEARER` is one of the values that cannot be read back (see above). If no copy exists, regenerate it in Vercel and in the GitHub secret of the same name together, because `post-deploy-smoke` needs the two to match.
-- **Why it matters.** `lib/alert.ts` does nothing when the URL is unset. Failed jobs, SLA escalations and import rejections then reach nobody outside the app.
+- **Why it matters.** `lib/alert.ts` does nothing when the URL is unset. Failed jobs, SLA escalations, import rejections, what the nightly integrity check finds and a morning without Qareen then reach nobody outside the app.
 - **Where.** OPERATIONS §5f, §5d; `lib/alert.ts`; `lib/health.ts`.
 - **Who:** Account holder. **Effort:** S.
 
@@ -751,7 +751,7 @@ These need account access or an owner decision, not code. Whether each one is al
 
 ### C16. Switch Qareen on — P2
 
-- **What.** Set `NMWC_ENGINE_URL`, `NMWC_ENGINE_KEY_ID` and `NMWC_ENGINE_KEY` on Vercel **Production** only and redeploy, in the order of [OPERATIONS §5o](../OPERATIONS.md), once the P1 questions of A11 are answered: the register's blanks, and the words with their Arabic. The sales dashboard's administrator then links the salesmen; until that is done, a salesman reads "Qareen is not set up for you yet".
+- **What.** Set `NMWC_ENGINE_URL`, `NMWC_ENGINE_KEY_ID` and `NMWC_ENGINE_KEY` on Vercel **Production** only and redeploy, in the order of [OPERATIONS §5o](../OPERATIONS.md), once the P1 questions of A11 are answered: the register's blanks, and the words with their Arabic. The sales dashboard's administrator then links the salesmen, from the list that the CRM sends him every morning; nobody has to open Qareen for that first. Until a salesman is linked, he reads "Qareen is not set up for you yet".
 - **Why it matters.** Until then nobody has the tab and nothing is sent.
 - **Where.** OPERATIONS §5o; CREDENTIAL-ROTATION.md, "The Qareen key"; DATA-RESIDENCY-REGISTER P10, P11 and its action 4c.
 - **Who:** Owner, with the sales dashboard's administrator. **Effort:** S.
