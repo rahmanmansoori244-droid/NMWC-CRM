@@ -38,6 +38,8 @@ const h = vi.hoisted(() => ({
   users: [] as Row[],
   /** What the database does instead of answering. */
   dbError: null as Error | null,
+  /** It takes the question and never answers. */
+  dbHangs: false,
   reads: [] as unknown[],
   me: null as null | { id: string; role: string },
   /** The heartbeat's rows, as they are written. */
@@ -56,7 +58,7 @@ vi.mock('@/lib/db', () => {
   return {
     prisma: {
       user: {
-        findMany: async (q: Query) => matching(q),
+        findMany: async (q: Query) => (h.dbHangs ? new Promise<never>(() => {}) : matching(q)),
         findUnique: async (q: Query) => matching(q)[0] ?? null,
       },
       cronHeartbeat: {
@@ -144,7 +146,8 @@ let answers: unknown[];
 let listsLeft: number;
 
 beforeEach(async () => {
-  Object.assign(h, { dbError: null, me: null, users: [SALIM, LEAVER, STEWARD, TESTER] });
+  Object.assign(h, { dbError: null, dbHangs: false, me: null });
+  h.users = [SALIM, LEAVER, STEWARD, TESTER];
   for (const list of [h.reads, h.beats, h.log]) list.length = 0;
   hook = () => new Response('ok');
   alerts = [];
@@ -207,11 +210,13 @@ const probe = () => {
 const HEALTHY = { state: 'ok', alarm: false, lookAt: [] };
 const FAILED = { state: 'failed', alarm: true, lookAt: [] };
 const pagesOfToday = (change: Record<string, unknown>) => ({
-  today: { day: TODAY, workingDay: true, pilots: 8, pages: 8, linked: 5, ...change },
+  today: { day: TODAY, workingDay: true, pilots: 8, pages: 8, linked: 8, ...change },
 });
 
 const PAGES =
   '[WARN] qareen.morning/pages — Qareen: 5 of 8 pages of today are made. What to do: docs/OPERATIONS.md, section 5o.';
+const LINKED =
+  '[WARN] qareen.morning/linked — Qareen: 6 of 8 salesmen can open their page of today. What to do: docs/OPERATIONS.md, section 5o.';
 const ENGINE =
   '[WARN] qareen.morning/engine — Qareen cannot be reached: the sales dashboard gave no usable answer. What to do: docs/OPERATIONS.md, section 5o.';
 const KEY =
@@ -301,8 +306,9 @@ describe('an ordinary morning', () => {
       workingDay: true,
       pilots: 8,
       pages: 8,
-      linked: 5,
+      linked: 8,
       missing: 0,
+      shutOut: 0,
       unreachable: 0,
       keyRefused: 0,
       dbErrors: 0,
@@ -372,8 +378,23 @@ describe('what it finds is one alert, in numbers, and no failed run', () => {
     expect(probe()).toEqual({ ...HEALTHY, lookAt: ['missing'] });
   });
 
+  it('the pages are made, and two men cannot open theirs', async () => {
+    await plan(pagesOfToday({ linked: 6 }));
+    expect((await run()).body).toMatchObject({ pilots: 8, missing: 0, linked: 6, shutOut: 2 });
+    expect(raised()).toEqual([LINKED]);
+    expect(probe()).toEqual({ ...HEALTHY, lookAt: ['shutOut'] });
+  });
+
+  it('pages are missing too: one alert, about the pages', async () => {
+    await plan(pagesOfToday({ pages: 5, linked: 6 }));
+    expect((await run()).body).toMatchObject({ missing: 3, shutOut: 2 });
+    expect(raised()).toEqual([PAGES]);
+    expect(probe()).toEqual({ ...HEALTHY, lookAt: ['missing', 'shutOut'] });
+  });
+
   it.each<[string, Plan]>([
-    ['a Friday or a closure day', pagesOfToday({ workingDay: false, pages: 0 })],
+    ['a Friday or a closure day', pagesOfToday({ workingDay: false, pages: 0, linked: 0 })],
+    ['an engine that does not tell who can open it', pagesOfToday({ linked: null })],
     ['no pilots yet', pagesOfToday({ pilots: 0, pages: 0, linked: 0 })],
     ['more pages than pilots', pagesOfToday({ pages: 9 })],
     ['an engine that cannot tell, or an older one', { today: null }],
@@ -486,6 +507,20 @@ describe('what the job could not do is a failed run', () => {
         line: { err: 'PrismaClientInitializationError' },
       },
     ]);
+  });
+
+  it('the database stops in the middle of its answer: after ten seconds the engine is asked all the same', async () => {
+    h.dbHangs = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      const running = run();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await running).body).toMatchObject({ accounts: 0, pages: 8, dbErrors: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await paths()).toEqual(['/health']);
+    expect(raised()).toEqual([JOB_FAILED]);
   });
 
   it('a lot that is lost ends the list, and the count says how many were taken', async () => {

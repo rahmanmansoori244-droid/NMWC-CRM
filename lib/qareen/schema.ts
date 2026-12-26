@@ -4,9 +4,11 @@
  * left out, an unknown tone drawn plain. What no screen draws is not read at all. An item or a
  * side text of another shape is left out, never the page it stands on, and the log says so.
  *
- * `figures` holds raw measures and colleagues' rows that the cards leave out on purpose. One
- * thing of it is read: the percentages of the class list, as bare numbers, for the thin bars
- * under its rows (owner, 2026-12-22). No name, no place, not which row is his.
+ * `figures` holds raw measures and colleagues' rows that the cards leave out on purpose. Two
+ * things of it are read: the percentages of the class list, as bare numbers, for the thin bars
+ * under its rows (owner, 2026-12-22; no name, no place, not which row is his), and the codes of
+ * the shops of his own plan, which the CRM looks up among its own records (lib/his-shops.ts) and
+ * does not pass on.
  *
  * No secret here, and only its types reach the browser.
  */
@@ -99,6 +101,8 @@ const item = z.object({
   chips: maybeEach(chip),
   tone: ifKnown(z.enum(['bad'])),
   mapsUrl: maybe,
+  /** The ERP's customer number: the name opens the customer in the CRM, if he may see him there. */
+  customerNo: maybe,
 });
 const block = z.discriminatedUnion('t', [
   z.object({
@@ -181,6 +185,21 @@ function classBars(figures: unknown): number[] | null {
   return bars.map((n) => Math.round(Math.max(0, Math.min(100, n))));
 }
 
+/** A shop as the ERP names it. `skip`: not to be sold to, or nobody has sold to it for a year. */
+export type PlanShop = { customerNo: string; branchCode: string | null; skip: boolean };
+/** The shops of today's plan, in the engine's order; none when in doubt. */
+function planShops(figures: unknown): PlanShop[] {
+  const plan = objectOf(objectOf(figures)?.plan);
+  if (plan?.available !== true || !Array.isArray(plan.items)) return [];
+  return plan.items.flatMap((x): PlanShop[] => {
+    const o = objectOf(x);
+    if (typeof o?.customer_no !== 'string' || o.customer_no === '') return [];
+    const branchCode = typeof o.branch_code === 'string' ? o.branch_code : null;
+    const skip = o.doNotSell === true || o.dormant === true;
+    return [{ customerNo: o.customer_no, branchCode, skip }];
+  });
+}
+
 const readyDay = z
   .object({
     status: z.literal('ready'),
@@ -205,7 +224,11 @@ const readyDay = z
       .catch(() => counted({ available: false, left: null, quickQuestions: [] })),
     figures: z.unknown(),
   })
-  .transform(({ figures, ...day }) => ({ ...day, boardBars: classBars(figures) }));
+  .transform(({ figures, ...day }) => ({
+    ...day,
+    boardBars: classBars(figures),
+    planShops: planShops(figures),
+  }));
 /** No figure of an earlier day: whatever else such an answer holds is not read. */
 const waitingDay = z.object({
   status: z.enum(['not_ready', 'no_page_today']),
@@ -285,10 +308,25 @@ const health = z.object({
  * The shops near him. The contract text of the two location calls is not here yet (2026-12-23),
  * so the reader takes the list and one word, `source`, and nothing else can fail it. The raw
  * shops, the time and the channel beside the list stay on the server: no screen needs them.
+ *
+ * `yourShops`: the customers of his own routes near him, the nearest first, as codes. The CRM looks
+ * them up and shows those whose records lack something; the codes stay on the server. An engine that
+ * does not know them yet leaves them out.
  */
+const yourShop = z.object({
+  customerNo: text.min(1),
+  branchCode: maybe,
+  /** For a shop with a pin of its own; one that is only known by its area has the area's name. */
+  distanceM: ifKnown(z.number().finite().nonnegative()),
+  area: maybe,
+});
 const nearby = z
-  .object({ section: orNull(section), source: orNull(text) })
-  .transform(({ section, source }) => ({ section, ofRoute: source === 'route' }));
+  .object({ section: orNull(section), source: orNull(text), yourShops: maybeEach(yourShop) })
+  .transform(({ section, source, yourShops }) => ({
+    section,
+    ofRoute: source === 'route',
+    yourShops,
+  }));
 
 export type Chip = z.output<typeof chip>;
 export type Item = z.output<typeof item>;

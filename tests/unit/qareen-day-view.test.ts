@@ -31,6 +31,7 @@ const shop = (name: string, ...chips: Chip[]): Item => ({
   chips,
   tone: null,
   mapsUrl: null,
+  customerNo: null,
 });
 const shops = (n: number): Item[] => Array.from({ length: n }, (_, i) => shop(`Fixture Shop ${i + 1}`));
 const list = (items: Item[]): Block => ({ t: 'list', items, showFirst: null });

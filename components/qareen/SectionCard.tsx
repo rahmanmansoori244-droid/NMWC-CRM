@@ -9,6 +9,7 @@ import {
   CalendarPlus,
   ChartColumn,
   CircleCheck,
+  ClipboardPen,
   Clock,
   Info,
   Lightbulb,
@@ -28,6 +29,7 @@ import {
 import type { ReactNode } from 'react';
 import { barWidths } from '@/lib/qareen/day-view';
 import type { QareenLang } from '@/lib/qareen/lang';
+import type { OpensOf } from '@/lib/qareen/own-shops';
 import type { Block, ReadyDay, Section } from '@/lib/qareen/schema';
 import { cn } from '@/lib/utils';
 import { CARD, Chip, IconTile, SmallLine, Words, type Tint } from './parts';
@@ -46,6 +48,8 @@ const LOOK: Record<string, Look> = {
   recover: [RotateCcw, 'violet'],
   collect: [Wallet, 'rose'],
   nearby: [Store, 'blue'],
+  // The CRM's own card (lib/qareen/own-shops.ts), not one of the engine's.
+  toUpdate: [ClipboardPen, 'sky'],
   coach: [Lightbulb, 'amber'],
 };
 const UNKNOWN: Look = [ChartColumn, 'slate'];
@@ -184,7 +188,9 @@ function blocksOf(
   lang: QareenLang,
   { id, badge, blocks }: Section,
   widths: number[] | null,
-  titleId: string
+  titleId: string,
+  updates: readonly string[] | null,
+  opens: OpensOf | null
 ): ReactNode[] {
   const out: ReactNode[] = [];
   let rowsBefore = 0;
@@ -212,8 +218,21 @@ function blocksOf(
         if (id === 'board') {
           return <ClassRow key={k} lang={lang} item={item} width={widths?.[first + k] ?? null} />;
         }
-        if (id === 'collect' && item.amount) return <CollectRow key={k} lang={lang} item={item} />;
-        return <ShopRow key={k} lang={lang} sectionId={id} item={item} place={k + 1} />;
+        if (id === 'collect' && item.amount) {
+          return <CollectRow key={k} lang={lang} item={item} opens={opens?.[first + k]} />;
+        }
+        return (
+          <ShopRow
+            key={k}
+            lang={lang}
+            sectionId={id}
+            item={item}
+            place={k + 1}
+            nameId={`${titleId}-${first + k}`}
+            update={updates?.[first + k]}
+            opens={opens?.[first + k]}
+          />
+        );
       });
       const plan = id === 'plan' ? { items, all: badge, titleId } : null;
       out.push(<ShopList key={i} lang={lang} rows={rows} showFirst={showFirst} plan={plan} />);
@@ -227,6 +246,8 @@ export function SectionCard({
   section,
   index,
   boardBars = null,
+  updates = null,
+  opens = null,
   top,
   bottom,
 }: {
@@ -236,6 +257,10 @@ export function SectionCard({
   index: number;
   /** Bare percentages for the class list's thin bars (lib/qareen/schema.ts). */
   boardBars?: ReadyDay['boardBars'];
+  /** The CRM's own card: for each row of its list, the customer whose form "Update" opens. */
+  updates?: readonly string[] | null;
+  /** For each row of its lists: the customer whom its name opens, or null. */
+  opens?: OpensOf | null;
   /** Above and under the engine's blocks: the location card's own lines and button. */
   top?: ReactNode;
   bottom?: ReactNode;
@@ -258,7 +283,7 @@ export function SectionCard({
         {badge && <Chip chip={badge} />}
       </div>
       {top}
-      {blocksOf(lang, section, widths, titleId)}
+      {blocksOf(lang, section, widths, titleId, updates, opens)}
       {bottom}
     </section>
   );

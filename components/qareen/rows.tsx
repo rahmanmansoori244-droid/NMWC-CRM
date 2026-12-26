@@ -1,15 +1,30 @@
 /**
  * Qareen (2026-12): the three kinds of row in a card's list: a shop, a salesman of the class, a
- * shop that owes. A row opens nothing; the one link in it is "Open in Maps", when the engine sent
- * a real Google Maps address (lib/contact-links.ts checks it).
+ * shop that owes. A row itself opens nothing. The links in it are "Open in Maps", when the engine
+ * sent a real Google Maps address (lib/contact-links.ts checks it), and on the CRM's own card
+ * "Update", the form of that customer. Its address is made here, from the CRM's own id, never from a
+ * text of the engine's.
+ *
+ * And the name of a shop opens the customer in the CRM, where he is one of the salesman's own
+ * (lib/his-shops.ts); its address is made here in the same way.
  */
-import { Clock, Map as MapIcon, RotateCcw, Store, TriangleAlert, Wallet } from 'lucide-react';
+import {
+  ClipboardPen,
+  Clock,
+  Map as MapIcon,
+  Pencil,
+  RotateCcw,
+  Store,
+  TriangleAlert,
+  Wallet,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 import { foreignMapsHref } from '@/lib/contact-links';
 import { t } from '@/lib/qareen/i18n';
 import type { QareenLang } from '@/lib/qareen/lang';
 import type { Chip as ChipData, Item } from '@/lib/qareen/schema';
 import { cn } from '@/lib/utils';
+import { OwnLink } from './OwnLink';
 import { Chip, Words, tintOf } from './parts';
 
 const EDGE: Record<ChipData['tone'], string> = {
@@ -20,6 +35,26 @@ const EDGE: Record<ChipData['tone'], string> = {
   bad: 'border-s-red-600',
 };
 const ROW = 'flex gap-2.5 rounded-xl border border-s-4 border-slate-200';
+/** The light button in a row: "Open in Maps", "Update". */
+const ROW_LINK =
+  'mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 text-sm font-bold text-brand-800';
+
+/**
+ * A name, which opens its customer where he has one. The padding makes 44 px to tap, and the same
+ * margin back leaves the row as high as it was.
+ */
+function Name({ lang, name, opens }: { lang: QareenLang; name: string; opens: string | null }) {
+  if (!opens || name === '') return <bdi>{name}</bdi>;
+  return (
+    <OwnLink
+      lang={lang}
+      href={`/customers/${opens}`}
+      className="-my-[13px] inline-block min-w-11 max-w-full py-[13px] underline decoration-slate-400 underline-offset-4"
+    >
+      <bdi>{name}</bdi>
+    </OwnLink>
+  );
+}
 
 /** What stands before a shop, and the colour of its edge: red, the card's, or its last chip's. */
 function leadOf(sectionId: string, item: Item, place: number): { lead: ReactNode; edge: string } {
@@ -28,7 +63,9 @@ function leadOf(sectionId: string, item: Item, place: number): { lead: ReactNode
       ? [<RotateCcw key="i" className="h-4 w-4" />, 'violet' as const, 'border-s-violet-500']
       : sectionId === 'nearby'
         ? [<Store key="i" className="h-4 w-4" />, 'blue' as const, EDGE.info]
-        : [place, 'slate' as const, EDGE[item.chips.at(-1)?.tone ?? 'neutral']];
+        : sectionId === 'toUpdate'
+          ? [<ClipboardPen key="i" className="h-4 w-4" />, 'sky' as const, EDGE.warn]
+          : [place, 'slate' as const, EDGE[item.chips.at(-1)?.tone ?? 'neutral']];
   const lead = (
     <span
       aria-hidden="true"
@@ -59,11 +96,20 @@ export function ShopRow({
   sectionId,
   item,
   place,
+  nameId,
+  update = null,
+  opens = null,
 }: {
   lang: QareenLang;
   sectionId: string;
   item: Item;
   place: number;
+  /** The name's id in the page: a screen reader says it with "Update". */
+  nameId: string;
+  /** The customer whose form "Update" opens; null: no such button. */
+  update?: string | null;
+  /** The customer whom the name opens; null: it is a name. */
+  opens?: string | null;
 }) {
   const bad = item.tone === 'bad';
   const { lead, edge } = leadOf(sectionId, item, place);
@@ -73,8 +119,11 @@ export function ShopRow({
       {lead}
       <div className="min-w-0 flex-1">
         {item.name !== '' && (
-          <p className={cn('text-sm font-bold leading-snug', bad && 'text-red-700')}>
-            <bdi>{item.name}</bdi>
+          <p
+            id={update ? nameId : undefined}
+            className={cn('text-sm font-bold leading-snug', bad && 'text-red-700')}
+          >
+            <Name lang={lang} name={item.name} opens={opens} />
           </p>
         )}
         {item.sub.map((line, i) => (
@@ -93,15 +142,21 @@ export function ShopRow({
         <Chips chips={item.chips} />
         {maps && (
           // No shop name in the link's own name: error reports keep a tapped element's label.
-          <a
-            href={maps}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 text-sm font-bold text-brand-800"
-          >
+          <a href={maps} target="_blank" rel="noopener noreferrer" className={ROW_LINK}>
             <MapIcon aria-hidden="true" className="h-4 w-4" />
             {t(lang, 'nearby.openMaps')}
           </a>
+        )}
+        {update && (
+          <OwnLink
+            lang={lang}
+            href={`/customers/${update}/edit`}
+            describedBy={nameId}
+            className={ROW_LINK}
+          >
+            <Pencil aria-hidden="true" className="h-4 w-4" />
+            {t(lang, 'update.open')}
+          </OwnLink>
         )}
       </div>
       {item.amount && (
@@ -175,7 +230,15 @@ export function ClassRow({
 }
 
 /** A shop that owes: the amount large and red. A returned cheque has the red edge and the sign. */
-export function CollectRow({ lang, item }: { lang: QareenLang; item: Item }) {
+export function CollectRow({
+  lang,
+  item,
+  opens = null,
+}: {
+  lang: QareenLang;
+  item: Item;
+  opens?: string | null;
+}) {
   const bad = item.tone === 'bad';
   const Icon = bad ? TriangleAlert : Wallet;
   return (
@@ -187,7 +250,8 @@ export function CollectRow({ lang, item }: { lang: QareenLang; item: Item }) {
           : 'border-red-200 bg-gradient-to-br from-white to-rose-50'
       )}
     >
-      <div className="flex items-center gap-2.5">
+      {/* With large text on a small phone the amount goes under the name, never over it. */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <span
           aria-hidden="true"
           className={cn(
@@ -197,10 +261,15 @@ export function CollectRow({ lang, item }: { lang: QareenLang; item: Item }) {
         >
           <Icon className="h-5 w-5" />
         </span>
-        <p className={cn('min-w-0 flex-1 text-sm font-bold leading-snug', bad && 'text-red-800')}>
-          <bdi>{item.name}</bdi>
+        <p
+          className={cn(
+            'min-w-0 flex-1 basis-[4.5rem] break-words text-sm font-bold leading-snug',
+            bad && 'text-red-800'
+          )}
+        >
+          <Name lang={lang} name={item.name} opens={opens} />
         </p>
-        <bdi className="shrink-0 whitespace-nowrap text-xl font-extrabold text-red-700">
+        <bdi className="ms-auto shrink-0 whitespace-nowrap text-xl font-extrabold text-red-700">
           {item.amount}
         </bdi>
       </div>

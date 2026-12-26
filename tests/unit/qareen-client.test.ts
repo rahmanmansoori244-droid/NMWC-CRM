@@ -1087,6 +1087,7 @@ describe('a day', () => {
       footer: 'The foot',
       chat: { available: true, left: 9, quickQuestions: [{ id: 'explain', label: 'Why?' }] },
       boardBars: null,
+      planShops: [],
     });
   });
 
@@ -1142,14 +1143,14 @@ describe('a day', () => {
     const r = await readyDay({
       sections: [{ id: 'nearby', title: 'Shops', blocks: [{ t: 'list', items, showFirst: 2 }, { t: 'list', items: [], showFirst: 0 }] }],
     });
-    // Not the number of a shop: no screen draws it, so it is not read.
-    const none = { sub: [], amount: null, chips: [], tone: null, mapsUrl: null };
+    // Not how far it is: the engine's line says it, so it is not read.
+    const none = { sub: [], amount: null, chips: [], tone: null, mapsUrl: null, customerNo: null };
     expect(r.sections[0]!.blocks).toEqual([
       {
         t: 'list',
         showFirst: 2,
         items: [
-          { ...none, name: 'Blue Door Shop', sub: ['one', 'two', 'three'], amount: '12', tone: 'bad' },
+          { ...none, name: 'Blue Door Shop', customerNo: 'ZZ-4407', sub: ['one', 'two', 'three'], amount: '12', tone: 'bad' },
           { ...none, name: '', sub: ['behind the school'], mapsUrl: maps },
           { ...none, name: 'Wooden Spoon', chips: [{ label: 'soon', tone: 'warn' }] },
         ],
@@ -1303,6 +1304,49 @@ describe('a day', () => {
       answer = () => reply(200, body.replace('"BIG"', '1e999'));
       const r = await getQareenDay(ACTOR, 'en');
       expect(r).toMatchObject({ state: 'answered', body: { status: 'ready', boardBars: null } });
+    });
+  });
+
+  describe('the shops of his own plan', () => {
+    const items = [
+      { customer_no: 'ZZ-4401', branch_code: null, name: 'PLANSHOP', owesOverdue: 9901 },
+      { customer_no: 'ZZ-4401', branch_code: 'MQ 1', name: 'PLANSHOP', dormant: true },
+      { customer_no: 'ZZ-4402', branch_code: 'X', name: 'PLANSHOP', doNotSell: true },
+      { customer_no: 'ZZ-4403', dormant: false, doNotSell: false },
+    ];
+    const plan = { available: true, items, value: 9902 };
+
+    it('come as codes, in the engine’s order, with whether he is to sell there; nothing else of them', async () => {
+      const r = await readyDay({ figures: { plan } });
+      expect(r.planShops).toEqual([
+        { customerNo: 'ZZ-4401', branchCode: null, skip: false },
+        { customerNo: 'ZZ-4401', branchCode: 'MQ 1', skip: true },
+        { customerNo: 'ZZ-4402', branchCode: 'X', skip: true },
+        { customerNo: 'ZZ-4403', branchCode: null, skip: false },
+      ]);
+      expect(r).not.toHaveProperty('figures');
+      expect({ ...r, planShops: [] }).toEqual(await readyDay({ figures: undefined }));
+      expect(JSON.stringify(r)).not.toMatch(/PLANSHOP|99\d\d/);
+    });
+
+    it('one that has no customer number is left out, the others stay', async () => {
+      const odd = [{ branch_code: 'X' }, { customer_no: '' }, { customer_no: 4401 }, 7, null, items[0]];
+      const r = await readyDay({ figures: { plan: { available: true, items: odd } } });
+      expect(r.planShops).toEqual([{ customerNo: 'ZZ-4401', branchCode: null, skip: false }]);
+    });
+
+    it.each([
+      ['no figures', undefined],
+      ['a text', 'x'],
+      ['no plan', { board: null }],
+      ['a plan that is null', { plan: null }],
+      ['withheld', { plan: { ...plan, available: false } }],
+      ['"available" in another form', { plan: { ...plan, available: 'true' } }],
+      ['"available" missing', { plan: { items } }],
+      ['no list', { plan: { available: true } }],
+      ['a list that is none', { plan: { available: true, items: { 0: items[0] } } }],
+    ])('are none in doubt: %s', async (_name, odd) => {
+      expect((await readyDay({ figures: odd })).planShops).toEqual([]);
     });
   });
 
@@ -1715,7 +1759,7 @@ describe('the calls of part 2', () => {
       {
         t: 'list',
         showFirst: null,
-        items: [{ name: 'Blue Door Shop', sub: ['90 m'], amount: null, chips: [], tone: null, mapsUrl: MAPS }],
+        items: [{ name: 'Blue Door Shop', sub: ['90 m'], amount: null, chips: [], tone: null, mapsUrl: MAPS, customerNo: null }],
       },
     ],
   };
@@ -1769,12 +1813,38 @@ describe('the calls of part 2', () => {
       section: LIST,
       items: [{ name: 'RAWSHOPWORD' }],
     });
-    const answered = { state: 'answered', body: { section: CARD, ofRoute: false } };
+    const answered = { state: 'answered', body: { section: CARD, ofRoute: false, yourShops: [] } };
     expect(await locate()).toEqual(answered);
     expect(await nearby()).toEqual(answered);
   });
 
   /** `odd`: something of it did not fit and is left out, which the log says as of any answer. */
+  it('his own customers near him come as codes, with how far they are or in which area, and nothing else of them', async () => {
+    const own = { status: 'ready', source: 'phone', section: LIST };
+    answer = says({
+      ...own,
+      yourShops: [
+        { customerNo: 'ZZ-4401', branchCode: null, distanceM: 350, area: null, owes: 9901 },
+        { customerNo: 'ZZ-4402', branchCode: 'MQ 1', distanceM: null, area: 'Fixture Quarter' },
+      ],
+    });
+    const yourShops = [
+      { customerNo: 'ZZ-4401', branchCode: null, distanceM: 350, area: null },
+      { customerNo: 'ZZ-4402', branchCode: 'MQ 1', distanceM: null, area: 'Fixture Quarter' },
+    ];
+    const body = { section: CARD, ofRoute: false, yourShops };
+    expect(await locate()).toEqual({ state: 'answered', body });
+    expect(await nearby()).toEqual({ state: 'answered', body });
+    expect(logged().map((l) => l.level)).toEqual(['info', 'info']);
+
+    // One of another shape is left out, and the log says so; the others and the list stay.
+    const odd = [{ customerNo: '' }, { distanceM: 5 }, 'x', { customerNo: 'ZZ-4403', distanceM: -1 }];
+    answer = says({ ...own, yourShops: odd });
+    const left = { customerNo: 'ZZ-4403', branchCode: null, distanceM: null, area: null };
+    expect(await nearby()).toEqual({ state: 'answered', body: { ...body, yourShops: [left] } });
+    expect(logged().at(-1)).toMatchObject({ level: 'warn', line: { op: 'nearby', code: 'left_out' } });
+  });
+
   it.each<[string, Record<string, unknown>, { section: unknown; ofRoute: boolean } | { status: string }, odd?: true]>([
     ['his route’s list says so', { status: 'ready', source: 'route', section: LIST }, { section: CARD, ofRoute: true }],
     ['from outside Oman too', { status: 'ready', outcome: 'outside_oman', source: 'route', section: LIST }, { section: CARD, ofRoute: true }],
@@ -1789,8 +1859,10 @@ describe('the calls of part 2', () => {
     ['on his day off, whatever was sent', { status: 'no_page_today', source: 'route', section: LIST }, { status: 'no_page_today' }],
   ])('what else may come: %s', async (_name, body, want, odd) => {
     answer = says(body);
-    expect(await nearby()).toEqual({ state: 'answered', body: want });
-    expect(await locate()).toEqual({ state: 'answered', body: want });
+    // An engine that says nothing of his own customers is no fault: there are none then.
+    const whole = 'section' in want ? { ...want, yourShops: [] } : want;
+    expect(await nearby()).toEqual({ state: 'answered', body: whole });
+    expect(await locate()).toEqual({ state: 'answered', body: whole });
     expect(logged().map((l) => l.level)).toEqual(odd ? ['warn', 'warn'] : ['info', 'info']);
     expect(logged().filter((l) => l.line.code === 'left_out')).toHaveLength(odd ? 2 : 0);
   });

@@ -128,7 +128,7 @@ export const HEARTBEAT_EXPECTATIONS: Record<HeartbeatKey, HeartbeatExpectation> 
     severity: 'warning',
     everyMinutes: 24 * 60,
     staleAfterMinutes: 36 * 60,
-    lookAt: ['unreachable', 'keyRefused', 'missing', 'leftOut'],
+    lookAt: ['unreachable', 'keyRefused', 'missing', 'shutOut', 'leftOut'],
   },
 };
 

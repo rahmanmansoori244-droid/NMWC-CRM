@@ -111,7 +111,7 @@ the title **`[needs Claude]`**. Batch these PRs for Claude's review.
 | Database schema and migrations | `prisma/` |
 | Sign-in, sessions and users | `lib/session.ts`, `lib/auth.ts`, `auth.config.ts`, `app/actions/auth.ts`, `services/password.ts`, `lib/login-throttle.ts`, `middleware.ts`, `lib/csp.ts`, `lib/demo-accounts.ts`, `lib/auth-handlers.ts`, `lib/password-policy.ts`, `lib/rate-limit.ts`, `app/api/auth/**`, `services/users.ts` |
 | Privacy and exports | `lib/scrub.ts`, `lib/sentry-scrub.ts`, `sentry.*.config.ts`, `instrumentation*.ts`, `lib/sentry-*.ts`, `lib/logger.ts`, `services/exports.ts`, `services/customer-export.ts`, `app/api/exports/**`, `lib/export-scope.ts` |
-| Qareen: another system's service and its signing key | `lib/qareen/**`, `services/qareen-actions.ts`, `app/(app)/qareen/**`, `app/api/qareen/**`, `components/qareen/**` |
+| Qareen: another system's service and its signing key | `lib/qareen/**`, `lib/his-shops.ts`, `lib/shop-gaps.ts`, `lib/engine-shop-code.ts`, `services/qareen-actions.ts`, `app/(app)/qareen/**`, `app/api/qareen/**`, `components/qareen/**` |
 | Forms, submissions, offline and drafts | `lib/enrichment-draft.ts`, `lib/enrichment-patch.ts`, `app/(app)/customers/[id]/edit/EnrichmentForm.tsx`, `app/(app)/customers/new/CreateCustomerForm.tsx`, `app/api/forms/**`, `lib/fetch-route.ts`, `lib/submission*.ts`, `lib/submit-client.ts`, `lib/navigate.ts`, `lib/page-load.ts`, `lib/going-up.ts`, `lib/leave-guard.ts`, `lib/saved-since-load.ts`, `lib/device-drafts.ts`, `lib/create-*.ts` |
 | Photos, storage and scheduled jobs | `services/photos.ts`, `app/api/photos/**`, `lib/r2.ts`, `app/api/cron/**`, `lib/cron-auth.ts`, `lib/photo-*.ts` |
 | Audit and database access | `lib/audit.ts`, `lib/db.ts` |
@@ -322,6 +322,8 @@ back; PDF files.
   screen stands word for word as the owner approved it. No chat text is stored on the phone:
   a question that did not get through after he had left the chat waits in the open page's
   memory, for his account only, and stands in the box again as soon as the chat has one for him.
+  When his questions of the day are used up he reads "I am back with your next page" (2026-12-26;
+  before: "with tomorrow's page", which is wrong on a Thursday).
 - **Where he is (2026-12-22).** Asked for on Qareen's screen only, once he pressed the button
   there; then sent each time he opens it on a working day between 06:00 and 20:00 (owner,
   2026-12-23), also when he comes back from the chat; at any other hour only when he presses.
@@ -336,6 +338,14 @@ back; PDF files.
   sentences are approved, in English (`lib/qareen/i18n.ts` names them). Two things stay as they
   were built: a phone's browser is not stopped from translating these pages, and an empty chat
   invites him to ask also while it is closed.
+- **Customer data to update (2026-12-26).** The owner wants a salesman to see, in the area where he
+  is, which customers there need their data updated. One card does it, under the shops near him:
+  those near him once he shares his location, else those of today's plan. Only customers of his own
+  route, and only what the update form asks for; "Update" opens that form, and every change is
+  approved as before. He approved its words, the order of what is missing, and that shops to which
+  nobody has sold for a year are left out (same day).
+- **A shop's name opens the customer (2026-12-26).** On Qareen's cards the name of a shop that is his
+  customer in the CRM is a link to that customer's page. The owner said yes to it the same day.
 - **His class.** He sees the salesmen of his class by name, with their place and the percentage
   of their own target, never what they sold or were to sell. For Qareen only: the insights
   dashboard goes on showing no person's figures (04-PENDING A6).

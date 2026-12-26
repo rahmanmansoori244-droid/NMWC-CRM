@@ -308,8 +308,8 @@ describe('the owner’s texts', () => {
     ],
     [
       'notice.limit',
-      "That is all for today — I am back with tomorrow's page.",
-      'انتهت أسئلة اليوم — أعود إليك مع صفحة الغد.',
+      'That is all for today — I am back with your next page.',
+      'انتهت أسئلة اليوم — أعود إليك مع صفحتك القادمة.',
     ],
     [
       'notice.rest',
