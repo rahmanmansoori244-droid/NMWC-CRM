@@ -122,13 +122,14 @@ export const HEARTBEAT_EXPECTATIONS: Record<HeartbeatKey, HeartbeatExpectation> 
   // vercel.json crons: '20 3 * * *' (07:20 Oman; the engine makes the salesmen's pages at
   // 06:30, docs/OPERATIONS.md 5o). The CRM works without Qareen: warning. What the check
   // finds is no failed run: it raises its own alert (`qareen.morning`) and stands here under
-  // `lookAt`. With Qareen not connected a run is a healthy one. 36 h, as above.
+  // `lookAt`. The two about RoutePro's plan stand only here: Today shows the plan of the day
+  // before. With Qareen not connected a run is a healthy one. 36 h, as above.
   'qareen-morning': {
     label: 'Qareen morning check',
     severity: 'warning',
     everyMinutes: 24 * 60,
     staleAfterMinutes: 36 * 60,
-    lookAt: ['unreachable', 'keyRefused', 'missing', 'shutOut', 'leftOut'],
+    lookAt: ['unreachable', 'keyRefused', 'missing', 'shutOut', 'leftOut', 'planHeld', 'planLost'],
   },
 };
 

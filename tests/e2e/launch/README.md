@@ -60,6 +60,8 @@ suite refuses that folder and any URL containing `ep-sweet-haze`).
    (`support/fake-qareen.ts`), which checks every signature, refuses a browser and
    answers each salesman as his test asks (`planQareen`, `seenByQareen`). In every
    other step Qareen is off, so those specs also prove that nothing changes without it.
+   One story runs the morning job itself (RoutePro's plan on Today): it needs the server's
+   `CRON_SECRET` in the environment, and it leaves a database alone that keeps a plan already.
 
 4. The final run of the launch build: run both steps, Qareen's step (and `--project=iphone`)
    with `LAUNCH_FINAL=1` as well (PowerShell: `$env:LAUNCH_FINAL = '1'`).

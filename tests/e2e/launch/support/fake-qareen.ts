@@ -5,7 +5,7 @@
  * parallel workers never meet. Every name, code and figure is invented here.
  *
  * Control, from a test: POST /__fake/plan { id, plan } and GET /__fake/seen?id=… . No signature: loopback only.
- * The two calls of the morning job (/health and /accounts/sync) are about nobody: their id is '?'.
+ * The three calls of the morning job (/health, /accounts/sync and /plan) are about nobody: their id is '?'.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
@@ -40,6 +40,8 @@ export type Plan = {
   today?: unknown;
   /** The shops of today's plan by their codes; without it those of the card, which the CRM does not have. */
   planShops?: ShopCode[];
+  /** `plan` of GET /plan, RoutePro's plan of every route, whatever a test wants to send. Without it: none is on file. */
+  routePlan?: unknown;
   /** With both location answers: his own customers near him (default none). */
   yourShops?: (ShopCode & { distanceM: number | null; area: string | null })[];
 };
@@ -309,7 +311,7 @@ const readyDay = (lang: Lang, today: string, u: User) => ({
 
 const isOpen = (s: string) => s === 'ready' || s === 'not_ready' || s === 'no_page_today';
 /** The code that goes with a planned status; 'internal' with every other one. */
-const CODES: Record<number, string> = { 401: 'unauthorized', 503: 'maintenance' };
+const CODES: Record<number, string> = { 401: 'unauthorized', 404: 'not_found', 503: 'maintenance' };
 
 /** The contract's rule for POST /accounts/sync: one row that breaks it, and the whole list is refused. */
 function isGoodList(list: unknown): list is { id: string }[] {
@@ -415,7 +417,7 @@ export async function startFakeQareen(
       if (!signed) return fail(401, 'unauthorized');
       const { plan } = u;
       const path = url.pathname.replace('/api/v1/qareen', '');
-      const ofNobody = path === '/health' || path === '/accounts/sync';
+      const ofNobody = ['/health', '/accounts/sync', '/plan'].includes(path);
       if (
         !ofNobody &&
         (actor.v !== 1 ||
@@ -444,6 +446,8 @@ export async function startFakeQareen(
         if (body.length > 256 * 1024 || !isGoodList(accounts)) return fail(400, 'bad_request');
         return send(200, { received: accounts.length, recorded: accounts.length, linked: 0 });
       }
+      if (req.method === 'GET' && path === '/plan')
+        return send(200, { plan: plan.routePlan ?? null });
 
       const status = plan.status ?? 'ready';
       const lang: Lang = url.searchParams.get('lang') === 'ar' ? 'ar' : 'en';

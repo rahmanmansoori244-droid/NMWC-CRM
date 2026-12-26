@@ -342,6 +342,12 @@ jobs:
           # sent back, by the real nightly route with R2 as a double
           # (renewed-papers-30-days).
           RUN_RENEWED_PAPERS: '1'
+          # Owner decision 2026-12-26: Today lists the shops of RoutePro's plan.
+          # The plan as the morning job keeps it: replaced whole or not at all,
+          # nothing removed by an empty or shrunken answer, two runs at once, a
+          # shop that was archived or changed its route, what the app's own role
+          # may do; and what Today and its counts show of it (route-plan).
+          RUN_ROUTE_PLAN: '1'
 
   # GAP-07 (re-benchmark 2026-09-24): the browser suite was invoked ONLY by a
   # person typing `npm run test:e2e`. It shows: login.spec.ts asserted

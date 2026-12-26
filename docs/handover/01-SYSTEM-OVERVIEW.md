@@ -551,6 +551,13 @@ live branch is in his regions, can archive a customer. Archive is a soft delete
   (`Branch.dayOfVisit`, `SAT` to `FRI`) equals **today's Oman day**. It shows 200 rows a
   page with Previous/Next.
 - `/today?view=no-day` lists his route's live branches that have **no** visit day yet.
+- **RoutePro's plan goes first** (owner decision 2026-12-26; only while Qareen is connected,
+  4.19). On a route that has a plan in RoutePro, both lists and their counts go by the CRM's copy
+  of that plan (`RoutePlan`, `BranchPlan`; `lib/route-plan-db.ts`) and not by
+  `Branch.dayOfVisit`: the shops that have today among their days, and those that the plan does
+  not name. The morning job brings the plan (4.15); the page never waits for the dashboard.
+  Everything else goes on reading `dayOfVisit`
+  ([OPERATIONS §5o](../OPERATIONS.md), "Visit days from RoutePro").
 - There is no status filter, so closed branches are listed too.
 - Visit days arrive through the customer-master import. Days that an import quarantine
   held back can be landed by `scripts/ops/apply-quarantined-visit-days.ts`
@@ -748,7 +755,7 @@ The exact Temix file format is still to be confirmed with Temix (owner decision 
 | `/api/cron/retention-sweep` | 03:30 daily | Prunes stale rate-limit rows, notifications, cron-run rows and old import payloads, per [`docs/compliance/DATA-RETENTION-SCHEDULE.md`](../compliance/DATA-RETENTION-SCHEDULE.md). Never touches the audit ledgers. |
 | `/api/cron/email-drain` | every 10 minutes, 03:00–14:59 | F1: sends the notification e-mail digests (above). Does nothing until `NOTIFY_EMAIL_ENABLED=on`. Warning-tier heartbeat. |
 | `/api/cron/integrity-watch` | 02:30 daily | Checks the data, seals the ledgers and copies the seal to R2 ([OPERATIONS §5k](../OPERATIONS.md)). |
-| `/api/cron/qareen-morning` | 03:20 daily | Sends the list of the salesmen's accounts to Qareen's engine, and raises an alert when the engine is away, refuses the key or has not made every page of today (§4.19). Does nothing while Qareen is not connected. Warning-tier heartbeat. |
+| `/api/cron/qareen-morning` | 03:20 daily | Sends the list of the salesmen's accounts to Qareen's engine, and raises an alert when the engine is away, refuses the key or has not made every page of today (§4.19). Fetches RoutePro's plan of visits for Today (4.7). Does nothing while Qareen is not connected. Warning-tier heartbeat. |
 
 - **SLA budgets:** Supervisor 8 working hours, Accountant 9. The Finance Manager, GM and
   Manager budgets are placeholders (owner question "Q-sla"). The budgets are frozen onto
@@ -889,7 +896,8 @@ the owner has switched it on ([OPERATIONS §5o](../OPERATIONS.md)). The app stil
 - **Where the answers come from.** The CRM server asks an engine on the NMWC sales dashboard,
   another system, and signs each call (`lib/qareen/client.ts`). The browser never calls it: a
   page that is alive talks to `app/api/qareen/[op]`, which runs the server actions. The CRM
-  works out no figure and keeps none of the answers.
+  works out no figure and keeps none of the answers. What it does keep is RoutePro's plan of
+  visits, for **Today** (4.7).
 - **Who is asking** is his CRM account id, read again from the database at each call
   (`lib/qareen/identity.ts`). The dashboard's administrator links the accounts, from a list
   that the CRM sends every morning (`lib/qareen/accounts.ts`): salesmen only, also those who
@@ -952,6 +960,7 @@ erDiagram
 | `ImportBatch`, `ImportRow` | One upload and its rows. | `kind` `CUSTOMER` or `ACCOUNT`; promote lease fields. Rows keep `state` (`ImportRowState`, default `PENDING`), `raw`, `parsed`, `issues`, `corrections`, exclusion fields. |
 | `TemixSyncBatch` | One outbound Temix batch. | `customerIds` is a **JSON snapshot**, not a relation. `markedLoadedAt` when the Steward confirms. |
 | `Notification` | An in-app message, and the e-mail outbox. | `kind` (`NotificationKind`), `readAt`; `emailedAt`, `emailStatus`, `emailAttempts`, `emailLeaseUntil` (`lib/email/`). |
+| `RoutePlan`, `BranchPlan` | The CRM's copy of RoutePro's plan of visits: which routes have one, and on which days it names which shop. | The morning job replaces both as a whole. `Branch.dayOfVisit` is the CRM's own day and stays as it is. A copy: no history, no seal. |
 | Others | `Channel`, `SubChannel` (the channel taxonomy), `SavedView`, `RateLimit`, `CronHeartbeat`, `CronRun`, `CodeSequence`, `ExportJob` (unused). | |
 
 **Raw-SQL objects the schema file does not show** (partial unique indexes, trigram

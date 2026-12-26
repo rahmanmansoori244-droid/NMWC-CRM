@@ -47,6 +47,7 @@ import {
   getQareenDay,
   getQareenHealth,
   getQareenNearby,
+  getQareenPlan,
   pollQareenTurn,
   sendQareenAccounts,
   sendQareenLocation,
@@ -101,7 +102,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** Every call for a salesman, with the request the contract asks for. The morning job's two: at the end. */
+/** Every call for a salesman, with the request the contract asks for. The morning job's three: at the end. */
 const CALLS: Array<{
   name: string;
   op: string;
@@ -324,6 +325,7 @@ describe('the request', () => {
       '/me/location',
       '/me/nearby?lang=',
       '/me/notes/',
+      '/plan',
     ]);
   });
 
@@ -1000,6 +1002,7 @@ describe('what never leaves the client', () => {
       'getQareenDay',
       'getQareenHealth',
       'getQareenNearby',
+      'getQareenPlan',
       'pollQareenTurn',
       'sendQareenAccounts',
       'sendQareenLocation',
@@ -1907,7 +1910,7 @@ describe('the calls of part 2', () => {
 });
 
 /**
- * The two calls of the morning job (2026-12; app/api/cron/qareen-morning, qareen-morning.test.ts).
+ * The three calls of the morning job (2026-12; app/api/cron/qareen-morning, qareen-morning.test.ts).
  * They are about nobody who is signed in: no actor goes with them, and no man's allowance is used.
  * That the engine itself refuses the key is a result of its own here: the job says so.
  */
@@ -1942,10 +1945,23 @@ describe('the calls of the morning job', () => {
     today: TODAY,
   };
   const TAKEN = { api: 'qareen.v1', received: 2, recorded: 2, linked: 1 };
+  /** RoutePro's plan of every route. */
+  const PLAN = {
+    version: '0123456789abcdef',
+    loadedAt: '2031-03-01T06:41:12Z',
+    planDate: '2031-02-28',
+    routes: ['E2X-8', 'E2X-9'],
+    columns: ['route', 'customerNo', 'branchCode', 'days'],
+    rows: [
+      ['E2X-9', 'ZZ4401', null, 'SAT,TUE'],
+      ['E2X-9', 'ZZ4402', 'MQ 1', 'MON'],
+    ],
+  };
   const list = () => sendQareenAccounts(ROWS);
-  const BOTH = [
+  const ALL = [
     { op: 'accounts', run: list, good: TAKEN, code: 'taken' },
     { op: 'health', run: getQareenHealth, good: HEALTH, code: 'up' },
+    { op: 'plan', run: getQareenPlan, good: { api: 'qareen.v1', plan: PLAN }, code: 'plan' },
   ];
 
   it('the list: the contract’s address and bytes, signed, never kept and given up in time, and it says nobody is asking', async () => {
@@ -1964,12 +1980,20 @@ describe('the calls of the morning job', () => {
     expect([init.cache, init.redirect, timeout.mock.calls]).toEqual(['no-store', 'error', [[8_000]]]);
   });
 
-  it('the question about today: the same, without a body', async () => {
+  it.each([
+    ['the question about today', getQareenHealth, HEALTH, VECTOR.path],
+    [
+      'the question for the plan',
+      getQareenPlan,
+      { api: 'qareen.v1', plan: PLAN },
+      '/api/v1/qareen/plan',
+    ],
+  ])('%s: the same, without a body', async (_name, run, good, path) => {
     const timeout = vi.spyOn(AbortSignal, 'timeout');
-    answer = () => reply(200, HEALTH);
-    await getQareenHealth();
+    answer = () => reply(200, good);
+    await run();
     const { url, method, headers, init } = sent[0]!;
-    expect(`${method} ${url}`).toBe(`GET ${ENGINE}${VECTOR.path}`);
+    expect(`${method} ${url}`).toBe(`GET ${ENGINE}${path}`);
     expect(init.body).toBeUndefined();
     expect(headers).toEqual({
       'X-Qareen-Key-Id': VECTOR.keyId,
@@ -2013,9 +2037,137 @@ describe('the calls of the morning job', () => {
     expect(logged()).toMatchObject([{ level: odd ? 'warn' : 'info', line }]);
   });
 
+  const says200 = (plan: unknown) => () => reply(200, { api: 'qareen.v1', plan });
+  const planLine = (code: string, level = 'info') => [
+    { level, line: { op: 'plan', http: 200, code } },
+  ];
+  const READ = {
+    version: PLAN.version,
+    planDate: '2031-02-28',
+    routes: ['E2X-8', 'E2X-9'],
+    rows: [
+      { route: 'E2X-9', customerNo: 'ZZ4401', branchCode: null, days: ['SAT', 'TUE'] },
+      { route: 'E2X-9', customerNo: 'ZZ4402', branchCode: 'MQ 1', days: ['MON'] },
+    ],
+  };
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>?]>([
+    ['the four it needs, and nothing else', {}],
+    ['fields nobody has heard of', { loadedAt: 7, source: 'x', notes: [1] }],
+    [
+      'a new column, and the known ones in another order',
+      {
+        columns: ['days', 'week', 'route', 'branchCode', 'customerNo'],
+        rows: [
+          ['SAT,TUE', 2, 'E2X-9', null, 'ZZ4401'],
+          ['MON', 1, 'E2X-9', 'MQ 1', 'ZZ4402'],
+        ],
+      },
+    ],
+    ['a row longer than its columns', { rows: PLAN.rows.map((r) => [...r, 'more']) }],
+    [
+      'a blank branch code is none, and the spaces around one are not its own',
+      {
+        rows: [
+          ['E2X-9', 'ZZ4401', '  ', 'SAT,TUE'],
+          ['E2X-9', 'ZZ4402', ' MQ 1 ', 'MON'],
+        ],
+      },
+    ],
+    ['no day on which RoutePro was read', { planDate: null }, { planDate: null }],
+    ['a route without a row, and no row at all', { rows: [] }, { rows: [] }],
+  ])('the plan, as it is read: %s', async (_name, change, read = {}) => {
+    answer = says200({ ...PLAN, ...change });
+    expect(await getQareenPlan()).toEqual({ state: 'answered', body: { ...READ, ...read } });
+    expect(logged()).toMatchObject(planLine('plan'));
+  });
+
+  it('no plan on file is an answer too', async () => {
+    answer = says200(null);
+    expect(await getQareenPlan()).toEqual({ state: 'answered', body: null });
+    expect(logged()).toMatchObject(planLine('no_plan'));
+  });
+
+  it('a day of reading that is none is left out, and the plan is taken', async () => {
+    answer = says200({ ...PLAN, planDate: '2031-02-30' });
+    expect(await getQareenPlan()).toEqual({ state: 'answered', body: { ...READ, planDate: null } });
+    expect(logged()).toMatchObject(planLine('left_out', 'warn'));
+  });
+
+  // One row that is left out would take one shop off somebody's Today, and nobody would know.
+  const GOOD = PLAN.rows[0]!;
+  it.each<[string, Record<string, unknown> | string | undefined]>([
+    ['a Friday among the days', { rows: [GOOD, ['E2X-9', 'ZZ4402', null, 'THU,FRI']] }],
+    ['a day in small letters', { rows: [GOOD, ['E2X-9', 'ZZ4402', null, 'sat']] }],
+    ['a row without a day', { rows: [GOOD, ['E2X-9', 'ZZ4402', null, '']] }],
+    ['the days as a list', { rows: [GOOD, ['E2X-9', 'ZZ4402', null, ['SAT']]] }],
+    ['a customer that is a number', { rows: [GOOD, ['E2X-9', 4402, null, 'SAT']] }],
+    ['a row that is too short', { rows: [GOOD, ['E2X-9', 'ZZ4402', null]] }],
+    ['a row that is an object', { rows: [GOOD, { route: 'E2X-9' }] }],
+    ['a column that is not there', { columns: ['route', 'customerNo', 'branch', 'days'] }],
+    ['no columns', { columns: undefined }],
+    ['no rows', { rows: undefined }],
+    ['no routes', { routes: undefined }],
+    ['a route that is a number', { routes: ['E2X-9', 9] }],
+    ['no version', { version: undefined }],
+    ['a word in its place', 'none'],
+    ['nothing in its place', undefined],
+  ])('the plan is taken whole or not at all: %s', async (_name, change) => {
+    answer = says200(typeof change === 'object' ? { ...PLAN, ...change } : change);
+    expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
+    expect(logged()).toMatchObject([
+      { level: 'warn', line: { op: 'plan', http: 200, code: 'bad_shape' } },
+    ]);
+  });
+
+  it('a plan three times as long as a large one is read; one of more than 512 KB is not', async () => {
+    const rows = (n: number) =>
+      Array.from({ length: n }, (_, i) => ['E2X-9', `ZZ${10_000 + i}`, null, 'SAT,TUE']);
+    answer = says200({ ...PLAN, rows: rows(12_000) });
+    expect(await getQareenPlan()).toMatchObject({
+      state: 'answered',
+      body: { rows: { length: 12_000 } },
+    });
+    answer = says200({ ...PLAN, rows: rows(16_000) });
+    expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
+    expect(logged().at(-1)!.line.code).toBe('too_large');
+  });
+
+  it('20,000 rows are read; with one more none is, however short they are', async () => {
+    const rows = (n: number) => Array.from({ length: n }, () => ['R', 'Z', null, 'SAT']);
+    answer = says200({ ...PLAN, rows: rows(20_000) });
+    expect(await getQareenPlan()).toMatchObject({
+      state: 'answered',
+      body: { rows: { length: 20_000 } },
+    });
+    answer = says200({ ...PLAN, rows: rows(20_001) });
+    expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
+    expect(logged().at(-1)!.line.code).toBe('bad_shape');
+  });
+
+  it('half a megabyte of empty rows does not hold the server', async () => {
+    answer = says200({ ...PLAN, rows: Array.from({ length: 170_000 }, () => []) });
+    const from = performance.now();
+    expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
+    expect(performance.now() - from).toBeLessThan(2_000);
+    expect(logged().at(-1)!.line.code).toBe('bad_shape');
+  });
+
+  it('the engine itself does not know the call: "unknown". The host in front of it says nothing about that', async () => {
+    answer = () => reply(404, { api: 'qareen.v1', error: { code: 'not_found' } });
+    expect(await getQareenPlan()).toEqual({ state: 'unknown' });
+    expect(logged()).toMatchObject([
+      { level: 'warn', line: { op: 'plan', http: 404, code: 'not_found' } },
+    ]);
+    answer = () => reply(404, { error: { code: 'not_found' } });
+    expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
+    answer = () => reply(404, '<html>Not found</html>');
+    expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
+  });
+
   it('the engine itself refuses the key: a result of its own, and an error in the log', async () => {
     answer = () => reply(401, { api: 'qareen.v1', error: { code: 'unauthorized' } });
-    for (const { op, run } of BOTH) {
+    for (const { op, run } of ALL) {
       h.log.length = 0;
       expect(await run(), op).toEqual({ state: 'refused' });
       expect(logged(), op).toMatchObject([{ level: 'error', line: { op, http: 401, code: 'unauthorized' } }]);
@@ -2042,7 +2194,7 @@ describe('the calls of the morning job', () => {
     ],
   ])('everything else is "unreachable", after one call: %s', async (_name, bad) => {
     answer = bad;
-    for (const { op, run } of BOTH) {
+    for (const { op, run } of ALL) {
       sent = [];
       expect(await run(), op).toEqual({ state: 'unreachable' });
       expect(sent, op).toHaveLength(1);
@@ -2060,9 +2212,9 @@ describe('the calls of the morning job', () => {
     ];
     for (const next of answers) {
       answer = next;
-      for (const { run } of BOTH) await run();
+      for (const { run } of ALL) await run();
     }
-    expect(logged()).toHaveLength(6);
+    expect(logged()).toHaveLength(9);
     for (const { line } of logged()) {
       expect(Object.keys(line)).toEqual(['evt', 'op', 'http', 'ms', 'code', 'ref']);
     }
@@ -2076,7 +2228,7 @@ describe('the calls of the morning job', () => {
     answer = () => reply(200, CHAT);
     for (let i = 0; i < 121; i++) await getQareenChat(ACTOR, 'en');
     expect(await getQareenChat(ACTOR, 'en')).toEqual({ state: 'unreachable' });
-    for (const { op, run, good, code } of BOTH) {
+    for (const { op, run, good, code } of ALL) {
       answer = () => reply(200, good);
       expect(await run(), op).toMatchObject({ state: 'answered' });
       expect(logged().at(-1), op).toMatchObject({ line: { op, code } });
@@ -2089,9 +2241,9 @@ describe('the calls of the morning job', () => {
     expect(await getQareenChat(another, 'en')).toMatchObject({ state: 'answered' });
   });
 
-  it('without the settings neither is sent', async () => {
+  it('without the settings none is sent', async () => {
     vi.stubEnv('NMWC_ENGINE_KEY', '');
-    for (const { op, run } of BOTH) expect(await run(), op).toEqual({ state: 'not_connected' });
+    for (const { op, run } of ALL) expect(await run(), op).toEqual({ state: 'not_connected' });
     expect([sent, logged()]).toEqual([[], []]);
   });
 });

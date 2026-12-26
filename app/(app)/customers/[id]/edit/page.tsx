@@ -19,6 +19,7 @@ import { atStepText } from '@/components/nmwc/SendBackTrail';
 import { returnedPrefill } from './returned';
 import { ClearReturned } from '../../../rejected/ClearReturned';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
+import { routesWithPlan } from '@/lib/route-plan-db';
 
 export const metadata = { title: 'Enrich · NMWC' };
 // UXI-005: never serve a stale cached form. Without this, hitting Back after
@@ -141,6 +142,8 @@ export default async function EditCustomerPage({
     redirect(`/customers/${customer.id}`);
   }
   customer.branches = filterBranchesByScope(sessionUser, customer.branches, scope);
+  // On these the day of the form does not change anybody's Today (owner decision 2026-12-26).
+  const planned = await routesWithPlan(customer.branches.map((b) => b.routeId));
 
   const channels = await prisma.channel.findMany({
     where: { isActive: true },
@@ -298,6 +301,7 @@ export default async function EditCustomerPage({
         canSubmit={!pending && !routeOff}
         submitHeldTitle={routeOff ? ROUTE_INACTIVE_MESSAGE : undefined}
         photosHeld={routeOff}
+        dayFromRoutePro={customer.branches.filter((b) => planned.has(b.routeId)).map((b) => b.id)}
         // A reactivation replaces the draft too, when it turns the customer
         // ACTIVE (item 22 review) — the rule lives in the helper.
         pendingReplacesDraft={pendingReplacesDraft(pending ? requestKindOf(pending) : null, customer.status)}

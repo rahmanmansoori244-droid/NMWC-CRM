@@ -12,6 +12,7 @@ import 'server-only';
 import { createHash, createHmac } from 'node:crypto';
 import { logger } from '@/lib/logger';
 import { checkLimitLocal } from '@/lib/rate-limit';
+import type { EnginePlan } from '@/lib/route-plan';
 import { omanDateISO } from '@/lib/tz';
 import type { QareenAccount } from './accounts';
 import { qareenConfigured } from './config';
@@ -26,6 +27,7 @@ import {
   parseDone,
   parseHealth,
   parseNearby,
+  parsePlan,
   parseTurn,
   type AskAnswer,
   type ChatAnswer,
@@ -104,12 +106,13 @@ export function sign(input: {
   };
 }
 
-type Op = 'day' | 'chat' | 'ask' | 'poll' | 'done' | 'location' | 'nearby' | 'accounts' | 'health';
+type Op =
+  'day' | 'chat' | 'ask' | 'poll' | 'done' | 'location' | 'nearby' | 'accounts' | 'health' | 'plan';
 type Call<T> = {
   op: Op;
   method: 'GET' | 'POST';
   path: string;
-  /** Null on the two calls of the morning job: they are about nobody who is signed in. */
+  /** Null on the three calls of the morning job: they are about nobody who is signed in. */
   actor: QareenActor | null;
   body?: Record<string, unknown>;
   timeoutMs?: number;
@@ -345,4 +348,15 @@ export async function getQareenHealth(): Promise<
   return orRefused(
     await call({ op: 'health', method: 'GET', path: '/health', actor: null, parse: parseHealth })
   );
+}
+
+/**
+ * RoutePro's plan of visits, of every route; null when the engine has none on file. `unknown`: the
+ * engine itself says that there is no such call. It is an older one, and that is no outage.
+ */
+export async function getQareenPlan(): Promise<
+  QareenResult<EnginePlan | null> | { state: 'refused' | 'unknown' }
+> {
+  const r = await call({ op: 'plan', method: 'GET', path: '/plan', actor: null, parse: parsePlan });
+  return r.state === 'unreachable' && r.code === 'not_found' ? { state: 'unknown' } : orRefused(r);
 }

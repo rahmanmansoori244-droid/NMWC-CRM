@@ -15,7 +15,8 @@
  *             DEFAULT PRIVILEGES gives the role SELECT/INSERT/UPDATE on it. A
  *             table in DELETABLE DOES need one, because the defaults leave DELETE
  *             out on purpose — so re-run `grant` after deploying the migration
- *             that adds it (CronRun, 2026-09-27: OPERATIONS.md §5h).
+ *             that adds it (CronRun, 2026-09-27: OPERATIONS.md §5h), unless the
+ *             migration grants it itself (RoutePlan, 2026-12-27).
  *   status  — read-only: what database is this, who am I, does the role exist,
  *             and does it hold DELETE exactly where it should.
  *   verify  — connect AS the app role (NMWC_APP_URL) and prove: reads/writes work,
@@ -101,7 +102,10 @@ async function create() {
  * rows: a grep for `.delete(` does not find it, and the first `status` run
  * against production showed the role's old blanket DELETE was all that covered
  * it. Nested writes count as evidence too: `set`, `disconnect` on a many-to-many,
- * `deleteMany` inside `data`.
+ * `deleteMany` inside `data`. RoutePlan (2026-12-27) because the morning job
+ * replaces RoutePro's plan as a whole (lib/route-plan-db.ts); its shops, in
+ * BranchPlan, go with it by the foreign key's cascade, so the role needs no
+ * DELETE there.
  */
 const DELETABLE = [
   'Attachment',
@@ -112,6 +116,7 @@ const DELETABLE = [
   'RateLimit',
   'CronRun',
   '_ManagerRegions',
+  'RoutePlan',
 ];
 
 async function status() {
@@ -221,6 +226,20 @@ async function status() {
   }
 }
 
+/**
+ * Those of DELETABLE that this database has. One that is not migrated to the
+ * newest of them (a restored older backup) must not lose the whole `grant` to it.
+ */
+async function deletablePresent(client: PrismaClient): Promise<string[]> {
+  const rows = await client.$queryRawUnsafe<{ relname: string }[]>(
+    `SELECT relname FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
+        AND relname IN (${DELETABLE.map((t) => `'${t}'`).join(', ')})
+      ORDER BY relname`
+  );
+  return rows.map((r) => r.relname);
+}
+
 /** The insert-only ledgers the application writes (none before migration 20261014100000). */
 async function appendOnlyTablesPresent(client: PrismaClient): Promise<string[]> {
   const rows = await client.$queryRawUnsafe<{ relname: string }[]>(
@@ -302,7 +321,7 @@ async function grant() {
     //
     // DELETE is granted per table from DELETABLE (above `status`), which says
     // what earns a table its place there.
-    //
+    const deletable = await deletablePresent(owner);
     // The dated history (gap 6) is read-only for the role: its rows are written
     // only by the database's SECURITY DEFINER capture triggers. The blanket GRANT
     // below would hand back INSERT/UPDATE on those tables and UPDATE (setval) on
@@ -338,7 +357,7 @@ async function grant() {
       // in between.
       `REVOKE DELETE ON ALL TABLES IN SCHEMA public FROM "${ROLE}"`,
       `ALTER DEFAULT PRIVILEGES FOR ROLE "${me}" IN SCHEMA public REVOKE DELETE ON TABLES FROM "${ROLE}"`,
-      ...DELETABLE.map((t) => `GRANT DELETE ON "${t}" TO "${ROLE}"`),
+      ...deletable.map((t) => `GRANT DELETE ON "${t}" TO "${ROLE}"`),
       `GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO "${ROLE}"`,
       // append-only ledgers: insert only
       `REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON "AuditLog" FROM "${ROLE}"`,
@@ -513,6 +532,14 @@ async function verify() {
           // which deletes join rows.
           await tx.$executeRawUnsafe(`DELETE FROM "_ManagerRegions" WHERE false`);
           console.log('  ✓ _ManagerRegions delete (a manager\'s regions re-set by the account import)');
+          // The morning job replaces RoutePro's plan; the shops go by the cascade, never by the role.
+          if ((await deletablePresent(app)).includes('RoutePlan')) {
+            await tx.$executeRawUnsafe(`DELETE FROM "RoutePlan" WHERE false`);
+            console.log('  ✓ RoutePlan delete (the plan replaced by the morning job)');
+            await expectRefused(tx, 'BranchPlan DELETE by ACL', () =>
+              tx.$executeRawUnsafe(`DELETE FROM "BranchPlan" WHERE false`)
+            );
+          }
           // And a table the runtime has no business deleting from: the blanket
           // DELETE an earlier grant left behind must be gone.
           await expectRefused(tx, 'Branch DELETE by ACL', () => tx.$executeRawUnsafe(`DELETE FROM "Branch" WHERE false`));

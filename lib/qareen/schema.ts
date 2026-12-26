@@ -13,6 +13,7 @@
  * No secret here, and only its types reach the browser.
  */
 import { z } from 'zod';
+import { PLAN_DAYS, type EnginePlan } from '../route-plan';
 
 export const QAREEN_API = 'qareen.v1';
 
@@ -328,6 +329,32 @@ const nearby = z
     yourShops,
   }));
 
+/** Above any plan there can be: the rows of a longer answer are not looked at one by one. */
+const MAX_PLAN_ROWS = 20_000;
+const planRow = z.object({
+  route: text,
+  customerNo: text,
+  /** Null: the customer's plain code. */
+  branchCode: text.nullable().transform((v) => v?.trim() || null),
+  days: text.transform((v) => v.split(',')).pipe(z.array(z.enum(PLAN_DAYS))),
+});
+const planHead = { version: text, planDate: orNull(isoDay), routes: z.array(text) };
+/**
+ * Whole or not at all: a row that is left out would take a shop off somebody's list of today. A
+ * row is a list; what stands where in it is said by `columns`, and a new column is ignored.
+ */
+const plan = z
+  .object({
+    ...planHead,
+    columns: z.array(text).max(20),
+    rows: z.array(z.array(z.unknown())).max(MAX_PLAN_ROWS),
+  })
+  .transform(({ columns, rows, ...head }) => ({
+    ...head,
+    rows: rows.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i]]))),
+  }))
+  .pipe(z.object({ ...planHead, rows: z.array(planRow) }));
+
 export type Chip = z.output<typeof chip>;
 export type Item = z.output<typeof item>;
 export type Block = z.output<typeof block>;
@@ -504,4 +531,12 @@ export function parseAccounts(json: unknown): Parsed<null> {
 export function parseHealth(json: unknown): Parsed<HealthAnswer> {
   const e = ofTheApi(json);
   return e.ok ? fits<HealthAnswer>(health, json, 'up') : e;
+}
+
+/** GET /plan. Null when the engine has no plan on file. */
+export function parsePlan(json: unknown): Parsed<EnginePlan | null> {
+  const e = ofTheApi(json);
+  if (!e.ok) return e;
+  if (e.o.plan === null) return { ok: true, value: null, code: 'no_plan', strange: false };
+  return fits<EnginePlan | null>(plan, e.o.plan, 'plan');
 }

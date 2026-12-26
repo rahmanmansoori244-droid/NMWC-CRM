@@ -716,6 +716,10 @@ describe.skipIf(!ENABLED)('go-live clean start on Postgres', () => {
     await db.temixChangeReview.create({ data: { changeId: change.id, reviewedById: w.steward, note: 'SEEN' } });
     await db.temixNoticeSeen.create({ data: { customerId: c1, kind: 'NAME_DIFFERS', valueHash: sha256('zz-name'), firstFileId: daily.id } });
     await db.temixRouteMap.create({ data: { temixRouteCode: 'ZZ-C10MA', action: 'ADD', routeId: w.route1, reason: 'zz', byId: w.steward } });
+    // The 45th migration (20261227090000_routepro_plan): the plan of a kept route, and an
+    // emptied shop's days in it. Both are emptied; the next morning's job fills them again.
+    await db.routePlan.create({ data: { routeId: w.route1, version: 'zz' } });
+    await db.branchPlan.create({ data: { branchId: b1, routeId: w.route1, days: ['SAT', 'TUE'] } });
     await db.auditLog.createMany({
       data: [
         { actorId: w.salesman, action: 'LOGIN', entityType: 'User', entityId: w.salesman },

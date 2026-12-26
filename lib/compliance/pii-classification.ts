@@ -842,4 +842,21 @@ export const PII_CLASSIFICATION: Record<string, Classification> = {
   'TemixRouteMap.at': { subject: 'employee', kind: 'behaviour' },
   'TemixRouteMap.source': { subject: 'none', note: 'the change-context source' },
   'TemixRouteMap.txId': { subject: 'none', note: 'database transaction id (joins AuditLog.txId)' },
+
+  // ---- RoutePro's plan of visits (Qareen, 2026-12) --------------------------
+  'RoutePlan.id': { subject: 'none', note: STRUCTURAL },
+  'RoutePlan.routeId': { subject: 'none', note: STRUCTURAL },
+  'RoutePlan.version': {
+    subject: 'none',
+    note: 'which plan this is, as the sales dashboard names it',
+  },
+  'RoutePlan.planDate': { subject: 'none', note: 'the day the plan was read from RoutePro' },
+  'RoutePlan.syncedAt': { subject: 'none', note: RECORD_META },
+  'BranchPlan.id': { subject: 'none', note: STRUCTURAL },
+  'BranchPlan.branchId': { subject: 'none', note: STRUCTURAL },
+  'BranchPlan.routeId': { subject: 'none', note: STRUCTURAL },
+  'BranchPlan.days': {
+    subject: 'business-or-person',
+    note: 'the days RoutePro plans a visit to this shop, like Branch.dayOfVisit; a copy that the next plan replaces',
+  },
 };

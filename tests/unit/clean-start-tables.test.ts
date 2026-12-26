@@ -120,8 +120,20 @@ function migrationFkRules(t: Tables, fks = migrationForeignKeys()): string[] {
  * summary would only ever name a day's counts, which mean nothing once the
  * customers are emptied), the enum itself is schema and is kept. tables.json,
  * guards.sql and the fingerprint need no change.
+ *
+ * Re-checked 2026-12-27 against the 45th, 20261227090000_routepro_plan (the
+ * CRM's copy of RoutePro's plan of visits): two new tables, both EMPTY.
+ * BranchPlan points into Branch (emptied), so it cannot be kept; RoutePlan says
+ * that a route has a plan, and without its shops Today would show that route an
+ * empty day where it can show the CRM's own. Both are a copy: the morning job
+ * fills them again from the first customers that are loaded. Foreign keys: into
+ * kept Route (allowed) and into emptied Branch and RoutePlan; none from a kept
+ * table into them. No trigger, sequence, enum or other table is changed.
+ * guards.sql CS001, CS003 and CS005, selfcheck.sql CS101, the fingerprint's
+ * empty_tables and the reset's LOCK and TRUNCATE lists name both, and verify.sql
+ * CS302 the shops'.
  */
-const REVIEWED_THROUGH = { count: 44, last: '20261114110000_notification_temix_daily_summary' };
+const REVIEWED_THROUGH = { count: 45, last: '20261227090000_routepro_plan' };
 
 /** The rules; each returns what is wrong (empty = right). */
 function tableRules(t: Tables, schema: ParsedSchema): string[] {
@@ -192,14 +204,14 @@ function tableRules(t: Tables, schema: ParsedSchema): string[] {
 }
 
 describe('clean start: tables.json classifies every table', () => {
-  it('the schema has the 43 models and one implicit join table the design names', () => {
-    expect(SCHEMA.models).toHaveLength(43);
+  it('the schema has the 45 models and one implicit join table the design names', () => {
+    expect(SCHEMA.models).toHaveLength(45);
     expect(implicitJoinTables(SCHEMA)).toEqual(['_ManagerRegions']);
   });
 
   it('every table is EMPTY, PARTIAL or KEEP, once; no kept table points into an emptied one', () => {
     expect(tableRules(TABLES, SCHEMA)).toEqual([]);
-    expect(TABLES.EMPTY).toHaveLength(34);
+    expect(TABLES.EMPTY).toHaveLength(36);
     expect(TABLES.KEEP).toHaveLength(8);
   });
 
@@ -222,6 +234,13 @@ describe('clean start: tables.json classifies every table', () => {
     for (const to of ['User', 'Route'])
       expect(fks).toContainEqual({ migration: '20261114100000_temix_daily_tables', from: 'TemixRouteMap', to });
     expect(fks.filter((k) => k.migration === '20261114100000_temix_daily_tables' && !k.from.startsWith('Temix'))).toEqual([]);
+    // The 45th: RoutePro's plan points into kept Route and emptied Branch, and nothing kept points into it.
+    const plan = fks.filter((k) => k.migration === '20261227090000_routepro_plan');
+    expect(plan.map((k) => `${k.from} > ${k.to}`)).toEqual([
+      'RoutePlan > Route',
+      'BranchPlan > Branch',
+      'BranchPlan > RoutePlan',
+    ]);
   });
 
   it('the inventory was checked against every migration there is', () => {
