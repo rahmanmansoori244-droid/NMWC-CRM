@@ -4,11 +4,24 @@
  * Qareen (2026-12): the day under its navy top: the strip of chips, what the server drew (guide,
  * "Ask Qareen", the data banner), the engine's cards in the engine's order, and its last line.
  * The live list of shops near him takes the place of the morning's.
+ *
+ * One card is the CRM's own, under the shops near him: his customers whose records lack something.
+ * Those of today's plan come with the page; those near him, when there are any, take their place.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { chipCount } from '@/lib/qareen/day-view';
 import type { QareenLang } from '@/lib/qareen/lang';
+import { drawn, type OpensOf, type OwnCard } from '@/lib/qareen/own-shops';
 import type { ReadyDay, Section } from '@/lib/qareen/schema';
+import { gotPhotoSinceLoad, sentSinceLoad } from '@/lib/saved-since-load';
 import { cn } from '@/lib/utils';
 import { JumpContext } from './JumpLink';
 import { NearbyCard } from './NearbyCard';
@@ -18,6 +31,8 @@ import { Words } from './parts';
 type ChipSpec = { index: number; id: string; title: string; count: number | null };
 /** Where a card's head must be to be "the one he is at": under the top bar and the strip. */
 const AT_PX = 140;
+/** What this tab knows and the page does not (lib/qareen/own-shops.ts). */
+const SINCE_LOAD = { sent: sentSinceLoad, gotPhoto: gotPhotoSinceLoad };
 const SCROLL_KEYS = /^(Arrow(Up|Down)|Page(Up|Down)|Home|End| )$/;
 const cardAt = (index: number) => document.getElementById(`q-s${index}`);
 
@@ -144,6 +159,8 @@ export function DayBody({
   agreed,
   sections,
   boardBars,
+  toUpdate,
+  opens,
   footer,
   hero,
   children,
@@ -155,6 +172,10 @@ export function DayBody({
   agreed: boolean;
   sections: Section[];
   boardBars: ReadyDay['boardBars'];
+  /** The CRM's own card for today's plan; null: none. */
+  toUpdate: OwnCard | null;
+  /** For each section, for each of its rows: the customer whom the name opens. Null: none does. */
+  opens: readonly OpensOf[] | null;
   footer: string | null;
   /** The navy top: its card leads to a card down here. */
   hero: ReactNode;
@@ -162,16 +183,27 @@ export function DayBody({
 }) {
   const [nearTitle, setNearTitle] = useState<string | null>(null);
   const [tapped, setTapped] = useState<number | null>(null);
+  const [nearToUpdate, setNearToUpdate] = useState<OwnCard | null>(null);
   const cards = useMemo(() => cardsOf(sections), [sections]);
+  // Next keeps a page he has seen: without what he has done since, on the form he came back from.
+  const own = useMemo(() => {
+    const card = nearToUpdate ?? toUpdate;
+    return card && drawn(lang, card, SINCE_LOAD);
+  }, [lang, nearToUpdate, toUpdate]);
+  // `sections.length` may be the place of the card about his location (cardsOf).
+  const ownIndex = sections.length + 1;
   const chips = useMemo(
     () =>
       cards.flatMap(({ index, section, near }): ChipSpec[] => {
         const title = (near ? nearTitle : null) ?? section?.title;
-        if (!title) return [];
         const count = section ? chipCount(section) : null;
-        return [{ index, id: section?.id ?? 'nearby', title, count }];
+        const mine = near ? own?.section : undefined;
+        return [
+          ...(title ? [{ index, id: section?.id ?? 'nearby', title, count }] : []),
+          ...(mine ? [{ index: ownIndex, id: mine.id, title: mine.title, count: null }] : []),
+        ];
       }),
-    [cards, nearTitle]
+    [cards, nearTitle, own, ownIndex]
   );
 
   const jump = (index: number) => {
@@ -192,16 +224,19 @@ export function DayBody({
       {cards.map(({ index, section, near }) =>
         near ? (
           // One key wherever it stands: a redraw must not open it anew and send a second position.
-          <NearbyCard
-            key="near"
-            account={account}
-            lang={lang}
-            day={day}
-            agreed={agreed}
-            morning={section}
-            index={index}
-            onTitle={setNearTitle}
-          />
+          <Fragment key="near">
+            <NearbyCard
+              account={account}
+              lang={lang}
+              day={day}
+              agreed={agreed}
+              morning={section}
+              index={index}
+              onTitle={setNearTitle}
+              onToUpdate={setNearToUpdate}
+            />
+            {own && <SectionCard lang={lang} index={ownIndex} {...own} opens={own.updates} />}
+          </Fragment>
         ) : (
           section && (
             <SectionCard
@@ -210,6 +245,7 @@ export function DayBody({
               section={section}
               index={index}
               boardBars={boardBars}
+              opens={opens?.[index]}
             />
           )
         )

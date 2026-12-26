@@ -128,7 +128,8 @@ function MonthCard({
             {pill && (
               <span className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-2xl bg-gradient-to-br from-amber-200 to-amber-400 px-2.5 py-1 text-xs font-extrabold text-amber-900">
                 <Flag aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                <span className="min-w-0">
+                {/* An amount never breaks elsewhere; here it may, at its space, or it leaves the pill. */}
+                <span className="min-w-0 [&_bdi]:whitespace-normal">
                   <Words lang={lang} text={pill} />
                 </span>
               </span>
@@ -144,7 +145,15 @@ function MonthCard({
   );
 }
 
-export function Hero({ account, lang, day }: { account: string; lang: QareenLang; day: ReadyDay }) {
+export function Hero({
+  account,
+  lang,
+  day,
+}: {
+  account: string;
+  lang: QareenLang;
+  day: Omit<ReadyDay, 'planShops'>;
+}) {
   const { header, guide, salesman, sections } = day;
   return (
     <header className={cn(NAVY, LIGHTS, 'rounded-b-3xl px-3.5 pb-4 pt-3')}>

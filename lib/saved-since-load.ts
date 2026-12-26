@@ -14,6 +14,15 @@
  */
 export const savedSinceLoad = new Map<string, string>();
 
+const SUBMISSION = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/**
+ * Whether an update of this customer was sent from this tab: it waits for approval now, and no other
+ * can be sent. `has` does not say it: the edit form also notes, in words, a value taken over in a
+ * conflict, and then nothing was sent.
+ */
+export const sentSinceLoad = (customerId: string): boolean =>
+  SUBMISSION.test(savedSinceLoad.get(customerId) ?? '');
+
 /**
  * The same for a photo that goes straight on a customer or his shop. By slot, each photo that a page
  * has shown there and each that the slot got since, the newest last; null for none.
@@ -28,6 +37,9 @@ export function photoNow(slot: string, drawn: string | null): string | null {
   const known = photos.get(slot);
   return known?.includes(drawn) ? (known.at(-1) ?? null) : drawn;
 }
+
+/** Whether a slot that was empty on the page he looks at has got a photo from this tab since. */
+export const gotPhotoSinceLoad = (slot: string): boolean => photoNow(slot, null) !== null;
 
 /** The slot, whose page showed `drawn`, has got this photo; or none, where he took it off. */
 export function notePhoto(slot: string, drawn: string | null, got: string | null): void {

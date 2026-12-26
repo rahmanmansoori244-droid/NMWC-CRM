@@ -20,6 +20,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { sendAlert } from '@/lib/alert';
 import { cronAuthorized } from '@/lib/cron-auth';
 import { withHeartbeat } from '@/lib/heartbeat';
+import { withinDeadline } from '@/lib/insights/rollout';
 import { logger } from '@/lib/logger';
 import { qareenAccounts } from '@/lib/qareen/accounts';
 import { getQareenHealth, sendQareenAccounts } from '@/lib/qareen/client';
@@ -30,6 +31,8 @@ export const dynamic = 'force-dynamic';
 
 /** The engine takes 500 rows and 256 KB a call. This many stay below both, whatever the names. */
 const ROWS_A_CALL = 250;
+/** A database that stops in the middle of its answer: the engine is asked all the same, in time. */
+const READ_MS = 10_000;
 const WHAT_TO_DO = 'What to do: docs/OPERATIONS.md, section 5o.';
 
 type Sent = {
@@ -42,7 +45,7 @@ type Sent = {
 async function sendList(): Promise<Sent> {
   let list: Awaited<ReturnType<typeof qareenAccounts>>;
   try {
-    list = await qareenAccounts();
+    list = await withinDeadline(qareenAccounts(), READ_MS);
   } catch (err) {
     // The class only: a database error's text can hold an address or a person's data.
     const name = err instanceof Error ? err.name : 'unknown';
@@ -74,6 +77,10 @@ async function handle(req: NextRequest) {
   const today = isUp ? health.body.today : null;
   // A Friday or a closure day has no pages, and without pilots nobody waits for one.
   const missing = today?.workingDay ? Math.max(0, today.pilots - today.pages) : 0;
+  // Made, but he cannot open it: no account of his is linked, or it is switched off, has another role,
+  // or its name was changed and nobody has looked yet.
+  const shutOut =
+    today?.workingDay && today.linked !== null ? Math.max(0, today.pilots - today.linked) : 0;
 
   let found: { scope: string; message: string } | null = null;
   if (keyRefused) {
@@ -84,6 +91,9 @@ async function handle(req: NextRequest) {
   } else if (today && missing > 0) {
     const message = `Qareen: ${today.pages} of ${today.pilots} pages of today are made.`;
     found = { scope: 'pages', message };
+  } else if (today && shutOut > 0) {
+    const message = `Qareen: ${today.linked} of ${today.pilots} salesmen can open their page of today.`;
+    found = { scope: 'linked', message };
   }
   if (found) {
     await sendAlert({
@@ -102,6 +112,7 @@ async function handle(req: NextRequest) {
     pages: today?.pages ?? null,
     linked: today?.linked ?? null,
     missing,
+    shutOut,
     unreachable: !isUp && !keyRefused ? 1 : 0,
     keyRefused: keyRefused ? 1 : 0,
     dbErrors: list.state === 'unread' ? 1 : 0,

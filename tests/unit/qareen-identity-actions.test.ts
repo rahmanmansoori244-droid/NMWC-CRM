@@ -12,6 +12,10 @@
  * hand-made request reaches them with any argument. So everything that goes into an address or a
  * body is checked first, and a refusal never repeats what was sent.
  *
+ * With the shops near his position the engine names his own customers there, by their codes. Those
+ * codes stop here: his phone gets what the CRM has of the customers of his own route, and the engine
+ * learns nothing back.
+ *
  * The real lib/session.ts, lib/errors.ts, identity and client run here; the session, the
  * database, the cookie jar, the page cache and the network are stand-ins. Every name is made up.
  */
@@ -33,6 +37,9 @@ const h = vi.hoisted(() => ({
   dbDown: false,
   /** The audit log alone takes nothing. */
   auditDown: false,
+  /** The customers of the CRM; and that table alone does not answer. */
+  customers: [] as Array<Record<string, unknown>>,
+  customersDown: false,
   /** Every database call, whatever the table. */
   db: [] as Array<{ call: string; args: unknown }>,
   /** Every page dropped from the cache. */
@@ -46,7 +53,8 @@ vi.mock('@/lib/logger', () => {
   const keep = (...a: unknown[]) => void h.log.push(a);
   return { logger: { debug: keep, info: keep, warn: keep, error: keep } };
 });
-vi.mock('@/lib/db', () => {
+vi.mock('@/lib/db', async () => {
+  const { findCustomers, inOneTransaction } = await import('../support/his-customers');
   type Find = { where: { id: string }; select: Record<string, unknown> };
   const model = (name: string) =>
     new Proxy(
@@ -59,13 +67,19 @@ vi.mock('@/lib/db', () => {
             if (h.auditDown) throw new Error('the row was not written');
             return {};
           }
+          if (name === 'customer') {
+            if (h.customersDown) throw new Error("Can't reach database server; PLANTED-1");
+            return findCustomers(h.customers, args as unknown as FindCustomers);
+          }
           const row = h.users.get(args.where.id);
           // Only what was asked for, as Prisma answers.
           return row ? Object.fromEntries(Object.keys(args.select).map((k) => [k, row[k]])) : null;
         },
       }
     );
-  const prisma = new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : model(String(p))) });
+  const prisma = new Proxy(inOneTransaction, {
+    get: (own, p) => (p === 'then' ? undefined : (Reflect.get(own, p) ?? model(String(p)))),
+  });
   return { prisma, directPrisma: prisma };
 });
 // The limit for each man is tested in qareen-client.test.ts; this file asks more than a man does.
@@ -90,6 +104,12 @@ import { qareenIdentity } from '@/lib/qareen/identity';
 import { QAREEN_LANG_COOKIE } from '@/lib/qareen/lang';
 import { scrubEvent } from '@/lib/sentry-scrub';
 import { omanDateISO } from '@/lib/tz';
+import {
+  HIS_SCOPE,
+  madeUpCustomer,
+  madeUpShop,
+  type FindCustomers,
+} from '../support/his-customers';
 
 const ID = 'cqareenfixture0000000001';
 const OTHER = 'cqareenfixture0000000002';
@@ -136,6 +156,8 @@ beforeEach(() => {
   } satisfies StoredUser);
   h.dbDown = false;
   h.auditDown = false;
+  h.customers = [];
+  h.customersDown = false;
   h.db = [];
   h.paths = [];
   h.log = [];
@@ -848,5 +870,106 @@ describe('his position, and what is read without changing anything', () => {
     expect(await nearby({ day: DAY })).toMatchObject({ ok: true, data: { state: 'answered' } });
     expect(await readQareenChatAction()).toMatchObject({ ok: true, data: { state: 'answered' } });
     expect(h.paths).toEqual([]);
+  });
+
+  describe('his own customers near him, whose data lacks something', () => {
+    /** As the engine names them: codes that no customer of the CRM shows, so each can be told. */
+    const yourShops = [
+      { customerNo: 'PLANTED-1', branchCode: null, distanceM: 120, area: null },
+      { customerNo: 'PLANTED-2', branchCode: null, distanceM: null, area: 'Fixture Quarter' },
+      { customerNo: 'PLANTED-3', branchCode: null, distanceM: 200, area: null },
+      { customerNo: 'PLANTED-4', branchCode: null, distanceM: 210, area: null },
+    ];
+    const withHis = { body: { ...stored.body, yourShops } };
+    const customer = (n: number, shop: object = {}, more: object = {}) =>
+      madeUpCustomer(`customer-${n}`, `OWN-${n}`, { temixCode: `PLANTED-${n}`, ...more }, [
+        madeUpShop(`shop-${n}`, `OWN-${n}-01`, { gpsLat: null, ...shop }),
+      ]);
+    const readCustomers = () => h.db.filter((q) => q.call === 'customer.findMany');
+    const bodyOf = (r: Record<string, unknown>) =>
+      (r.data as { body: Record<string, unknown> }).body;
+
+    beforeEach(() => {
+      h.users.set(ID, { ...h.users.get(ID), ...HIS_SCOPE });
+      h.customers = [
+        customer(1),
+        customer(2, { shopPhotoId: null }),
+        customer(3, { routeId: 'route-of-another-man' }),
+        // The fourth is not in the CRM at all.
+      ];
+    });
+
+    it('come with the shops near him: what the CRM has of them, and how far they are', async () => {
+      const row = { distanceM: null, area: null, gaps: ['location'] };
+      const card = {
+        near: true,
+        missing: 2,
+        rows: [
+          { ...row, customerId: 'customer-1', shopId: 'shop-1', code: 'OWN-1', name: 'Fixture Customer customer-1', distanceM: 120 },
+          {
+            ...row,
+            customerId: 'customer-2',
+            shopId: 'shop-2',
+            code: 'OWN-2',
+            name: 'Fixture Customer customer-2',
+            area: 'Fixture Quarter',
+            gaps: ['location', 'shopPhoto'],
+          },
+        ],
+      };
+      engineSays(withHis, withHis);
+      for (const r of [await position(AT), await nearby({ day: DAY })]) {
+        const body = bodyOf(r);
+        expect(Object.keys(body).sort()).toEqual(['ofRoute', 'section', 'toUpdate']);
+        expect(body.toUpdate).toEqual(card);
+      }
+      expect(readCustomers()).toHaveLength(2);
+    });
+
+    it('the engine’s codes stop at this server, one that is not his is not told, and where he is stands nowhere', async () => {
+      engineSays(withHis);
+      const r = await position(AT);
+      expect(bodyOf(r).toUpdate).toMatchObject({ missing: 2 });
+      expect(JSON.stringify(r)).not.toMatch(/PLANTED|yourShops|OWN-3|customer-3/);
+      expect(JSON.stringify([r, h.db, h.log])).not.toMatch(NUMBERS);
+    });
+
+    it('the engine learns nothing back: one call, with his position and the language', async () => {
+      engineSays(withHis);
+      await position(AT);
+      expect(sent.map((s) => [s.url, s.body])).toEqual([
+        ['/api/v1/qareen/me/location', '{"lat":20.123456,"lon":57.654321,"accuracyM":12,"lang":"en"}'],
+      ]);
+    });
+
+    it('no line of the log has a code, a name or a place, whether they are found or not', async () => {
+      engineSays(withHis, withHis);
+      await position(AT);
+      expect(h.log).toHaveLength(1); // the call to the engine
+      h.customersDown = true;
+      await position(AT);
+      const line = { evt: 'his_shops', asked: 4, ms: expect.any(Number), code: 'failed' };
+      expect(h.log).toHaveLength(3);
+      expect(h.log.at(-1)).toEqual([line, 'his_shops.none']);
+      expect(JSON.stringify(h.log)).not.toMatch(/PLANTED|OWN-|Fixture|customer-\d|20\.12|57\.65/);
+    });
+
+    it('the database does not answer for them: he has the shops near him as ever', async () => {
+      h.customersDown = true;
+      engineSays(withHis);
+      expect(bodyOf(await position(AT))).toMatchObject({ section: { title: LIST.title }, ofRoute: false, toUpdate: null });
+    });
+
+    it('an engine that names none, or does not know them yet: no card, and nobody is looked for', async () => {
+      engineSays(stored, { body: { ...stored.body, yourShops: [] } });
+      for (let i = 0; i < 2; i++) expect(bodyOf(await position(AT)).toUpdate).toBeNull();
+      expect(readCustomers()).toEqual([]);
+    });
+
+    it('on his day off there is neither a list nor a card', async () => {
+      engineSays({ body: { status: 'no_page_today', yourShops } });
+      expect(await nearby({ day: DAY })).toEqual({ ok: true, data: { state: 'answered', body: { status: 'no_page_today' } } });
+      expect(readCustomers()).toEqual([]);
+    });
   });
 });

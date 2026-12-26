@@ -94,7 +94,7 @@ const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again.';
 const NOT_CHANGED = 'The language was not changed. Try again.';
 const LAST_NOT_SENT = 'Your last question was not sent.';
 const RESTS = "Qareen's chat is resting just now. Your page still works.";
-const ALL_FOR_TODAY = "That is all for today — I am back with tomorrow's page.";
+const ALL_FOR_TODAY = 'That is all for today — I am back with your next page.';
 const WRITING = 'Qareen: Qareen is writing…';
 /** The chat of a page with turn(1) only. */
 const ONE = ['Today', 'You: Question 1', 'Qareen: Answer 1'];
@@ -1022,7 +1022,7 @@ describe('the chat was left open over night', () => {
     on.page = reading.answer;
     show(drawn([turn(30)], { left: 0 }));
     expect(chat()[0]).toBe('Today');
-    expect(under()).toEqual(["That is all for today — I am back with tomorrow's page."]);
+    expect(under()).toEqual(['That is all for today — I am back with your next page.']);
     await awayFor(NIGHT);
     expect(ops()).toEqual(['page']);
     expect(chat()[0]).toBe('Tue 4 Mar');

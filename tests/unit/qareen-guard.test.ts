@@ -424,8 +424,9 @@ describe('an answer is his alone', () => {
     const found = QAREEN.flatMap((f) => keeps(f, src(f)).map((k) => `${f}: ${k}`));
     // One module remembers something, in the browser's own tab and for as long as the document
     // lives: which page objects it has shown and when, how often it has changed something at the
-    // engine, the language picked last, that the browser refused the location, and which question
-    // was sent last (its day and number). No answer, no name, no place.
+    // engine, the language picked last, that the browser refused the location, for which account the
+    // button for it was pressed here (no place), and which question was sent last (its day and
+    // number). No answer, no name, no place.
     // And one text of his, `unheard`: a question that was on its way when he left the chat, or that
     // the chat had closed over, with his account. If it was not taken, a chat puts his words back
     // as soon as it has a box; without it a note he believes is saved would be lost without a word.
@@ -442,6 +443,8 @@ describe('an answer is his alone', () => {
       'picked',
       'langOf',
       'refused',
+      'agreedAs',
+      'hasAgreed',
       'sends',
       'sending',
       'lastQuestion',

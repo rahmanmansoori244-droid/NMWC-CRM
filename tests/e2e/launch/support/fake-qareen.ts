@@ -12,12 +12,14 @@ import http from 'node:http';
 import { VECTOR, vectorKey } from '../../../support/qareen-vector';
 
 type Lang = 'en' | 'ar';
+/** A shop as the engine names it to this server beside its cards: by the ERP's codes. */
+export type ShopCode = { customerNo: string; branchCode: string | null };
 export type Plan = {
   /** Default 'ready'. */
   status?: string;
   /** The connection is dropped, as when the engine is down. */
   down?: boolean;
-  /** Answer every call with this HTTP status. */
+  /** Answer every call with this HTTP status; 0: as usual again. */
   http?: number;
   /** The same for one path alone ('/health'), before the two above; 0 drops the connection. */
   paths?: Record<string, number>;
@@ -36,6 +38,10 @@ export type Plan = {
   source?: string;
   /** `today` of /health, whatever a test wants to send. Without it: eight pages of eight. */
   today?: unknown;
+  /** The shops of today's plan by their codes; without it those of the card, which the CRM does not have. */
+  planShops?: ShopCode[];
+  /** With both location answers: his own customers near him (default none). */
+  yourShops?: (ShopCode & { distanceM: number | null; area: string | null })[];
 };
 type Asked = {
   turn: number;
@@ -286,6 +292,18 @@ const readyDay = (lang: Lang, today: string, u: User) => ({
         { rank: 2, name: 'RAW-NAME-NEVER-SHOWN', pct: 50, you: true },
       ],
     },
+    // Read by the server alone, to look for his customers among them.
+    plan: {
+      available: true,
+      items: (
+        u.plan.planShops ??
+        planItems(lang).map(({ customerNo }) => ({ customerNo, branchCode: null }))
+      ).map(({ customerNo, branchCode }) => ({
+        customer_no: customerNo,
+        branch_code: branchCode,
+        name: 'RAW-NAME-NEVER-SHOWN',
+      })),
+    },
   },
 });
 
@@ -405,7 +423,7 @@ export async function startFakeQareen(
           !/^[A-Z_]{2,32}$/.test(actor.role ?? ''))
       )
         return fail(400, 'bad_request');
-      const planned = plan.paths?.[path] ?? (plan.down ? 0 : plan.http);
+      const planned = plan.paths?.[path] ?? (plan.down ? 0 : plan.http || undefined);
       if (planned === 0) return void req.socket.destroy();
       if (plan.delayMs) await new Promise((r) => setTimeout(r, plan.delayMs));
       if (planned) return fail(planned, CODES[planned] ?? 'internal');
@@ -419,7 +437,7 @@ export async function startFakeQareen(
           today:
             'today' in plan
               ? plan.today
-              : { day: today, workingDay: true, pilots: 8, pages: 8, linked: 5 },
+              : { day: today, workingDay: true, pilots: 8, pages: 8, linked: 8 },
         });
       if (req.method === 'POST' && path === '/accounts/sync') {
         const { accounts } = JSON.parse(body.toString('utf8')) as { accounts?: unknown };
@@ -553,6 +571,7 @@ export async function startFakeQareen(
           source: plan.source ?? 'phone',
           section: nearbySection(p.lang === 'ar' ? 'ar' : 'en', true),
           items: [],
+          yourShops: plan.yourShops ?? [],
         });
       }
       if (req.method === 'GET' && path === '/me/nearby')
@@ -563,6 +582,7 @@ export async function startFakeQareen(
               source: plan.source ?? 'route',
               section: nearbySection(lang, false),
               items: [],
+              yourShops: plan.yourShops ?? [],
             });
       return fail(404, 'not_found');
     }

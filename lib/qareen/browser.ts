@@ -105,7 +105,8 @@ export async function askServer<T>(
 
 /**
  * Does his phone itself say that it has no signal? Asked in the moment in which something of his
- * has failed. A phone can be wrong: nothing but the words he reads then depends on it.
+ * has failed, or would (components/qareen/OwnLink.tsx). A phone can be wrong: nothing but the words
+ * he reads then, and whether he has to tap twice, depends on it.
  */
 export function noSignal(): boolean {
   return navigator.onLine === false;
@@ -113,8 +114,9 @@ export function noSignal(): boolean {
 
 /*
  * What this tab remembers, for as long as the document lives: which pages it has shown, how often
- * it has changed something, the language he picked, that his browser refused the location, and
- * which question it sent last. One text of his may be among it, for a while: `unheard`, below.
+ * it has changed something, the language he picked, that his browser refused the location, or that
+ * he pressed the button for it and as which account, and which question it sent last. One text of
+ * his may be among it, for a while: `unheard`, below.
  *
  * Next keeps a page and hands out the very same object again, for 30 s on a link (next.config.ts
  * staleTimes) and at any age on Back; what this route changed since is not in it (lib/navigate.ts).
@@ -172,12 +174,23 @@ export const langOf = (page: object, drawnIn: QareenLang): QareenLang =>
  * agreed.
  */
 let refused = false;
+/**
+ * And the other way round: he pressed the button in this tab, and the server took his position. A
+ * page that was drawn before still says that he never agreed, and Back shows it again. For the
+ * account that pressed only: the next man on this phone has the same document after Sign out.
+ */
+let agreedAs: string | null = null;
 export function noteRefusal(now: boolean): void {
   refused = now;
+  if (now) agreedAs = null;
 }
 export function hasRefused(): boolean {
   return refused;
 }
+export function noteAgreed(account: string): void {
+  agreedAs = account;
+}
+export const hasAgreed = (account: string): boolean => agreedAs === account;
 
 /** How many sends are on their way, for he can tap a question on his day meanwhile; and their end. */
 let sends = 0;

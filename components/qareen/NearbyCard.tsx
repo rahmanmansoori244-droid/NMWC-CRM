@@ -18,10 +18,18 @@
 import { LoaderCircle, LocateFixed, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GPS_START_WAIT_MS } from '@/lib/gps-listen';
-import { askServer, hasRefused, noteRefusal, type Reply } from '@/lib/qareen/browser';
+import {
+  askServer,
+  hasAgreed,
+  hasRefused,
+  noteAgreed,
+  noteRefusal,
+  type Reply,
+} from '@/lib/qareen/browser';
 import { t } from '@/lib/qareen/i18n';
 import type { QareenLang } from '@/lib/qareen/lang';
-import type { NearbyAnswer, Section } from '@/lib/qareen/schema';
+import type { NearbyForHim, OwnCard } from '@/lib/qareen/own-shops';
+import type { Section } from '@/lib/qareen/schema';
 import { cn } from '@/lib/utils';
 import { BLUE_BUTTON, CARD, SmallLine } from './parts';
 import { SectionCard } from './SectionCard';
@@ -71,6 +79,7 @@ export function NearbyCard({
   morning,
   index,
   onTitle,
+  onToUpdate,
 }: {
   account: string;
   lang: QareenLang;
@@ -83,6 +92,8 @@ export function NearbyCard({
   index: number;
   /** The title of an answered list, for its chip. */
   onTitle?: (title: string) => void;
+  /** His own customers near him whose records lack something: a card of its own, not drawn here. */
+  onToUpdate?: (card: OwnCard | null) => void;
 }) {
   const page = useFreshDay();
   const live = useLive();
@@ -97,8 +108,9 @@ export function NearbyCard({
   const tapped = useFocusGoesOn(() => theButton.current);
 
   /** Draws an answered list. Without one everything stays as it is: no error card, no words. */
-  function take(r: Reply<NearbyAnswer>): boolean {
+  function take(r: Reply<NearbyForHim>): boolean {
     if (!alive.current) return false;
+    if (r.kind === 'answered' && 'toUpdate' in r.body) onToUpdate?.(r.body.toUpdate);
     if (r.kind === 'signed_out' || r.kind === 'other_account') page.leave();
     else if (r.kind === 'another_day') page.turned();
     else if (r.kind === 'answered' && 'section' in r.body && r.body.section) {
@@ -112,7 +124,7 @@ export function NearbyCard({
   const routeList = async (refused = false) => {
     if (refused) noteRefusal(true);
     const body = refused ? { day, refused } : { day };
-    take(await askServer<NearbyAnswer>('nearby', account, body));
+    take(await askServer<NearbyForHim>('nearby', account, body));
   };
 
   /** Only while he looks at it: not from the background, not after midnight. */
@@ -129,7 +141,9 @@ export function NearbyCard({
       noteRefusal(false);
       const { lat, lon, accuracyM } = here;
       const at = { day, lat, lon, accuracyM };
-      const came = take(await askServer<NearbyAnswer>('location', account, at));
+      const answer = await askServer<NearbyForHim>('location', account, at);
+      if (answer.kind === 'answered') noteAgreed(account);
+      const came = take(answer);
       // He was found: an older "refused" or "not found" is over, also when no list has come for it.
       setMode((now) => (came || now === 'near' ? 'near' : 'ask'));
     } else if (here?.kind === 'none' && alive.current) {
@@ -146,7 +160,7 @@ export function NearbyCard({
     const open = async () => {
       const says = await browserSays();
       if (left) return;
-      if (says === 'granted' && agreed && !hasRefused()) {
+      if (says === 'granted' && (agreed || hasAgreed(account)) && !hasRefused()) {
         // By itself: here no answer is not enough.
         if ((await page.mayLocate()) && !left) await locate();
         return;

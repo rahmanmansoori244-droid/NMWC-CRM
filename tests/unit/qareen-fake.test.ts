@@ -136,6 +136,19 @@ describe('the real client is answered in the shape it reads', () => {
 });
 
 describe('what a story can plan for one man', () => {
+  it('his own customers: those of today’s plan and those near him, by the codes the story names', async () => {
+    const of = { customerNo: 'ZZ-9001', branchCode: 'B 2' };
+    const near = { ...of, distanceM: 120, area: null };
+    // Unplanned, the twelve shops of the card, which the CRM does not have, and nobody near him.
+    expect((await day(HE)).planShops).toHaveLength(12);
+    const place = { lat: 20.5, lon: 57.5, accuracyM: 9 };
+    expect(await sendQareenLocation(HE, place, 'en')).toMatchObject({ body: { yourShops: [] } });
+    await plan(HE, { planShops: [of], yourShops: [near] });
+    expect((await day(HE)).planShops).toEqual([{ ...of, skip: false }]);
+    expect(await sendQareenLocation(HE, place, 'en')).toMatchObject({ body: { yourShops: [near] } });
+    expect(await getQareenNearby(HE, 'en')).toMatchObject({ body: { yourShops: [near] } });
+  });
+
   it('a reply that is lost: he cannot know, and the question is there once when he asks again', async () => {
     await plan(HE, { loseNextReply: true });
     const question = { requestId: requestId(3), text: 'How did I do?', lang: 'en' } as const;
@@ -174,6 +187,13 @@ describe('what a story can plan for one man', () => {
     await plan(HE, { down: true });
     expect(await getQareenDay(HE, 'en')).toEqual({ state: 'unreachable' });
     expect(await getQareenDay(ANOTHER, 'en')).toMatchObject({ state: 'answered', body: { status: 'ready' } });
+  });
+
+  it('a refusal, and 0 is as usual again: the browser stories say it so', async () => {
+    await plan(HE, { http: 503 });
+    expect(await getQareenDay(HE, 'en')).toEqual({ state: 'unreachable' });
+    await plan(HE, { http: 0 });
+    expect(await getQareenDay(HE, 'en')).toMatchObject({ state: 'answered', body: { status: 'ready' } });
   });
 });
 
@@ -262,7 +282,7 @@ describe('the two calls of the morning job, which are about nobody', () => {
 
   it('are answered without an actor; every other call is refused without one', async () => {
     expect(await sendQareenAccounts([row()])).toEqual({ state: 'answered', body: null });
-    const today = { workingDay: true, pilots: 8, pages: 8, linked: 5 };
+    const today = { workingDay: true, pilots: 8, pages: 8, linked: 8 };
     expect(await getQareenHealth()).toEqual({ state: 'answered', body: { today } });
     const { seen, unsigned, browserCalls } = await seenOf(NOBODY);
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([

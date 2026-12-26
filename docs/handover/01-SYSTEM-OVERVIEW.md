@@ -898,6 +898,11 @@ the owner has switched it on ([OPERATIONS §5o](../OPERATIONS.md)). The app stil
 - **Shops near him.** After he has pressed "Use my location" on the screen, his position goes
   to the dashboard each time he opens it on a working day between 06:00 and 20:00, and whenever
   he presses. The CRM keeps none; the audit log says that he agreed, and when.
+- **Customer data to update.** One card is the CRM's own: which shops of today's plan, or near him,
+  are customers of his route here and lack something that the update form asks for. The dashboard
+  sends codes; the CRM looks them up in its own database (`lib/his-shops.ts`, `lib/shop-gaps.ts`)
+  and tells it nothing. "Update" opens the form.
+- **The names of the shops** on his cards open his own customers in the CRM; other names are text.
 - **When the engine does not answer,** the screen says so and the rest of the CRM goes on. The
   operators hear of it once a day, from the morning check (§4.15,
   [OPERATIONS §5o](../OPERATIONS.md)).

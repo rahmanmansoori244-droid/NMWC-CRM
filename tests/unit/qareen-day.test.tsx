@@ -11,6 +11,8 @@
  *     has gone on takes him nowhere.
  *   - A page drawn for somebody whose sign-in has ended, or who is not the one signed in now, is
  *     left at the first tap.
+ *   - One card is the CRM's own: his customers of today's plan whose data lacks something. Without
+ *     an answer of the CRM's database the page is, letter for letter, the one without that card.
  *   - It stands complete before its script runs, in both languages.
  *
  * The real page, its components and the reader of the engine's answers run here. The session, the
@@ -43,6 +45,10 @@ const h = vi.hoisted(() => ({
   session: null as null | { user: Record<string, unknown> },
   user: null as null | Record<string, unknown>,
   dbDown: false,
+  /** The customers of the CRM, how often they were read, and what stands before that answer. */
+  customers: [] as Array<Record<string, unknown>>,
+  customersRead: 0,
+  beforeCustomers: null as null | (() => Promise<unknown>),
   cookies: {} as Record<string, string>,
   cookiesRead: 0,
   /** What the engine answers; 'the real client' lets lib/qareen/client.ts itself answer. */
@@ -55,16 +61,28 @@ const h = vi.hoisted(() => ({
   load: vi.fn(),
 }));
 vi.mock('@/lib/auth', () => ({ auth: async () => h.session }));
-vi.mock('@/lib/db', () => ({
-  prisma: {
-    user: {
-      findUnique: async () => {
-        if (h.dbDown) throw new Error("Can't reach database server");
-        return h.user;
+vi.mock('@/lib/db', async () => {
+  const { HIS_SCOPE, findCustomers, inOneTransaction } = await import('../support/his-customers');
+  return {
+    prisma: {
+      ...inOneTransaction,
+      user: {
+        findUnique: async () => {
+          if (h.dbDown) throw new Error("Can't reach database server");
+          return h.user;
+        },
+        findUniqueOrThrow: async () => HIS_SCOPE,
+      },
+      customer: {
+        findMany: async (question: FindCustomers) => {
+          h.customersRead += 1;
+          await h.beforeCustomers?.();
+          return findCustomers(h.customers, question);
+        },
       },
     },
-  },
-}));
+  };
+});
 vi.mock('next/headers', () => ({
   cookies: async () => {
     h.cookiesRead += 1;
@@ -78,7 +96,10 @@ vi.mock('next/navigation', () => ({
   useRouter: () => h.router,
 }));
 vi.mock('next/link', () => ({
-  default: (props: AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props} />,
+  default: ({
+    prefetch: _never,
+    ...props
+  }: AnchorHTMLAttributes<HTMLAnchorElement> & { prefetch?: boolean }) => <a {...props} />,
 }));
 vi.mock('@/lib/navigate', () => ({
   hardReplace: (...[url, ...because]: string[]) => (because[0] === 'shut' ? h.load(url) : h.load(url, ...because)),
@@ -111,10 +132,17 @@ import QareenChatPage from '@/app/(app)/qareen/chat/page';
 import ChatLoading from '@/app/(app)/qareen/chat/loading';
 import { DayLanguageSwitch } from '@/components/qareen/LanguageSwitch';
 import { FreshDayContext, type FreshDayHands } from '@/components/qareen/use-fresh-day';
+import { logger } from '@/lib/logger';
+import { noteRefusal } from '@/lib/qareen/browser';
 import { t, type StringKey } from '@/lib/qareen/i18n';
 import type { QareenLang } from '@/lib/qareen/lang';
 import type { DayAnswer, QareenResult } from '@/lib/qareen/schema';
 import tailwindConfig from '@/tailwind.config';
+import {
+  madeUpCustomer,
+  madeUpShop,
+  type FindCustomers,
+} from '../support/his-customers';
 import {
   ACCOUNT,
   EIGHT,
@@ -164,7 +192,12 @@ beforeEach(() => {
     ownedRoute: { code: 'ZZ-9' },
   };
   h.dbDown = false;
+  h.customers = [];
+  h.customersRead = 0;
+  h.beforeCustomers = null;
   h.cookies = {};
+  noteRefusal(true); // a new tab: it remembers no press of his,
+  noteRefusal(false); // and no refusal
   h.cookiesRead = 0;
   h.asked = [];
   h.actions = [];
@@ -1486,17 +1519,50 @@ describe('a shop in a list', () => {
     expect(lines(rows(card)[0]!)).toEqual(['by the school']);
   });
 
-  it('opens nothing: the one link in it is a map address', async () => {
-    const card = await openCard(
-      listIn('extraVisits', [
-        { name: 'Wool Hat', customerNo: 'ZZ-4431', sub: ['ZZ-4431'] },
-        { name: 'Garden Hose', customerNo: 'ZZ-4432', mapsUrl: mapsLink('20.5,57.5') },
-      ])
-    );
-    const opens = [...card.querySelectorAll('a, button')];
-    expect(opens.map((el) => [el.textContent, el.getAttribute('href')])).toEqual([
-      ['Open in Maps', mapsLink('20.5,57.5')],
+  it('opens only his own customer, by his name; without the CRM’s answer the one link in it is a map address', async () => {
+    const TWO = listIn('extraVisits', [
+      { name: 'Wool Hat', customerNo: 'ZZ-4431', sub: ['ZZ-4431'] },
+      { name: 'Garden Hose', customerNo: 'ZZ-4432', mapsUrl: mapsLink('20.5,57.5') },
     ]);
+    const inThe = async () => {
+      const card = await openCard(TWO);
+      const links = [...card.querySelectorAll('a, button')];
+      const opens = links.map((el) => [el.textContent, el.getAttribute('href')]);
+      cleanup();
+      return opens;
+    };
+    const map = ['Open in Maps', mapsLink('20.5,57.5')];
+    expect(await inThe()).toEqual([map]); // neither is in the CRM
+    h.customers = [
+      madeUpCustomer('customer-1', 'ZZ-4431'),
+      madeUpCustomer('customer-2', 'ZZ-4432', {}, [
+        madeUpShop('shop-2', 'ZZ-4432-01', { routeId: 'route-of-another-man' }),
+      ]),
+    ];
+    expect(await inThe()).toEqual([['Wool Hat', '/customers/customer-1'], map]);
+    vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    h.beforeCustomers = async () => {
+      throw new Error("Can't reach database server");
+    };
+    expect(await inThe()).toEqual([map]);
+  });
+
+  it('a shop that owes opens by its name too, and so does one of the CRM’s own card', async () => {
+    h.customers = [
+      madeUpCustomer('customer-1', 'ZZ-4431', {}, [
+        madeUpShop('shop-1', 'ZZ-4431-01', { gpsLat: null }),
+      ]),
+    ];
+    const plan = { available: true, items: [{ customer_no: 'ZZ-4431', branch_code: null }] };
+    const owes = listIn('collect', [{ name: 'Wool Hat', customerNo: 'ZZ-4431', amount: 'OMR 9' }]);
+    const main = await open(his({ sections: [owes], figures: { plan } }));
+    const links = [...main.querySelectorAll('section a[href^="/customers/"]')];
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Wool Hat', '/customers/customer-1'],
+      ['Fixture Customer customer-1', '/customers/customer-1'],
+      [t('en', 'update.open'), '/customers/customer-1/edit'],
+    ]);
+    expect(h.customersRead).toBe(1); // one read for the card and for the names
   });
 
   it('a sentence that came without a translation is read from the left as a whole, its amounts unbroken', async () => {
@@ -1924,6 +1990,137 @@ describe('the newer cards', () => {
     expect(order(main)).toEqual(['q-s0', 'q-s2', 'q-s1']);
     expect(titles(main)).toEqual(['Four steps', 'Fixture dues', 'Fixture tip']);
     expect(cardAt(main, 2).textContent).toContain('Use my location');
+  });
+});
+
+describe('his customers of today’s plan whose data lacks something: the CRM’s own card', () => {
+  /** The plan as the engine names it beside its cards, by the ERP's codes, which stand on no card. */
+  const PLAN = {
+    available: true,
+    items: ['PLANTED-1', 'PLANTED-2', 'PLANTED-3', 'PLANTED-4', 'PLANTED-5'].map((customer_no) => ({
+      customer_no,
+      branch_code: null,
+      name: 'PLANTEDSHOP',
+    })),
+  };
+  const planned = (lang: QareenLang = 'en') =>
+    his({ figures: { ...(fullDay(lang).figures as object), plan: PLAN } }, lang);
+  /** Made in the CRM, with the ERP's code beside its own: so the two are told apart on the page. */
+  const customer = (n: number, more: object = {}, shop: object = {}) =>
+    madeUpCustomer(`customer-${n}`, `NMWC-2031-00000${n}`, { temixCode: `PLANTED-${n}`, ...more }, [
+      madeUpShop(`shop-${n}`, `NMWC-2031-00000${n}-01`, { shopPhotoId: null, ...shop }),
+    ]);
+  /** Letter by letter, but for the numbers that React gives to a page's elements. */
+  const letters = (main: HTMLElement) => main.outerHTML;
+  const TITLE = { en: t('en', 'update.planTitle'), ar: t('ar', 'update.planTitle') };
+  const cardTitled = (main: HTMLElement, title: string) =>
+    within(main).getByRole('heading', { name: title }).closest('section')!;
+
+  it.each(LANGS)('stands under the shops near him, and says whom, what is missing and what to do (%s)', async (lang) => {
+    h.customers = [
+      customer(1),
+      customer(2, { legalName: 'متجر الباب', primaryPhone: null }, { gpsLat: null, shopPhotoId: 'p' }),
+    ];
+    const main = await open(planned(lang), lang);
+    const own = cardTitled(main, TITLE[lang]);
+    // The one without a location first, though the plan names it second.
+    expectReads(own, [
+      TITLE[lang],
+      t(lang, 'update.count', { n: 2 }),
+      ...['متجر الباب', 'NMWC-2031-000002', t(lang, 'gap.location'), t(lang, 'gap.phone'), t(lang, 'update.open')],
+      ...['Fixture Customer customer-1', 'NMWC-2031-000001', t(lang, 'gap.shopPhoto'), t(lang, 'update.open')],
+      t(lang, 'update.how'),
+    ]);
+    const links = [...own.querySelectorAll('a, button')].map((a) => a.getAttribute('href'));
+    expect(links).toEqual(
+      [2, 1].flatMap((n) => [`/customers/customer-${n}`, `/customers/customer-${n}/edit`])
+    );
+    expect(titles(main).slice(-3)).toEqual([
+      partOf('nearby', lang).title,
+      TITLE[lang],
+      partOf('coach', lang).title,
+    ]);
+    expect([h.customersRead, pictureIn(own)]).toEqual([1, 'lucide-clipboard-pen']);
+  });
+
+  it('nothing else on the page is another for it: without the card and its chip it is the page of before', async () => {
+    const before = letters(await open(his()));
+    cleanup();
+    h.customers = [customer(1)];
+    const main = await open(planned());
+    expect(letters(main)).not.toBe(before);
+    cardTitled(main, TITLE.en).remove();
+    const chips = [...main.querySelectorAll('.sticky a')];
+    chips.find((c) => c.textContent === TITLE.en)!.closest('li')!.remove();
+    expect(letters(main)).toBe(before);
+  });
+
+  describe('without it the page is letter for letter the one of before', () => {
+    /** The rows on his cards that name a customer: they are looked up with the plan's shops. */
+    const rows = fullDay('en').sections.flatMap((s) =>
+      s.blocks.flatMap((b) => (b.t === 'list' ? b.items.filter((i) => i.customerNo) : []))
+    );
+    const elsewhere = { routeId: 'route-of-another-man' };
+    const waiting = { edits: [{ id: 'e', state: 'SUBMITTED' }] };
+    it.each<[string, () => void]>([
+      ['no customer of the plan is in the CRM', () => {}],
+      ['each is another man’s, closed, waits for approval or lacks nothing', () => {
+        h.customers = [
+          customer(1, {}, elsewhere),
+          customer(2, { status: 'CLOSED' }),
+          customer(3, {}, { status: 'CLOSED' }),
+          customer(4, waiting),
+          customer(5, {}, { shopPhotoId: 'p' }),
+        ];
+      }],
+      ['the database is down', () => {
+        h.beforeCustomers = async () => {
+          throw new Error("Can't reach database server; PLANTED-1");
+        };
+      }],
+      ['the database is slow: it is not waited for', () => {
+        h.beforeCustomers = () => new Promise(() => {});
+      }],
+    ])('%s', async (what, given) => {
+      const warned = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      for (const lang of LANGS) {
+        h.customers = [];
+        h.beforeCustomers = null;
+        const before = letters(await open(his({}, lang), lang));
+        expect(h.customersRead).toBe(1); // for the names on his cards: none is his
+        h.customersRead = 0;
+        cleanup();
+        given();
+        expect(letters(await open(planned(lang), lang))).toBe(before);
+        expect(h.customersRead).toBe(1);
+        cleanup();
+        h.customersRead = 0;
+      }
+      const code = /down/.test(what) ? 'failed' : /slow/.test(what) ? 'timeout' : null;
+      const asked = 5 + rows.length;
+      const line = { evt: 'his_shops', asked, ms: expect.any(Number), code };
+      expect(warned.mock.calls).toEqual(code ? [[line, 'his_shops.none'], [line, 'his_shops.none']] : []);
+      expect(JSON.stringify(warned.mock.calls)).not.toMatch(PLANTED_WORDS);
+    });
+  });
+
+  it('of what the engine named, no code and no name goes to his phone: only what the CRM has of his own', async () => {
+    h.customers = [customer(1), customer(2, {}, { routeId: 'route-of-another-man' })];
+    const handed: string[] = [];
+    const collect = (x: unknown): void => {
+      if (x === null || typeof x !== 'object') handed.push(String(x));
+      else for (const [k, v] of Object.entries(x)) if (k !== '_owner' && k !== '_store') collect(v);
+    };
+    collect(await pageFor(planned(), 'en'));
+    expect(handed).toEqual(expect.arrayContaining(['customer-1', 'NMWC-2031-000001', 'shopPhoto']));
+    expect(handed.filter((x) => PLANTED_WORDS.test(x) || /customer-2|-000002/.test(x))).toEqual([]);
+    expect((await open(planned())).innerHTML).not.toMatch(PLANTED_WORDS);
+  });
+
+  it('on a day without a page nobody is looked for', async () => {
+    h.customers = [customer(1)];
+    await open(his({ status: 'not_ready', figures: { plan: PLAN } }));
+    expect([h.customersRead, screen.queryByText(TITLE.en)]).toEqual([0, null]);
   });
 });
 

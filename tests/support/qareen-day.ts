@@ -8,6 +8,7 @@
 import { vi } from 'vitest';
 import type { QareenOp } from '@/lib/qareen/browser';
 import type { QareenLang } from '@/lib/qareen/lang';
+import type { OwnCard } from '@/lib/qareen/own-shops';
 import { parseDay, parseNearby, type DayAnswer, type QareenResult } from '@/lib/qareen/schema';
 
 /** A Tuesday, and eight o'clock in Oman on that day. */
@@ -389,16 +390,21 @@ export const noSignal: Say = () => {
 /** What his phone itself says of its signal, from now on. It can be wrong: no answer goes by it. */
 export const phoneSays = (signal: 'no signal' | 'a signal') =>
   vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(signal === 'a signal');
-/** Shops, as the route hands them on: `source` is the engine's word for where they come from. */
+/**
+ * Shops, as the route hands them on: `source` is the engine's word for where they come from, and
+ * `toUpdate` the CRM's own card beside them, which it has made of the codes that came with them.
+ */
 export function shops(
   lang: QareenLang,
   which: WhichShops | 'none',
-  source: 'phone' | 'route' = which === 'near him' ? 'phone' : 'route'
+  source: 'phone' | 'route' = which === 'near him' ? 'phone' : 'route',
+  toUpdate: OwnCard | null = null
 ): Say {
   const section = which === 'none' ? null : nearbySection(lang, which);
   const r = parseNearby({ api: 'qareen.v1', status: 'ready', outcome: 'stored', source, section });
   if (!r.ok) throw new Error(`the made-up list is not of the engine's shape: ${r.code}`);
-  return answered(r.value);
+  if (!('section' in r.value)) throw new Error('the made-up list is not a list');
+  return answered({ section: r.value.section, ofRoute: r.value.ofRoute, toUpdate });
 }
 /**
  * What a browser's own translator does to a page: each text goes, and stands again inside a new

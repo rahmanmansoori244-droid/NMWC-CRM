@@ -23,6 +23,8 @@ const TRANSACTION_ALLOWED = new Set([
   'lib/db.ts',
   // Read-only: SET LOCAL statement_timeout around SELECTs for the insights page.
   'lib/insights/load.ts',
+  // Read-only too: the same limit around the look-up of a salesman's own shops (Qareen).
+  'lib/his-shops.ts',
 ]);
 
 /**
