@@ -206,6 +206,7 @@ describe('scheduled-jobs-on-time (missedRuns)', () => {
       runs.push({ key: 'sla-escalate', at: at(h, 15) }, { key: 'sla-escalate', at: at(h, 45) });
     }
     runs.push({ key: 'photo-gc', at: at(3) }, { key: 'retention-sweep', at: at(3, 30) }, { key: 'integrity-watch', at: at(2, 30) });
+    runs.push({ key: 'qareen-morning', at: at(3, 20) });
     return runs;
   }
 

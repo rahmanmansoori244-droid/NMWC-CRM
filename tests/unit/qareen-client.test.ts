@@ -45,11 +45,14 @@ import {
   closeQareenNote,
   getQareenChat,
   getQareenDay,
+  getQareenHealth,
   getQareenNearby,
   pollQareenTurn,
+  sendQareenAccounts,
   sendQareenLocation,
   sign,
 } from '@/lib/qareen/client';
+import type { QareenAccount } from '@/lib/qareen/accounts';
 import { qareenConfigured } from '@/lib/qareen/config';
 import type { QareenActor } from '@/lib/qareen/identity';
 
@@ -98,7 +101,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** Every function of the client, with the request the contract asks for. */
+/** Every call for a salesman, with the request the contract asks for. The morning job's two: at the end. */
 const CALLS: Array<{
   name: string;
   op: string;
@@ -301,7 +304,7 @@ describe('the request', () => {
     }
   });
 
-  it('no other address stands in the file: no health call, no account list, no other route', () => {
+  it('no other address stands in the file', () => {
     const file = 'lib/qareen/client.ts';
     const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
     const paths = new Set<string>();
@@ -311,7 +314,9 @@ describe('the request', () => {
     };
     visit(sf);
     expect([...paths].sort()).toEqual([
+      '/accounts/sync',
       '/api/v1/qareen',
+      '/health',
       '/me/chat',
       '/me/chat/turns/',
       '/me/chat?lang=',
@@ -993,8 +998,10 @@ describe('what never leaves the client', () => {
       'closeQareenNote',
       'getQareenChat',
       'getQareenDay',
+      'getQareenHealth',
       'getQareenNearby',
       'pollQareenTurn',
+      'sendQareenAccounts',
       'sendQareenLocation',
       'sign',
     ]);
@@ -1824,5 +1831,195 @@ describe('the calls of part 2', () => {
     expect((await lines(READY_DAY, 'ar')).warned, 'a day that is all Arabic').toEqual([]);
     expect((await lines({ ...WAITING_DAY, briefing: { arComplete: false } }, 'ar')).warned, 'not ready').toEqual([]);
     expect((await lines({ ...half, sections: 7 }, 'ar')).warned, 'not an answer').toEqual([]);
+  });
+});
+
+/**
+ * The two calls of the morning job (2026-12; app/api/cron/qareen-morning, qareen-morning.test.ts).
+ * They are about nobody who is signed in: no actor goes with them, and no man's allowance is used.
+ * That the engine itself refuses the key is a result of its own here: the job says so.
+ */
+describe('the calls of the morning job', () => {
+  const ROWS: QareenAccount[] = [
+    {
+      id: ACTOR.id,
+      username: 'e2x-9',
+      fullName: 'سالم التجريبي',
+      role: 'SALESMAN',
+      routeCode: 'E2X-9',
+      isActive: true,
+      isTest: true,
+    },
+    {
+      id: 'cqareenfixture0000000002',
+      username: 'e2x-8.left.20310301',
+      fullName: null,
+      role: 'SALESMAN',
+      routeCode: null,
+      isActive: false,
+      isTest: false,
+    },
+  ];
+  const TODAY = { day: '2031-03-04', workingDay: true, pilots: 8, pages: 5, linked: 6 };
+  const HEALTH = {
+    api: 'qareen.v1',
+    ok: true,
+    serverTime: '2031-03-04T03:20:00.000Z',
+    keyId: 'test-vector',
+    keySlot: 'current',
+    today: TODAY,
+  };
+  const TAKEN = { api: 'qareen.v1', received: 2, recorded: 2, linked: 1 };
+  const list = () => sendQareenAccounts(ROWS);
+  const BOTH = [
+    { op: 'accounts', run: list, good: TAKEN, code: 'taken' },
+    { op: 'health', run: getQareenHealth, good: HEALTH, code: 'up' },
+  ];
+
+  it('the list: the contract’s address and bytes, signed, never kept and given up in time, and it says nobody is asking', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    answer = () => reply(200, TAKEN);
+    expect(await list()).toEqual({ state: 'answered', body: null });
+    const { url, method, headers, init } = sent[0]!;
+    expect(`${method} ${url}`).toBe(`POST ${ENGINE}/api/v1/qareen/accounts/sync`);
+    expect(new TextDecoder().decode(init.body as Uint8Array)).toBe(JSON.stringify({ accounts: ROWS }));
+    expect(headers).toEqual({
+      'Content-Type': 'application/json',
+      'X-Qareen-Key-Id': VECTOR.keyId,
+      'X-Qareen-Signature': signatureOf(sent[0]!),
+      'X-Qareen-Timestamp': String(Date.now()),
+    });
+    expect([init.cache, init.redirect, timeout.mock.calls]).toEqual(['no-store', 'error', [[8_000]]]);
+  });
+
+  it('the question about today: the same, without a body', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    answer = () => reply(200, HEALTH);
+    await getQareenHealth();
+    const { url, method, headers, init } = sent[0]!;
+    expect(`${method} ${url}`).toBe(`GET ${ENGINE}${VECTOR.path}`);
+    expect(init.body).toBeUndefined();
+    expect(headers).toEqual({
+      'X-Qareen-Key-Id': VECTOR.keyId,
+      'X-Qareen-Signature': signatureOf(sent[0]!),
+      'X-Qareen-Timestamp': String(Date.now()),
+    });
+    expect([init.cache, init.redirect, timeout.mock.calls]).toEqual(['no-store', 'error', [[8_000]]]);
+  });
+
+  it('the list is taken when the engine answers: nothing it says about it is needed, so nothing can fail it', async () => {
+    for (const body of [TAKEN, {}, { received: 'two', linked: null, status: 'paused', more: [1] }]) {
+      h.log.length = 0;
+      answer = says(body);
+      expect(await list(), JSON.stringify(body)).toEqual({ state: 'answered', body: null });
+      expect(logged()).toMatchObject([{ level: 'info', line: { op: 'accounts', http: 200, code: 'taken' } }]);
+    }
+  });
+
+  const COUNTS = { workingDay: true, pilots: 8, pages: 5, linked: 6 };
+  /** `odd`: something of it did not fit. */
+  it.each<[string, Record<string, unknown>, unknown, odd?: true]>([
+    ['the four it needs, and nothing else of the answer', {}, COUNTS],
+    ['an engine that cannot tell', { today: null }, null],
+    ['an older engine, which does not say', { today: undefined }, null],
+    ['fields nobody has heard of, in it and beside it', { today: { ...TODAY, asked: 1, by: ['x'] }, status: 'paused', region: 3 }, COUNTS],
+    ['nothing beside it', { ok: undefined, serverTime: undefined, keyId: undefined, keySlot: undefined }, COUNTS],
+    ['a day off', { today: { ...TODAY, workingDay: false, pages: 0 } }, { ...COUNTS, workingDay: false, pages: 0 }],
+    ['no word about the links', { today: { ...TODAY, linked: undefined } }, { ...COUNTS, linked: null }],
+    ['links that are no number: only they are left out', { today: { ...TODAY, linked: 'six' } }, { ...COUNTS, linked: null }, true],
+    ['pilots that are no number', { today: { ...TODAY, pilots: '8' } }, null, true],
+    ['no pilots at all in it', { today: { ...TODAY, pilots: undefined } }, null, true],
+    ['half a page', { today: { ...TODAY, pages: 4.5 } }, null, true],
+    ['fewer pages than none', { today: { ...TODAY, pages: -1 } }, null, true],
+    ['a working day that is a word', { today: { ...TODAY, workingDay: 'yes' } }, null, true],
+    ['a number in its place', { today: 5 }, null, true],
+    ['a list in its place', { today: [TODAY] }, null, true],
+  ])('today, as it is read: %s', async (_name, change, today, odd) => {
+    answer = says({ ...HEALTH, ...change });
+    expect(await getQareenHealth()).toEqual({ state: 'answered', body: { today } });
+    const line = { op: 'health', http: 200, code: odd ? 'left_out' : 'up' };
+    expect(logged()).toMatchObject([{ level: odd ? 'warn' : 'info', line }]);
+  });
+
+  it('the engine itself refuses the key: a result of its own, and an error in the log', async () => {
+    answer = () => reply(401, { api: 'qareen.v1', error: { code: 'unauthorized' } });
+    for (const { op, run } of BOTH) {
+      h.log.length = 0;
+      expect(await run(), op).toEqual({ state: 'refused' });
+      expect(logged(), op).toMatchObject([{ level: 'error', line: { op, http: 401, code: 'unauthorized' } }]);
+    }
+  });
+
+  it.each<[string, () => Response]>([
+    ['a 401 of the host in front of the engine', () => reply(401, '<html>Log in</html>')],
+    ...[400, 403, 404, 429, 500, 503].map((status): [string, () => Response] => [
+      `HTTP ${status}`,
+      () => reply(status, { api: 'qareen.v1', error: { code: 'internal' } }),
+    ]),
+    ['a good answer with HTTP 500', () => reply(500, HEALTH)],
+    ['a page of HTML with 200', () => reply(200, '<html>hello</html>')],
+    ['nothing at all', () => reply(200, '')],
+    ['a JSON list', () => reply(200, [HEALTH])],
+    ['another "api"', () => reply(200, { ...HEALTH, api: 'qareen.v2' })],
+    ['no "api"', () => reply(200, { ...HEALTH, api: undefined })],
+    [
+      'no connection',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+  ])('everything else is "unreachable", after one call: %s', async (_name, bad) => {
+    answer = bad;
+    for (const { op, run } of BOTH) {
+      sent = [];
+      expect(await run(), op).toEqual({ state: 'unreachable' });
+      expect(sent, op).toHaveLength(1);
+    }
+  });
+
+  it('one log line a call, of six fields: no name of the list, no key, no address', async () => {
+    const all = `سالم التجريبي e2x-9 ${vectorKey()} engine.example.test`;
+    const answers = [
+      () => reply(200, { ...TAKEN, today: all }),
+      () => reply(400, { api: 'qareen.v1', error: { code: all, message: all } }),
+      () => {
+        throw new TypeError(`fetch failed: ${all}`);
+      },
+    ];
+    for (const next of answers) {
+      answer = next;
+      for (const { run } of BOTH) await run();
+    }
+    expect(logged()).toHaveLength(6);
+    for (const { line } of logged()) {
+      expect(Object.keys(line)).toEqual(['evt', 'op', 'http', 'ms', 'code', 'ref']);
+    }
+    expect(JSON.stringify(logged())).not.toMatch(/سالم|e2x|engine\.example/);
+    expect(JSON.stringify(logged())).not.toContain(vectorKey());
+    // Not vacuous: the list itself holds the names.
+    expect(new TextDecoder().decode(sent[0]!.init.body as Uint8Array)).toMatch(/e2x-9.*سالم/);
+  });
+
+  it('they use no salesman’s allowance, and no salesman uses theirs', async () => {
+    answer = () => reply(200, CHAT);
+    for (let i = 0; i < 121; i++) await getQareenChat(ACTOR, 'en');
+    expect(await getQareenChat(ACTOR, 'en')).toEqual({ state: 'unreachable' });
+    for (const { op, run, good, code } of BOTH) {
+      answer = () => reply(200, good);
+      expect(await run(), op).toMatchObject({ state: 'answered' });
+      expect(logged().at(-1), op).toMatchObject({ line: { op, code } });
+    }
+    for (let i = 0; i < 121; i++) await getQareenHealth();
+    expect(await getQareenHealth()).toEqual({ state: 'unreachable' });
+    expect(logged().at(-1)).toMatchObject({ line: { op: 'health', code: 'too_many' } });
+    answer = () => reply(200, CHAT);
+    const another = { ...ACTOR, id: 'cqareenfixture0000000002' };
+    expect(await getQareenChat(another, 'en')).toMatchObject({ state: 'answered' });
+  });
+
+  it('without the settings neither is sent', async () => {
+    vi.stubEnv('NMWC_ENGINE_KEY', '');
+    for (const { op, run } of BOTH) expect(await run(), op).toEqual({ state: 'not_connected' });
+    expect([sent, logged()]).toEqual([[], []]);
   });
 });

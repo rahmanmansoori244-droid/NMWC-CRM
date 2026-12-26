@@ -66,7 +66,8 @@ since" gives the earliest decision counted.
 - **Public holidays.** The working calendar has none, so a holiday counts as a
   working day and makes the approvals figure look worse that week.
 - **Qareen.** Its answers come from another system. When that system is down the
-  tab says so, and none of the objectives above moves.
+  tab says so, and none of the objectives above moves. A check every morning tells
+  the operators (OPERATIONS.md section 5o).
 
 ## Who sees it
 

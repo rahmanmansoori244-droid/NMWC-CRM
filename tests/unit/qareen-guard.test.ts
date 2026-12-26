@@ -29,8 +29,13 @@ import { QAREEN_ACTIONS } from '@/lib/sentry-scrub';
 
 const TIMEOUT = 60_000;
 const ACTIONS = 'services/qareen-actions.ts';
-/** The modules that run on the server only: one calls the engine, one asks for the key, one says who asks. */
-const SERVER_ONLY = ['lib/qareen/client.ts', 'lib/qareen/config.ts', 'lib/qareen/identity.ts'];
+/** The morning job (vercel.json): it asks for nobody, and calls the engine twice. */
+const MORNING = 'app/api/cron/qareen-morning/route.ts';
+/**
+ * The modules that run on the server only: one calls the engine, one asks for the key, one says who
+ * asks, one makes the list of accounts.
+ */
+const SERVER_ONLY = ['accounts', 'client', 'config', 'identity'].map((n) => `lib/qareen/${n}.ts`);
 /** Where the screens and their route stand. */
 const SCREENS = ['components/qareen', 'app/(app)/qareen', 'app/api/qareen'];
 
@@ -105,8 +110,9 @@ afterEach(() => {
 
 describe('the files are there: no check below passes on nothing', () => {
   it('finds Qareen’s modules and the rest of the app', () => {
-    const modules = ['client', 'config', 'identity', 'lang', 'schema'].map((n) => `lib/qareen/${n}.ts`);
+    const modules = ['accounts', 'client', 'config', 'identity', 'lang', 'schema'].map((n) => `lib/qareen/${n}.ts`);
     expect(walk('lib/qareen')).toEqual(expect.arrayContaining(modules));
+    expect(APP).toContain(MORNING);
     expect(APP).toEqual(expect.arrayContaining([...QAREEN, 'next.config.ts', 'middleware.ts', 'app/(app)/layout.tsx']));
     expect(APP.length).toBeGreaterThan(300);
   });
@@ -176,7 +182,7 @@ describe('the settings and the key', () => {
       (first.moduleSpecifier as ts.StringLiteral).text === 'server-only'
     );
   };
-  it('the three server modules say so in their first statement, and the build refuses them in a page’s code', () => {
+  it('the four server modules say so in their first statement, and the build refuses them in a page’s code', () => {
     expect(firstIsServerOnly("import 'server-only';\nimport x from 'y';")).toBe(true);
     expect(firstIsServerOnly("import x from 'y';\nimport 'server-only';")).toBe(false);
     expect(SERVER_ONLY.filter((f) => !firstIsServerOnly(src(f)))).toEqual([]);
@@ -224,6 +230,7 @@ describe('the settings and the key', () => {
     const modules = [
       config,
       client,
+      await import('@/lib/qareen/accounts'),
       await import('@/lib/qareen/identity'),
       await import('@/lib/qareen/lang'),
       await import('@/lib/qareen/schema'),
@@ -258,10 +265,11 @@ describe('who may call the engine', () => {
     expect(isClientFile("import x from 'y';\n'use client';")).toBe(false);
   });
 
-  it('only its two pages and the actions do: not the layout, so an engine that is slow or down slows no other page', () => {
+  it('only its two pages, the actions and the morning job do: not the layout, so an engine that is slow or down slows no other page', () => {
     expect(APP.filter((f) => imports.get(f)!.includes('lib/qareen/client'))).toEqual([
       'app/(app)/qareen/(day)/page.tsx',
       'app/(app)/qareen/chat/page.tsx',
+      MORNING,
       ACTIONS,
     ]);
     const layout = imports.get('app/(app)/layout.tsx')!;
@@ -327,12 +335,39 @@ describe('who may call the engine', () => {
       async function b() { const { actor, lang } = await qareenIdentity(); return getQareenDay(actor, lang); }`;
     expect(askers('services/x.ts', good)).toEqual(['salesman', 'qareenIdentity']);
 
-    const found = APP.filter((f) => imports.get(f)!.includes('lib/qareen/client')).flatMap((f) => askers(f, src(f)));
+    const callers = APP.filter((f) => f !== MORNING && imports.get(f)!.includes('lib/qareen/client'));
+    const found = callers.flatMap((f) => askers(f, src(f)));
     expect(found.length).toBeGreaterThan(3);
     expect([...new Set(found)]).toEqual(['qareenVisitor', 'salesman']);
     // And those two add nothing of their own.
     expect(src('lib/qareen/page.ts')).toMatch(/let actor: QareenActor;\s*try \{\s*actor = await qareenIdentity\(\);\s*\}/);
     expect(src(ACTIONS)).toMatch(/async function salesman\(\): Promise<QareenActor> \{\s*await requireActor\(\);\s*return qareenIdentity\(\);\s*\}/);
+  });
+
+  /** What a file takes from the client, by name; '*' for all of it. */
+  function takesFromClient(file: string, code: string): string[] {
+    return parse(file, code).statements.flatMap((s) => {
+      if (!ts.isImportDeclaration(s) || !importsOf(file, s.getText()).includes('lib/qareen/client')) return [];
+      const named = s.importClause?.namedBindings;
+      return named && ts.isNamedImports(named) ? named.elements.map((e) => (e.propertyName ?? e.name).text) : ['*'];
+    });
+  }
+
+  it('the two calls that say nobody is asking belong to the morning job, and it makes no other', () => {
+    const TWO = ['getQareenHealth', 'sendQareenAccounts'];
+    const both = "import { getQareenHealth as up, sign } from '@/lib/qareen/client';";
+    expect(takesFromClient('x.ts', both)).toEqual(['getQareenHealth', 'sign']);
+    expect(takesFromClient('x.ts', "import * as c from '@/lib/qareen/client';")).toEqual(['*']);
+    expect(takesFromClient(MORNING, src(MORNING))).toEqual(TWO);
+    const others = APP.filter((f) => f !== MORNING).flatMap((f) => takesFromClient(f, src(f)));
+    expect(others.length).toBeGreaterThan(3);
+    expect(others.filter((n) => n === '*' || TWO.includes(n))).toEqual([]);
+    // Everybody's names are read in one place, for that job alone, by the builder of a call's actor.
+    const LIST = 'lib/qareen/accounts';
+    expect(APP.filter((f) => imports.get(f)!.includes(LIST))).toEqual([MORNING, 'lib/qareen/client.ts']);
+    expect(src('lib/qareen/client.ts')).toContain("import type { QareenAccount } from './accounts';");
+    expect(src(`${LIST}.ts`)).toMatch(/where: \{ role: Role\.SALESMAN \},\s*select: \{ id: true, \.\.\.ACTOR_COLUMNS \}/);
+    expect(src(`${LIST}.ts`)).toMatch(/\bactorOf\(u\.id, u\)/);
   });
 
   it('no component of the browser imports a server module of Qareen, not even its types', () => {

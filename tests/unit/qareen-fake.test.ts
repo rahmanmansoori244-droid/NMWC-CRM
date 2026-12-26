@@ -21,11 +21,14 @@ import {
   closeQareenNote,
   getQareenChat,
   getQareenDay,
+  getQareenHealth,
   getQareenNearby,
   pollQareenTurn,
+  sendQareenAccounts,
   sendQareenLocation,
   sign,
 } from '@/lib/qareen/client';
+import type { QareenAccount } from '@/lib/qareen/accounts';
 import { barWidths, planFilters } from '@/lib/qareen/day-view';
 import type { QareenActor } from '@/lib/qareen/identity';
 import type { ChatPage, ReadyDay } from '@/lib/qareen/schema';
@@ -244,5 +247,76 @@ describe('his position', () => {
     expect(counts).toMatchObject({ positions: 0, unsigned: 1 });
     expect(counts.seen).toHaveLength(1);
     expect(JSON.stringify(counts)).not.toMatch(NUMBERS);
+  });
+});
+
+/** qareen-morning.test.ts runs the job itself against this stand-in. */
+describe('the two calls of the morning job, which are about nobody', () => {
+  const NOBODY = { ...HE, id: encodeURIComponent('?') };
+  const { id, username, fullName, role, routeCode, isTest } = HE;
+  const ROW = { id, username, fullName, role, routeCode, isTest, isActive: true };
+  const row = (change: Record<string, unknown> = {}) => ({ ...ROW, ...change }) as QareenAccount;
+  const plan = async (change: Plan) => {
+    await fetch(`${engine.url}/__fake/plan`, { method: 'POST', body: JSON.stringify({ id: '?', plan: change }) });
+  };
+
+  it('are answered without an actor; every other call is refused without one', async () => {
+    expect(await sendQareenAccounts([row()])).toEqual({ state: 'answered', body: null });
+    const today = { workingDay: true, pilots: 8, pages: 8, linked: 5 };
+    expect(await getQareenHealth()).toEqual({ state: 'answered', body: { today } });
+    const { seen, unsigned, browserCalls } = await seenOf(NOBODY);
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      'POST /api/v1/qareen/accounts/sync',
+      'GET /api/v1/qareen/health',
+    ]);
+    expect(JSON.parse(seen[0]!.body)).toEqual({ accounts: [row()] });
+    expect({ unsigned, browserCalls }).toEqual({ unsigned: 0, browserCalls: 0 });
+    const url = new URL('/api/v1/qareen/me/day?lang=en', engine.url);
+    const headers = sign({ method: 'GET', url, actor: null, bytes: null, timestamp: Date.now() });
+    expect((await fetch(url, { headers })).status).toBe(400);
+  });
+
+  it('one row the contract does not know, or one account twice, and the whole list is refused', async () => {
+    const lists: QareenAccount[][] = [
+      [row(), row()],
+      ...[
+        { id: 'short' },
+        { id: 7 },
+        { username: 'two words' },
+        { username: '' },
+        { role: 'Salesman' },
+        { routeCode: 'ROUTE/7' },
+        { routeCode: 'R'.repeat(21) },
+        { fullName: 7 },
+        { isActive: 'yes' },
+        { isTest: 1 },
+      ].map((change) => [row({ id: 'cqareenfixture0000000009' }), row(change)]),
+      Array.from({ length: 501 }, (_, i) => row({ id: `cqareenfixture${i}` })),
+    ];
+    for (const list of lists) {
+      expect(await sendQareenAccounts(list), JSON.stringify(list.at(-1))).toEqual({ state: 'unreachable' });
+    }
+    // What may be missing may be missing.
+    expect(await sendQareenAccounts([row({ routeCode: null, fullName: null })])).toMatchObject({ state: 'answered' });
+    expect(await sendQareenAccounts([])).toMatchObject({ state: 'answered' });
+  });
+
+  it('a test plans what is said of today, and the failure of one path alone', async () => {
+    await plan({ today: null });
+    expect(await getQareenHealth()).toEqual({ state: 'answered', body: { today: null } });
+    await plan({ paths: { '/health': 0, '/accounts/sync': 401 } });
+    expect(await getQareenHealth()).toEqual({ state: 'unreachable' });
+    expect(await sendQareenAccounts([row()])).toEqual({ state: 'refused' });
+    await plan({ paths: { '/health': 500 } });
+    expect(await getQareenHealth()).toEqual({ state: 'unreachable' });
+    expect(await sendQareenAccounts([row()])).toMatchObject({ state: 'answered' });
+    expect(await getQareenDay(HE, 'en'), 'a salesman notices nothing').toMatchObject({ state: 'answered' });
+  });
+
+  it('a wrong key is refused, and counted', async () => {
+    vi.stubEnv('NMWC_ENGINE_KEY', 'k'.repeat(43));
+    expect(await sendQareenAccounts([row()])).toEqual({ state: 'refused' });
+    expect(await getQareenHealth()).toEqual({ state: 'refused' });
+    expect((await seenOf(NOBODY)).unsigned).toBe(2);
   });
 });

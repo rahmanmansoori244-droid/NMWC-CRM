@@ -5,6 +5,7 @@
  * parallel workers never meet. Every name, code and figure is invented here.
  *
  * Control, from a test: POST /__fake/plan { id, plan } and GET /__fake/seen?id=… . No signature: loopback only.
+ * The two calls of the morning job (/health and /accounts/sync) are about nobody: their id is '?'.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
@@ -18,6 +19,8 @@ export type Plan = {
   down?: boolean;
   /** Answer every call with this HTTP status. */
   http?: number;
+  /** The same for one path alone ('/health'), before the two above; 0 drops the connection. */
+  paths?: Record<string, number>;
   delayMs?: number;
   /** What the next questions come to; 'started' when empty. */
   outcomes?: string[];
@@ -31,6 +34,8 @@ export type Plan = {
   noLocation?: boolean;
   /** `source` of both location answers. Our own assumption until the engine's text of these calls is here. */
   source?: string;
+  /** `today` of /health, whatever a test wants to send. Without it: eight pages of eight. */
+  today?: unknown;
 };
 type Asked = {
   turn: number;
@@ -285,6 +290,24 @@ const readyDay = (lang: Lang, today: string, u: User) => ({
 });
 
 const isOpen = (s: string) => s === 'ready' || s === 'not_ready' || s === 'no_page_today';
+/** The code that goes with a planned status; 'internal' with every other one. */
+const CODES: Record<number, string> = { 401: 'unauthorized', 503: 'maintenance' };
+
+/** The contract's rule for POST /accounts/sync: one row that breaks it, and the whole list is refused. */
+function isGoodList(list: unknown): list is { id: string }[] {
+  if (!Array.isArray(list) || list.length > 500) return false;
+  const text = (v: unknown, shape: RegExp) => typeof v === 'string' && shape.test(v);
+  const yesOrNo = (v: unknown) => v == null || typeof v === 'boolean';
+  const isGood = (a: Record<string, unknown> | null) =>
+    text(a?.id, /^[A-Za-z0-9_-]{8,64}$/) &&
+    text(a?.username, /^[\w.@-]{1,64}$/) &&
+    text(a?.role, /^[A-Z_]{2,32}$/) &&
+    (a?.routeCode == null || text(a.routeCode, /^[A-Za-z0-9 _-]{0,20}$/)) &&
+    (a?.fullName == null || typeof a.fullName === 'string') &&
+    yesOrNo(a?.isActive) &&
+    yesOrNo(a?.isTest);
+  return list.every(isGood) && new Set(list.map((a) => a.id)).size === list.length;
+}
 
 export async function startFakeQareen(
   port: number,
@@ -372,20 +395,40 @@ export async function startFakeQareen(
       });
       if (browserHeaders.length > 0) return fail(403, 'browser_refused');
       if (!signed) return fail(401, 'unauthorized');
+      const { plan } = u;
+      const path = url.pathname.replace('/api/v1/qareen', '');
+      const ofNobody = path === '/health' || path === '/accounts/sync';
       if (
-        actor.v !== 1 ||
-        !/^[A-Za-z0-9_-]{8,64}$/.test(actor.id ?? '') ||
-        !/^[A-Z_]{2,32}$/.test(actor.role ?? '')
+        !ofNobody &&
+        (actor.v !== 1 ||
+          !/^[A-Za-z0-9_-]{8,64}$/.test(actor.id ?? '') ||
+          !/^[A-Z_]{2,32}$/.test(actor.role ?? ''))
       )
         return fail(400, 'bad_request');
-      const { plan } = u;
-      if (plan.down) return void req.socket.destroy();
+      const planned = plan.paths?.[path] ?? (plan.down ? 0 : plan.http);
+      if (planned === 0) return void req.socket.destroy();
       if (plan.delayMs) await new Promise((r) => setTimeout(r, plan.delayMs));
-      if (plan.http) return fail(plan.http, plan.http === 503 ? 'maintenance' : 'internal');
+      if (planned) return fail(planned, CODES[planned] ?? 'internal');
+
+      if (req.method === 'GET' && path === '/health')
+        return send(200, {
+          ok: true,
+          serverTime: new Date().toISOString(),
+          keyId: VECTOR.keyId,
+          keySlot: 'current',
+          today:
+            'today' in plan
+              ? plan.today
+              : { day: today, workingDay: true, pilots: 8, pages: 8, linked: 5 },
+        });
+      if (req.method === 'POST' && path === '/accounts/sync') {
+        const { accounts } = JSON.parse(body.toString('utf8')) as { accounts?: unknown };
+        if (body.length > 256 * 1024 || !isGoodList(accounts)) return fail(400, 'bad_request');
+        return send(200, { received: accounts.length, recorded: accounts.length, linked: 0 });
+      }
 
       const status = plan.status ?? 'ready';
       const lang: Lang = url.searchParams.get('lang') === 'ar' ? 'ar' : 'en';
-      const path = url.pathname.replace('/api/v1/qareen', '');
       const left = plan.left ?? 9;
       const view = (a: Asked) => {
         const open = a.polls < (plan.pendingPolls ?? 1);

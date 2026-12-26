@@ -718,6 +718,8 @@ describe('every alert has a caller and every caller has an alert', () => {
     'lib/heartbeat.ts',
     // Gap 29 (watch and prove): the nightly integrity check, counts only.
     'lib/integrity/run.ts',
+    // Qareen (2026-12): the morning check, counts only (qareen-morning.test.ts).
+    'app/api/cron/qareen-morning/route.ts',
   ];
 
   const sources = new Map(CALL_SITES.map((f) => [f, strip(readFileSync(f, 'utf8'))]));
@@ -786,10 +788,10 @@ describe('every alert has a caller and every caller has an alert', () => {
         expect(m[1], `${file}: ${m[2]}(…) must be awaited`).toBe('await');
       }
     }
-    // Five raises across four files: the route, the import service, the
-    // heartbeat's two hops and the integrity watch. A raise written with NOTHING in
-    // front of it matches nothing above, so the count is what catches that shape.
-    expect(checked, 'every raise must be seen by the loop above').toBe(5);
+    // Six raises across five files: the route, the import service, the heartbeat's
+    // two hops, the integrity watch and Qareen's morning check. A raise written with
+    // NOTHING in front of it matches nothing above, so the count catches that shape.
+    expect(checked, 'every raise must be seen by the loop above').toBe(6);
   });
 
   it('pins WHEN each of the two written-in-a-handler alerts fires', () => {

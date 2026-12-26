@@ -138,6 +138,7 @@ describe('item 11: the tiers themselves', () => {
       'integrity-watch:never',
       'keep-warm:never',
       'photo-gc:never',
+      'qareen-morning:never',
       'retention-sweep:never',
     ]);
   });

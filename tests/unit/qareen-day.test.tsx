@@ -1025,7 +1025,6 @@ describe('the way into the chat', () => {
     { outcome: 'replay', day: TODAY, turn: 1 },
     { outcome: 'limited' },
     { outcome: 'allowance' },
-    { outcome: 'resting' },
     { outcome: 'too_long' },
     { outcome: 'empty' },
     { outcome: 'not_ready', status: 'not_ready' },
@@ -1035,6 +1034,28 @@ describe('the way into the chat', () => {
     await tap(button('Pill one'));
     expect(h.router.push.mock.calls).toEqual([['/qareen/chat']]);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    [
+      'the chat rests',
+      { outcome: 'resting' },
+      'Qareen’s chat is resting just now. Your page still works.',
+    ],
+    [
+      'too many are asking',
+      { outcome: 'resting', soon: true },
+      'Others are asking just now. Send it again in a few seconds.',
+    ],
+  ])('not taken because %s: he stays and reads that, and can tap again', async (_why, body, words) => {
+    await open(above());
+    route.says.ask = answered(body);
+    await tap(button('Pill one'));
+    expect(screen.getByRole('alert').textContent?.replace(/['’]/g, '’')).toBe(words);
+    expect(h.router.push).not.toHaveBeenCalled();
+    route.says.ask = started;
+    await tap(button('Pill one'));
+    expect(h.router.push.mock.calls).toEqual([['/qareen/chat']]);
   });
 
   it('while an earlier one is being answered he stays and reads that; the next tap is a new question', async () => {

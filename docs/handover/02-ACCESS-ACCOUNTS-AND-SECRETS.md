@@ -302,9 +302,11 @@ that variable any more, so do not create it.
   - A preview deploy for every branch push. Each preview runs
     `prisma migrate deploy` against UAT.
   - Instant rollback.
-  - The five scheduled jobs in `vercel.json`: `photo-gc`, `retention-sweep`,
-    `keep-warm`, `sla-escalate` and, since F1, `email-drain` (it sends nothing until
-    `NOTIFY_EMAIL_ENABLED=on`, [OPERATIONS §5i](../OPERATIONS.md)).
+  - The seven scheduled jobs in `vercel.json`: `photo-gc`, `retention-sweep`,
+    `keep-warm`, `sla-escalate`, `integrity-watch` ([OPERATIONS §5k](../OPERATIONS.md)),
+    `email-drain` (since F1; it sends nothing until `NOTIFY_EMAIL_ENABLED=on`,
+    [OPERATIONS §5i](../OPERATIONS.md)) and `qareen-morning` (it does nothing while Qareen is
+    not connected, [OPERATIONS §5o](../OPERATIONS.md)).
   - Runtime logs. They are kept 30 days with Observability Plus
     ([OPERATIONS §5g](../OPERATIONS.md)). Confirming that it is on is still open
     ([HANDOVER §6.2](../HANDOVER.md)).

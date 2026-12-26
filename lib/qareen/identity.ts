@@ -2,7 +2,7 @@ import 'server-only';
 
 /** Qareen (2026-12): who is asking. */
 import { cache } from 'react';
-import { Role } from '@prisma/client';
+import { Role, type Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { ForbiddenError } from '@/lib/errors';
 import { requireActor } from '@/lib/session';
@@ -32,6 +32,38 @@ function shortName(raw: string | null): string | null {
   return cut === '' ? null : cut;
 }
 
+/** What is read of an account, for a call and for the morning's list (./accounts.ts). */
+export const ACTOR_COLUMNS = {
+  username: true,
+  fullName: true,
+  role: true,
+  isActive: true,
+  isTest: true,
+  ownedRoute: { select: { code: true } },
+} as const satisfies Prisma.UserSelect;
+
+/**
+ * One salesman's account as the engine reads it. The one place that says it, for a call and for
+ * the morning's list: the two can never disagree on his name, his route or the test mark.
+ */
+export function actorOf(
+  id: string,
+  u: Prisma.UserGetPayload<{ select: typeof ACTOR_COLUMNS }>
+): QareenActor {
+  const code = u.ownedRoute?.code.trim() ?? '';
+  return {
+    v: 1,
+    id,
+    // What the CRM allows and the engine refuses is tidied: otherwise that man would read
+    // "cannot be reached" for ever. None of the three selects anything.
+    username: u.username.replace(/[^\w.@-]/g, '_').slice(0, 64),
+    role: 'SALESMAN',
+    routeCode: /^[A-Za-z0-9 _-]{1,20}$/.test(code) ? code : null,
+    fullName: shortName(u.fullName),
+    isTest: u.isTest,
+  };
+}
+
 /**
  * The signed-in salesman. No parameter, on purpose: there is no way to ask for anybody else.
  * The id is User.id, never the sign-in name: a route hand-over gives the leaver's name to the
@@ -41,30 +73,9 @@ export const qareenIdentity = cache(async (): Promise<QareenActor> => {
   const me = await requireActor();
   if (me.role !== Role.SALESMAN) throw new ForbiddenError('Qareen is for salesmen.');
   // Read again: the session can be up to five minutes behind (lib/auth.ts).
-  const u = await prisma.user.findUnique({
-    where: { id: me.id },
-    select: {
-      username: true,
-      fullName: true,
-      role: true,
-      isActive: true,
-      isTest: true,
-      ownedRoute: { select: { code: true } },
-    },
-  });
+  const u = await prisma.user.findUnique({ where: { id: me.id }, select: ACTOR_COLUMNS });
   if (!u || !u.isActive || u.role !== Role.SALESMAN) {
     throw new ForbiddenError('Qareen is for active salesmen.');
   }
-  const code = u.ownedRoute?.code.trim() ?? '';
-  return {
-    v: 1,
-    id: me.id,
-    // What the CRM allows and the engine refuses is tidied: otherwise that man would read
-    // "cannot be reached" for ever. None of the three selects anything.
-    username: u.username.replace(/[^\w.@-]/g, '_').slice(0, 64),
-    role: 'SALESMAN',
-    routeCode: /^[A-Za-z0-9 _-]{1,20}$/.test(code) ? code : null,
-    fullName: shortName(u.fullName),
-    isTest: u.isTest,
-  };
+  return actorOf(me.id, u);
 });
