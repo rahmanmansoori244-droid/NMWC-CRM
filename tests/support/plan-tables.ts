@@ -1,6 +1,6 @@
 /**
  * Qareen (2026-12): RoutePro's plan in the CRM's own tables, for the tests of what keeps it
- * (lib/route-plan-db.ts keepPlan) and of the morning job. On Postgres: tests/integration/route-plan.test.ts.
+ * (lib/route-plan-db.ts keepPlan) and of the morning job. On Postgres: tests/integration/route-plan.test.tsx.
  *
  * The stand-in keeps the rules of the tables that keepPlan leans on: one plan a route and one row a
  * shop, no shop without its route's plan, no row without a day, the shops go when their route's plan
@@ -22,8 +22,11 @@ export type PlanTables = {
   /** The step at which the database fails ('shops 2'), and what it says. */
   failAt: string | null;
   error: Error;
-  /** The step at which it takes the question and never answers. */
+  /** The step at which it takes the question and does not answer: never, or not before `until`. */
   hangsAt: string | null;
+  until: Promise<unknown>;
+  /** The limits that the transaction was given. */
+  limits: { maxWait?: number; timeout?: number };
 };
 
 export const planTables = (more: Partial<PlanTables> = {}): PlanTables => ({
@@ -35,6 +38,8 @@ export const planTables = (more: Partial<PlanTables> = {}): PlanTables => ({
   failAt: null,
   error: new Error('the database is away'),
   hangsAt: null,
+  until: new Promise<never>(() => {}),
+  limits: {},
   ...more,
 });
 
@@ -46,7 +51,7 @@ export function planClient(t: PlanTables) {
   const step = async (what: string) => {
     t.done.push(what);
     if (t.failAt === what) throw t.error;
-    if (t.hangsAt === what) await new Promise<never>(() => {});
+    if (t.hangsAt === what) await t.until;
   };
   const branches = () => t.customers.flatMap((c) => c.branches as Row[]);
   const customerOf = (branchId: string) =>
@@ -58,6 +63,14 @@ export function planClient(t: PlanTables) {
         /advisory/.test(text) ? 'lock' : /statement_timeout/.test(text) ? 'time limit' : 'cause'
       );
       return 0;
+    },
+    route: { findMany: async () => t.routes },
+    customer: {
+      findMany: async (q: FindCustomers) => {
+        const or = (q.where as { OR: { nmwcCode?: { in: string[] } }[] }).OR;
+        await step(`customers ${or[0]!.nmwcCode!.in.length}`);
+        return findCustomers(t.customers, q);
+      },
     },
     routePlan: {
       findMany: async () => {
@@ -99,15 +112,11 @@ export function planClient(t: PlanTables) {
     },
   };
   return {
-    route: { findMany: async () => t.routes },
-    customer: {
-      findMany: async (q: FindCustomers) => {
-        const or = (q.where as { OR: { nmwcCode?: { in: string[] } }[] }).OR;
-        await step(`customers ${or[0]!.nmwcCode!.in.length}`);
-        return findCustomers(t.customers, q);
-      },
-    },
-    $transaction: async <T>(work: (c: typeof tx) => Promise<T>): Promise<T> => {
+    $transaction: async <T>(
+      work: (c: typeof tx) => Promise<T>,
+      limits: PlanTables['limits'] = {}
+    ): Promise<T> => {
+      t.limits = limits;
       const before = structuredClone([t.routePlans, t.branchPlans] as const);
       try {
         return await work(tx);

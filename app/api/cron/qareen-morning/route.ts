@@ -29,7 +29,7 @@ import { logger } from '@/lib/logger';
 import { qareenAccounts } from '@/lib/qareen/accounts';
 import { getQareenHealth, getQareenPlan, sendQareenAccounts } from '@/lib/qareen/client';
 import { qareenConfigured } from '@/lib/qareen/config';
-import { keepPlan, type KeptPlan } from '@/lib/route-plan-db';
+import { KEEP_PLAN_MS, keepPlan, type KeptPlan } from '@/lib/route-plan-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,8 +38,8 @@ export const dynamic = 'force-dynamic';
 const ROWS_A_CALL = 250;
 /** A database that stops in the middle of its answer: the engine is asked all the same, in time. */
 const READ_MS = 10_000;
-/** The same for the plan: the run still ends in time to be recorded. */
-const KEEP_MS = 15_000;
+/** The same for the plan: a little after keepPlan's own limits, and in time for the run to be recorded. */
+const KEEP_MS = KEEP_PLAN_MS + 1_000;
 const WHAT_TO_DO = 'What to do: docs/OPERATIONS.md, section 5o.';
 
 type Sent = {

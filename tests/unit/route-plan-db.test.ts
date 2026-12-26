@@ -6,7 +6,7 @@
  * that is empty or much smaller changes nothing, and neither does a database that fails half-way.
  * And nothing is written when nothing has changed.
  *
- * The same on Postgres: tests/integration/route-plan.test.ts. Every code is made up.
+ * The same on Postgres: tests/integration/route-plan.test.tsx. Every code is made up.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnginePlan, PlanDay } from '@/lib/route-plan';
@@ -24,7 +24,7 @@ vi.mock('@/lib/change-context', async (original) => {
   return { ...real, withChangeContext };
 });
 
-import { keepPlan, planOfOwnRoute, routesWithPlan } from '@/lib/route-plan-db';
+import { KEEP_PLAN_MS, keepPlan, planOfOwnRoute, routesWithPlan } from '@/lib/route-plan-db';
 
 const OTHER_ROUTE = 'route-fixture-other';
 let t: ReturnType<typeof planTables>;
@@ -89,18 +89,23 @@ describe('a plan takes the place of the one that is kept', () => {
     expect(h.cause).toEqual({ actorId: null, source: 'cron:qareen-morning' });
   });
 
-  it('it is read again behind the lock, so of two runs at once the second finds what the first has kept', async () => {
+  it('all is read behind the lock, so of two runs at once the second finds what the first has kept', async () => {
     await keepPlan(planOf(4));
     expect(t.done).toEqual([
-      'customers 4',
       'cause',
       'time limit',
       'lock',
+      'customers 4',
       'read',
       'delete',
       'routes 1',
       'shops 4',
     ]);
+  });
+
+  it('it is over, one way or the other, in the time that the job reckons with', async () => {
+    await keepPlan(planOf(4));
+    expect(t.limits.maxWait! + t.limits.timeout!).toBe(KEEP_PLAN_MS);
   });
 
   it('the same plan again: nothing is written', async () => {
