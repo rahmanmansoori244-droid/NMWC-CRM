@@ -51,7 +51,8 @@ empty_tables(t) AS (
     ('JobRunDay'), ('PurgeSummary'), ('IntegrityCheckResult'), ('SealRecord'), ('SavedView'),
     ('CustomerHistory'), ('BranchHistory'), ('AttachmentHistory'), ('UserHistory'), ('RouteHistory'),
     ('RouteOwnerHistory'), ('RegionHistory'),
-    ('TemixDailyFile'), ('TemixDailyRow'), ('TemixChange'), ('TemixChangeReview'), ('TemixNoticeSeen'), ('TemixRouteMap')
+    ('TemixDailyFile'), ('TemixDailyRow'), ('TemixChange'), ('TemixChangeReview'), ('TemixNoticeSeen'), ('TemixRouteMap'),
+    ('RoutePlan'), ('BranchPlan')
 ),
 keep_fp AS (
   SELECT 'keep:' || k.t AS name,

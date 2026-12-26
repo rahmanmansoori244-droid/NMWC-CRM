@@ -8,6 +8,7 @@ import {
   omanDayTime,
   omanISO,
   omanLongDate,
+  omanShortDate,
   omanStamp,
   startOfOmanDay,
 } from '@/lib/tz';
@@ -68,6 +69,7 @@ describe('lib/tz — showing a time (process in UTC, as on Vercel)', () => {
     expect(omanDateTime(LATE)).toBe('08/10/2026, 01:30:05');
     expect(omanDayTime(LATE)).toBe('08 Oct, 01:30');
     expect(omanLongDate(LATE)).toBe('Thursday, 8 October 2026');
+    expect(omanShortDate(LATE)).toBe('8 Oct 2026');
   });
 
   it('reads what a prop or a stored diff carries: a Date, an ISO string or epoch ms', () => {
@@ -91,6 +93,11 @@ describe('lib/tz — showing a time (process in UTC, as on Vercel)', () => {
     const sept = new Date('2026-09-14T08:05:00.000Z');
     expect(omanDayTime(sept)).toBe('14 Sep, 12:05');
     expect(omanLongDate(sept)).toBe('Monday, 14 September 2026');
+    expect(omanShortDate(sept)).toBe('14 Sep 2026');
+  });
+
+  it('a calendar day of the database, which is UTC midnight, stays that day', () => {
+    expect(omanShortDate(new Date('2026-09-03T00:00:00.000Z'))).toBe('3 Sep 2026');
   });
 
   it('agrees with Intl in Asia/Muscat on every field, across a year of instants', () => {

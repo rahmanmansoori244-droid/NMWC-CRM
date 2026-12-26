@@ -135,7 +135,7 @@ These were found while writing the user guides. Most are defaults that nobody de
 
 #### A1.6 Today lists closed branches — P2
 
-- **What.** Today shows every live branch on the route whose visit day is today, including closed or suspended ones. The counts and the no-visit-day view use the same rule.
+- **What.** Today shows every live branch on the route whose visit day is today, including closed or suspended ones. The counts and the no-visit-day view use the same rule. So it is too where RoutePro's plan says the days (A11).
 - **Why it matters.** Salesmen plan visits to shops that are closed, and the counts are inflated.
 - **Where.** `app/(app)/today/page.tsx:34` (`routeBranchWhere`). AUDITOR-BRIEF §6 says: "There is no status filter". The test is `tests/unit/today-pagination.test.tsx`.
 - **Options.** Hide closed branches, or list them last with a badge.
@@ -423,7 +423,7 @@ Built on the branch: the rules the app keeps added to the database NOT VALID, wi
 
 ### A11. Qareen (branches `claude/qareen-engine` and `claude/qareen-screens`): open questions
 
-Built: a salesman's day, his chat and the shops near him, drawn from an engine on the NMWC sales dashboard ([OPERATIONS §5o](../OPERATIONS.md)), and one card of the CRM's own, "Customer data to update" (2026-12-26). Off until the owner sets its three variables (C16).
+Built: a salesman's day, his chat and the shops near him, drawn from an engine on the NMWC sales dashboard ([OPERATIONS §5o](../OPERATIONS.md)), and one card of the CRM's own, "Customer data to update" (2026-12-26); and RoutePro's visit days on **Today** (owner decision 2026-12-26; OPERATIONS §5o, "Visit days from RoutePro"). Off until the owner sets its three variables (C16).
 
 | Question | Default built | P |
 |---|---|---|
@@ -438,6 +438,15 @@ Built: a salesman's day, his chat and the shops near him, drawn from an engine o
 **Decided by the owner on 2026-12-24,** and built: a dark sign on the round button to the chat, and five sentences for what had none of its own (`lib/qareen/i18n.ts` names them); a phone's browser is not stopped from translating Qareen's pages, and the invitation to ask stays in an empty chat, also while it is closed.
 
 **Not built, for later, if wanted:** the update form opens at the very shop he came for (today at the customer); the card also names a location that is there but old or rough.
+
+**RoutePro's visit days on Today: known and left.**
+
+- **A shop on another route.** What the CRM has on another route than RoutePro is on nobody's Today by the plan; it is only counted (`planOtherRoute`). Whose route is right is a person's to say, shop by shop.
+- **Day of visit stays in the update form,** with the hint that the visit day of this route comes from RoutePro, and on the customer's page and in the exports it is still the CRM's own day. Whether it is still wanted for such a route is the owner's to say.
+- **A Friday in RoutePro is not sent.** A branch that has no other day there comes without a row. When its customer has a row without a branch code too, the CRM takes that branch for one of those the plain row stands for, and shows it on that row's days.
+- **A move or a new shop in the CRM is seen by the plan the next morning,** not the same day.
+- **A plan that is rightly less than half as large** waits for a person (OPERATIONS §5o).
+- **Not tried:** the job on Vercel's own clock and the real database under its load.
 
 **Known and left.** The first two are Next's own behaviour: look at them again at its next upgrade, and once the waiting branches that change `lib/leave-guard.ts` are merged.
 
@@ -523,7 +532,7 @@ The source is AUDITOR-BRIEF Appendix A. HANDOVER §6.3 has the historical size e
 | 19 | The completeness score counts "Address pending" as data | S–M | P2 |
 | 21, 23 | Not installable; no offline queue; no offline photos. Today there are drafts in browser storage only (an owner decision) | L each | P3 |
 | 24 | Nothing measures plan adherence | L | P3 |
-| 25 | Today covers only part of the route. `/today?view=no-day` (2026-10-04) lists branches with no visit day; whether that closes the item is the owner's call | S | P3 |
+| 25 | Today covers only part of the route. `/today?view=no-day` (2026-10-04) lists branches with no visit day; whether that closes the item is the owner's call. Since 2026-12-26 Today goes by RoutePro's plan where the route has one (A11) | S | P3 |
 | 26 | Arabic: Qareen's two screens have it (2026-12, A11); no other screen of the app does. Besides them only the guides: the stale `docs/guide/` set and the 2026-10-04 set in the private pack (B1.6) | L | P2 |
 | 27 | Notifications are in-app only → A1.11 (built 2026-10-05, not merged; e-mail off until the owner switches it on) | — | P2 |
 | 29, 30, 31 | No API, no machine accounts, no feature flags or staging | M–L each | P3 |
@@ -756,6 +765,7 @@ These need account access or an owner decision, not code. Whether each one is al
 
 - **What.** Set `NMWC_ENGINE_URL`, `NMWC_ENGINE_KEY_ID` and `NMWC_ENGINE_KEY` on Vercel **Production** only and redeploy, in the order of [OPERATIONS §5o](../OPERATIONS.md), once the P1 questions of A11 are answered: the register's blanks, and the words with their Arabic. The sales dashboard's administrator then links the salesmen, from the list that the CRM sends him every morning; nobody has to open Qareen for that first. Until a salesman is linked, he reads "Qareen is not set up for you yet".
 - **Why it matters.** Until then nobody has the tab and nothing is sent.
+- **What else it switches on.** From the first morning run **Today** goes by RoutePro's visit days for every salesman whose route has a plan there, whether Qareen is open for him or not (A11). Tell the salesmen and their supervisors first.
 - **Where.** OPERATIONS §5o; CREDENTIAL-ROTATION.md, "The Qareen key"; DATA-RESIDENCY-REGISTER P10, P11 and its action 4c.
 - **Who:** Owner, with the sales dashboard's administrator. **Effort:** S.
 
@@ -776,7 +786,7 @@ This work is ongoing outside the code. It is described here only in general term
 
 ### D2. Filling in missing visit days — P1
 
-- **What.** A branch with no visit day never appears on Today. Managers (in their regions) and the Steward set the day from the customer page (**Enrich** → **Day of visit**); for those roles it is a direct, audited write. Salesmen see their own gaps at `/today?view=no-day` and can propose a day through an ordinary update.
+- **What.** A branch with no visit day never appears on Today. (Once Qareen is connected, a route that has a plan in RoutePro goes by that plan: a day that is missing there is put right in RoutePro, OPERATIONS §5o. The CRM's own day still counts for the score, the exports and every other route.) Managers (in their regions) and the Steward set the day from the customer page (**Enrich** → **Day of visit**); for those roles it is a direct, audited write. Salesmen see their own gaps at `/today?view=no-day` and can propose a day through an ordinary update.
 - **Bulk fills.** The journey-plan fill scripts used so far, such as `visitdays-jp.ts`, are in the private pack, not in this repository; see PRIVATE-HANDOVER.md. Two visit-day writers are here: `npm run ops:visit-days` (`scripts/ops/apply-quarantined-visit-days.ts`), which only lands days for import rows that a quarantine held back, and the sheet loader below.
 - **The per-region visit-day sheets: the loader is done (2026-10-04).** These are the sheets on which missing visit days are being collected region by region. `scripts/ops/visitdays-from-sheets.ts` (`npm run ops:visitdays-from-sheets`) loads a returned workbook on the pattern of the existing operator scripts: a dry run that writes a private set file and review workbook, an independent check of the set against the same sheets, `--rehearse`, then `--apply` of the reviewed set; `--reverse <runId>` undoes a run. It writes only ACTIVE branches that still have no day, each with one audit row, and rescores their customers; a branch named on several rows loads only when they all give the same day without a note. Run it like every operator script (step 11 of "Working an item"; OPERATIONS §7). Tested in `tests/unit/visitdays-from-sheets.test.ts` and, on Postgres, `tests/integration/visitdays-from-sheets.test.ts`. **Not done:** loading the sheets themselves as they come back, and settling in the app the rows the review workbook lists (a note, a day that is not one of the seven codes, a branch that moved, closed or already has another day, rows that disagree).
 - **Where.** OPERATIONS §7 ("Work out WHICH branches are missing a visit day", "Land a visit day that a quarantine held back") and §7a; `app/(app)/today/page.tsx`.

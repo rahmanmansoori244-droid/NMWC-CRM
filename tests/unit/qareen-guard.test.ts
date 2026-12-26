@@ -29,8 +29,10 @@ import { QAREEN_ACTIONS } from '@/lib/sentry-scrub';
 
 const TIMEOUT = 60_000;
 const ACTIONS = 'services/qareen-actions.ts';
-/** The morning job (vercel.json): it asks for nobody, and calls the engine twice. */
+/** The morning job (vercel.json): it asks for nobody. */
 const MORNING = 'app/api/cron/qareen-morning/route.ts';
+/** RoutePro's plan, as the CRM keeps it for Today. It never calls the engine. */
+const PLAN = 'lib/route-plan-db.ts';
 /**
  * The modules that run on the server only: one calls the engine, one asks for the key, one says who
  * asks, one makes the list of accounts.
@@ -278,6 +280,19 @@ describe('who may call the engine', () => {
     expect(layout.filter((m) => /qareen/i.test(m))).toEqual(['lib/qareen/config']);
   });
 
+  it('the plan for Today is written by the morning job alone: whoever opens Today reads what is kept', () => {
+    const writes = (code: string) =>
+      /\bkeepPlan\b|\b(?:routePlan|branchPlan)\s*\.\s*(?:create|update|upsert|delete)/.test(code);
+    expect(writes('await tx.routePlan.deleteMany({})')).toBe(true);
+    expect(writes('await prisma.routePlan.findMany({})')).toBe(false);
+    expect(APP.filter((f) => writes(src(f)))).toEqual([MORNING, PLAN]);
+    // It asks whether Qareen is connected, and knows nothing else of it.
+    expect(imports.get(PLAN)!.filter((m) => /qareen/i.test(m))).toEqual(['lib/qareen/config']);
+    expect(
+      imports.get('app/(app)/today/page.tsx')!.filter((m) => /qareen|route-plan/i.test(m))
+    ).toEqual(['lib/route-plan-db']);
+  });
+
   it('nobody outside Qareen’s own screens does it through an action either', () => {
     const own = (f: string) => SCREENS.some((d) => f.startsWith(`${d}/`));
     expect([own('components/qareen/x.tsx'), own('components/nmwc/TopBar.tsx')]).toEqual([true, false]);
@@ -353,15 +368,15 @@ describe('who may call the engine', () => {
     });
   }
 
-  it('the two calls that say nobody is asking belong to the morning job, and it makes no other', () => {
-    const TWO = ['getQareenHealth', 'sendQareenAccounts'];
+  it('the three calls that say nobody is asking belong to the morning job, and it makes no other', () => {
+    const THREE = ['getQareenHealth', 'getQareenPlan', 'sendQareenAccounts'];
     const both = "import { getQareenHealth as up, sign } from '@/lib/qareen/client';";
     expect(takesFromClient('x.ts', both)).toEqual(['getQareenHealth', 'sign']);
     expect(takesFromClient('x.ts', "import * as c from '@/lib/qareen/client';")).toEqual(['*']);
-    expect(takesFromClient(MORNING, src(MORNING))).toEqual(TWO);
+    expect(takesFromClient(MORNING, src(MORNING))).toEqual(THREE);
     const others = APP.filter((f) => f !== MORNING).flatMap((f) => takesFromClient(f, src(f)));
     expect(others.length).toBeGreaterThan(3);
-    expect(others.filter((n) => n === '*' || TWO.includes(n))).toEqual([]);
+    expect(others.filter((n) => n === '*' || THREE.includes(n))).toEqual([]);
     // Everybody's names are read in one place, for that job alone, by the builder of a call's actor.
     const LIST = 'lib/qareen/accounts';
     expect(APP.filter((f) => imports.get(f)!.includes(LIST))).toEqual([MORNING, 'lib/qareen/client.ts']);

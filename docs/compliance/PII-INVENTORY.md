@@ -7,7 +7,7 @@
 
 Every column the database stores, classified by whose personal data it is. This file is generated: the classification lives beside the code in `lib/compliance/pii-classification.ts`, and `tests/unit/pii-classification.test.ts` fails if a column is added without a decision. It is the factual annex to `docs/compliance/DATA-RESIDENCY-REGISTER.md`.
 
-**622 stored columns across 43 tables** — Customer contact: 32 · Employee: 114 · Customer entity (personal if a sole establishment): 55 · Not personal data: 421.
+**631 stored columns across 45 tables** — Customer contact: 32 · Employee: 114 · Customer entity (personal if a sole establishment): 56 · Not personal data: 429.
 
 ## Columns holding personal data
 
@@ -382,9 +382,15 @@ Every column the database stores, classified by whose personal data it is. This 
 | `byId` | Employee | behaviour |  |
 | `at` | Employee | behaviour |  |
 
+### BranchPlan
+
+| Column | Subject | Kind | Note |
+|---|---|---|---|
+| `days` | Customer entity (personal if a sole establishment) | — | the days RoutePro plans a visit to this shop, like Branch.dayOfVisit; a copy that the next plan replaces |
+
 ## Tables with no personal data
 
-`Region`, `Channel`, `SubChannel`, `CronHeartbeat`, `CronRun`, `JobRunDay`, `SealRecord`, `PurgeSummary`, `CodeSequence`
+`Region`, `Channel`, `SubChannel`, `CronHeartbeat`, `CronRun`, `JobRunDay`, `SealRecord`, `PurgeSummary`, `CodeSequence`, `RoutePlan`
 
 ## Columns classified as not personal data
 
@@ -813,5 +819,13 @@ Every column the database stores, classified by whose personal data it is. This 
 | TemixRouteMap | `retiresId` | BigInt | foreign key / structural value |
 | TemixRouteMap | `source` | String | the change-context source |
 | TemixRouteMap | `txId` | BigInt | database transaction id (joins AuditLog.txId) |
+| RoutePlan | `id` | String | foreign key / structural value |
+| RoutePlan | `routeId` | String | foreign key / structural value |
+| RoutePlan | `version` | String | which plan this is, as the sales dashboard names it |
+| RoutePlan | `planDate` | DateTime | the day the plan was read from RoutePro |
+| RoutePlan | `syncedAt` | DateTime | record timestamp, not an attribute of a person |
+| BranchPlan | `id` | String | foreign key / structural value |
+| BranchPlan | `branchId` | String | foreign key / structural value |
+| BranchPlan | `routeId` | String | foreign key / structural value |
 
 </details>

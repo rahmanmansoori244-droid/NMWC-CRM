@@ -37,6 +37,7 @@ DECLARE
     'CustomerHistory', 'BranchHistory', 'AttachmentHistory', 'UserHistory', 'RouteHistory', 'RouteOwnerHistory',
     'RegionHistory',
     'TemixDailyFile', 'TemixDailyRow', 'TemixChange', 'TemixChangeReview', 'TemixNoticeSeen', 'TemixRouteMap',
+    'RoutePlan', 'BranchPlan',
     -- PARTIAL
     'CodeSequence', 'CronRun',
     -- KEEP
@@ -78,7 +79,8 @@ DECLARE
     'AuthEvent', 'JobRunDay', 'PurgeSummary', 'IntegrityCheckResult', 'SealRecord', 'RateLimit', 'SavedView',
     'CustomerHistory', 'BranchHistory', 'AttachmentHistory', 'UserHistory', 'RouteHistory', 'RouteOwnerHistory',
     'RegionHistory',
-    'TemixDailyFile', 'TemixDailyRow', 'TemixChange', 'TemixChangeReview', 'TemixNoticeSeen', 'TemixRouteMap'];
+    'TemixDailyFile', 'TemixDailyRow', 'TemixChange', 'TemixChangeReview', 'TemixNoticeSeen', 'TemixRouteMap',
+    'RoutePlan', 'BranchPlan'];
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k
                JOIN pg_catalog.pg_class src ON src.oid = k.conrelid
@@ -114,7 +116,8 @@ DECLARE
     'AuthEvent', 'JobRunDay', 'PurgeSummary', 'IntegrityCheckResult', 'SealRecord', 'RateLimit', 'SavedView',
     'CustomerHistory', 'BranchHistory', 'AttachmentHistory', 'UserHistory', 'RouteHistory', 'RouteOwnerHistory',
     'RegionHistory',
-    'TemixDailyFile', 'TemixDailyRow', 'TemixChange', 'TemixChangeReview', 'TemixNoticeSeen', 'TemixRouteMap'];
+    'TemixDailyFile', 'TemixDailyRow', 'TemixChange', 'TemixChangeReview', 'TemixNoticeSeen', 'TemixRouteMap',
+    'RoutePlan', 'BranchPlan'];
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
                JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid

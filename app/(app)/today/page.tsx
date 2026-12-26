@@ -9,16 +9,18 @@ import { PageHeader } from '@/components/nmwc/PageHeader';
 import { CustomerCard } from '@/components/nmwc/CustomerCard';
 import { EmptyState } from '@/components/nmwc/EmptyState';
 import { Role, type Prisma } from '@prisma/client';
-import { omanDayOfWeek, omanLongDate } from '@/lib/tz';
+import { omanDayOfWeek, omanLongDate, omanShortDate } from '@/lib/tz';
 import { countOpenReturned } from '@/lib/returned-work';
 import { DEVICE_DRAFT_MAX_AGE_DAYS } from '@/lib/device-drafts';
 import { ROUTE_INACTIVE_MESSAGE } from '@/lib/errors';
+import { planOfOwnRoute } from '@/lib/route-plan-db';
 
 export const metadata = { title: 'Today · NMWC' };
 
 // P3.3: cache the rendered output for 30s. /today is a salesman's daily
 // route view — the visit list comes from `dayOfVisit` which only changes
-// when a salesman or supervisor edits a branch. 30s of staleness is fine
+// when a salesman or supervisor edits a branch, or from RoutePro's plan, which
+// changes once a morning (lib/route-plan-db.ts). 30s of staleness is fine
 // (and the salesman would refresh anyway when they open the app at the
 // next stop). We don't cache /approvals, /audit, /reactivations because
 // those need live data.
@@ -30,7 +32,7 @@ const PAGE_SIZE = 200;
 
 // The one scope every list and count on this page reads: the salesman's own
 // route, live branches of live customers. The no-day view differs from Today
-// only in `dayOfVisit`, so it cannot drift onto another route or onto archived
+// only in the visit day, so it cannot drift onto another route or onto archived
 // rows. `customer.deletedAt` matters because a branch of an archived customer
 // opens a profile that is not found (/customers/[id] reads `deletedAt: null`).
 // N03 once put such a branch on Today; the import was fixed, and this keeps
@@ -51,7 +53,7 @@ export default async function TodayPage({
   // Find owned route. perf audit #15: the personal edit counts key off the
   // session id directly — fetch them in the SAME wave as `me` instead of a
   // third sequential round trip after the branch list.
-  const [me, pending, rejected, signedForms] = await Promise.all([
+  const [me, plan, pending, rejected, signedForms] = await Promise.all([
     prisma.user.findUniqueOrThrow({
       where: { id: session.user.id },
       select: {
@@ -61,6 +63,7 @@ export default async function TodayPage({
         ownedRoute: { select: { isActive: true } },
       },
     }),
+    planOfOwnRoute(session.user.id),
     prisma.customerEdit.count({ where: { submittedById: session.user.id, state: 'SUBMITTED' } }),
     // Launch fix: a sent-back update he has since sent again no longer waits
     // on him (lib/returned-work.ts) — counting every sent-back row kept the
@@ -97,14 +100,30 @@ export default async function TodayPage({
   const sp = await searchParams;
   const noDay = sp?.view === 'no-day';
   const route = routeBranchWhere(me.ownedRouteId);
-  const scheduledWhere = { ...route, dayOfVisit: today };
-  const undatedWhere = { ...route, dayOfVisit: null };
+  // Owner decision 2026-12-26: RoutePro is the master of the visit day. When its
+  // plan has his route, the two lists are the shops the plan sends him to today
+  // and those it does not name. Else, and while Qareen is not connected, they
+  // come from the CRM's own day, as before.
+  const scheduledWhere: Prisma.BranchWhereInput = plan
+    ? { ...route, plan: { is: { routeId: me.ownedRouteId, days: { has: today } } } }
+    : { ...route, dayOfVisit: today };
+  const undatedWhere: Prisma.BranchWhereInput = plan
+    ? { ...route, plan: { isNot: { routeId: me.ownedRouteId } } }
+    : { ...route, dayOfVisit: null };
   const [scheduled, undated, total] = await Promise.all([
     prisma.branch.count({ where: scheduledWhere }),
     prisma.branch.count({ where: undatedWhere }),
     prisma.branch.count({ where: route }),
   ]);
   const listed = noDay ? undated : scheduled;
+  // RoutePro's plan has no Friday. A list that is empty on any other day is empty
+  // because nothing on his route is planned for it.
+  const planFriday = plan !== null && today === 'FRI';
+  const whyNone = planFriday
+    ? "Today is Friday, and RoutePro's plan has no visits on a Friday."
+    : plan
+      ? "RoutePro's plan has no visit on your route today."
+      : `No branches on your route are flagged for ${today}.`;
   const rawPage = sp?.page;
   const requestedPage = typeof rawPage === 'string' && /^[1-9]\d*$/.test(rawPage)
     ? Number(rawPage)
@@ -245,9 +264,22 @@ export default async function TodayPage({
             </Link>
           </div>
         </div>
+        {plan && (
+          <p className="mb-3 text-sm text-slate-600">
+            Visit days from RoutePro{plan.planDate && `, plan of ${omanShortDate(plan.planDate)}`}.
+            {/* The day he sets in the CRM would change nothing on this page. */}
+            {noDay && undated > 0 && (
+              <>
+                {' '}
+                It has no visit day for these branches: tell your supervisor which day you visit
+                them.
+              </>
+            )}
+          </p>
+        )}
         {/* The day is set through the enrichment form, which waits for
             approval: say so, or a submitted branch staying here reads as lost. */}
-        {noDay && undated > 0 && (
+        {!plan && noDay && undated > 0 && (
           <p className="mb-3 text-sm text-slate-600">
             When you next enrich the shop (open it, tap Enrich), set the branch&apos;s Day of visit. It leaves this list once the change is approved.
           </p>
@@ -272,12 +304,16 @@ export default async function TodayPage({
         {branches.length === 0 && noDay ? (
           <EmptyState
             title="Every branch has a visit day"
-            description="No branch on your route is missing its visit day."
+            description={
+              plan
+                ? "RoutePro's plan has a visit day for every branch on your route."
+                : 'No branch on your route is missing its visit day.'
+            }
           />
         ) : branches.length === 0 ? (
           <EmptyState
-            title="No customers scheduled today"
-            description={`No branches on your route are flagged for ${today}. Open your full customer list to find any customer on your route.`}
+            title={planFriday ? 'No visits today' : 'No customers scheduled today'}
+            description={`${whyNone} Open your full customer list to find any customer on your route.`}
             action={
               <Link
                 href="/customers"

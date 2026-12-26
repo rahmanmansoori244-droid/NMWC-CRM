@@ -111,7 +111,7 @@ the title **`[needs Claude]`**. Batch these PRs for Claude's review.
 | Database schema and migrations | `prisma/` |
 | Sign-in, sessions and users | `lib/session.ts`, `lib/auth.ts`, `auth.config.ts`, `app/actions/auth.ts`, `services/password.ts`, `lib/login-throttle.ts`, `middleware.ts`, `lib/csp.ts`, `lib/demo-accounts.ts`, `lib/auth-handlers.ts`, `lib/password-policy.ts`, `lib/rate-limit.ts`, `app/api/auth/**`, `services/users.ts` |
 | Privacy and exports | `lib/scrub.ts`, `lib/sentry-scrub.ts`, `sentry.*.config.ts`, `instrumentation*.ts`, `lib/sentry-*.ts`, `lib/logger.ts`, `services/exports.ts`, `services/customer-export.ts`, `app/api/exports/**`, `lib/export-scope.ts` |
-| Qareen: another system's service and its signing key | `lib/qareen/**`, `lib/his-shops.ts`, `lib/shop-gaps.ts`, `lib/engine-shop-code.ts`, `services/qareen-actions.ts`, `app/(app)/qareen/**`, `app/api/qareen/**`, `components/qareen/**` |
+| Qareen: another system's service and its signing key | `lib/qareen/**`, `lib/his-shops.ts`, `lib/shop-gaps.ts`, `lib/engine-shop-code.ts`, `lib/route-plan.ts`, `lib/route-plan-db.ts`, `services/qareen-actions.ts`, `app/(app)/qareen/**`, `app/api/qareen/**`, `components/qareen/**` |
 | Forms, submissions, offline and drafts | `lib/enrichment-draft.ts`, `lib/enrichment-patch.ts`, `app/(app)/customers/[id]/edit/EnrichmentForm.tsx`, `app/(app)/customers/new/CreateCustomerForm.tsx`, `app/api/forms/**`, `lib/fetch-route.ts`, `lib/submission*.ts`, `lib/submit-client.ts`, `lib/navigate.ts`, `lib/page-load.ts`, `lib/going-up.ts`, `lib/leave-guard.ts`, `lib/saved-since-load.ts`, `lib/device-drafts.ts`, `lib/create-*.ts` |
 | Photos, storage and scheduled jobs | `services/photos.ts`, `app/api/photos/**`, `lib/r2.ts`, `app/api/cron/**`, `lib/cron-auth.ts`, `lib/photo-*.ts` |
 | Audit and database access | `lib/audit.ts`, `lib/db.ts` |
@@ -346,6 +346,13 @@ back; PDF files.
   nobody has sold for a year are left out (same day).
 - **A shop's name opens the customer (2026-12-26).** On Qareen's cards the name of a shop that is his
   customer in the CRM is a link to that customer's page. The owner said yes to it the same day.
+- **RoutePro is the master of the visit day (2026-12-26).** Qareen's plan of the day comes from
+  RoutePro. **Today** went by the CRM's own visit day, so the two could name different shops: the CRM
+  keeps one day for a shop, RoutePro several. The owner decided that RoutePro is the master. Where it
+  has a plan for a salesman's route, **Today** lists the shops of that plan, whether Qareen is open for
+  him or not. The CRM fetches the plan once a morning and keeps it (OPERATIONS §5o). On a route without
+  a plan, and while Qareen is not connected, Today goes by the CRM's own day as before; so do the update
+  form, the approvals, the imports and the scores everywhere.
 - **His class.** He sees the salesmen of his class by name, with their place and the percentage
   of their own target, never what they sold or were to sell. For Qareen only: the insights
   dashboard goes on showing no person's figures (04-PENDING A6).
@@ -499,7 +506,8 @@ From the 41-item benchmark list (2026-09-24): **32** three integration suites
 partly done; **15** duplicate scan on open; **17** a merge cannot be undone; **18** no
 data-quality history; **19** the score counts "Address pending"; **21** installable /
 offline; **23** offline photos; **24** plan adherence; **25** Today covers a third of the
-route; **26** Arabic only in Qareen's two screens (2026-12, §4) and in old PDFs;
+route (since 2026-12-26 it goes by RoutePro's plan where there is one, §4);
+**26** Arabic only in Qareen's two screens (2026-12, §4) and in old PDFs;
 **27** notifications are in-app only (built 2026-10-05
 on `claude/notify-email`, not merged; e-mail off until the owner switches it on); **29** no API;
 **30** no machine accounts; **31** no feature flags or staging; **33–35** months-scale

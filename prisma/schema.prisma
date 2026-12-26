@@ -200,6 +200,8 @@ model Route {
   approvalsOnRoute EditApproval[] @relation("ApprovalSubmitterRoute")
   submittedOnEdits CustomerEdit[] @relation("EditRouteAtSubmit")
   temixRouteMap    TemixRouteMap[] @relation("TemixRouteMapRoute")
+  // RoutePro's plan of this route, when it has one.
+  plan             RoutePlan?
 
   @@unique([regionId, code])
   @@index([regionId])
@@ -505,6 +507,8 @@ model Branch {
   lastEditedBy User? @relation("BranchLastEditedBy", fields: [lastEditedById], references: [id], onDelete: SetNull)
   // Gap 27: the new-customer request draft this shop was born from (set at finalize).
   birthDrafts EditBranchDraft[] @relation("DraftBranch")
+  // Its visit days in RoutePro's plan. dayOfVisit above is the CRM's own day.
+  plan        BranchPlan?
 
   @@index([routeId, status, deletedAt])
   @@index([customerId])
@@ -1707,4 +1711,39 @@ model TemixRouteMap {
   @@index([temixRouteCode, id])
   @@index([routeId])
   @@index([byId])
+}
+
+// Qareen (2026-12; owner decision 2026-12-26): RoutePro is the master of the visit day, and
+// Today (app/(app)/today) lists the shops of its plan. These two tables are the CRM's copy of
+// that plan: the morning job fetches it from the sales dashboard and replaces the copy as a
+// whole (lib/route-plan-db.ts). A copy of what another system says, so there is no history, no
+// seal and no trigger on them, and emptying them loses nothing. Not columns of Branch: a write
+// there makes a history row and moves updatedAt.
+//
+// RoutePlan: one row for each route that has a plan. version and planDate are the plan's own:
+// what tells one plan from another, and the day on which RoutePro was read.
+model RoutePlan {
+  id       String    @id @default(cuid())
+  routeId  String    @unique
+  version  String
+  planDate DateTime? @db.Date
+  syncedAt DateTime  @default(now())
+
+  route Route        @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  shops BranchPlan[]
+}
+
+// BranchPlan: this shop is visited on these days, says the plan of route routeId. The days count
+// only while the CRM has the shop on that same route: every reader asks for both.
+model BranchPlan {
+  id       String      @id @default(cuid())
+  branchId String      @unique
+  routeId  String
+  // Never empty (CHECK BranchPlan_days_check): a shop without a day has no row here.
+  days     DayOfWeek[]
+
+  branch    Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  routePlan RoutePlan @relation(fields: [routeId], references: [routeId], onDelete: Cascade)
+
+  @@index([routeId])
 }

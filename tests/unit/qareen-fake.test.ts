@@ -23,6 +23,7 @@ import {
   getQareenDay,
   getQareenHealth,
   getQareenNearby,
+  getQareenPlan,
   pollQareenTurn,
   sendQareenAccounts,
   sendQareenLocation,
@@ -271,7 +272,7 @@ describe('his position', () => {
 });
 
 /** qareen-morning.test.ts runs the job itself against this stand-in. */
-describe('the two calls of the morning job, which are about nobody', () => {
+describe('the three calls of the morning job, which are about nobody', () => {
   const NOBODY = { ...HE, id: encodeURIComponent('?') };
   const { id, username, fullName, role, routeCode, isTest } = HE;
   const ROW = { id, username, fullName, role, routeCode, isTest, isActive: true };
@@ -284,10 +285,12 @@ describe('the two calls of the morning job, which are about nobody', () => {
     expect(await sendQareenAccounts([row()])).toEqual({ state: 'answered', body: null });
     const today = { workingDay: true, pilots: 8, pages: 8, linked: 8 };
     expect(await getQareenHealth()).toEqual({ state: 'answered', body: { today } });
+    expect(await getQareenPlan()).toEqual({ state: 'answered', body: null });
     const { seen, unsigned, browserCalls } = await seenOf(NOBODY);
     expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
       'POST /api/v1/qareen/accounts/sync',
       'GET /api/v1/qareen/health',
+      'GET /api/v1/qareen/plan',
     ]);
     expect(JSON.parse(seen[0]!.body)).toEqual({ accounts: [row()] });
     expect({ unsigned, browserCalls }).toEqual({ unsigned: 0, browserCalls: 0 });
@@ -333,10 +336,30 @@ describe('the two calls of the morning job, which are about nobody', () => {
     expect(await getQareenDay(HE, 'en'), 'a salesman notices nothing').toMatchObject({ state: 'answered' });
   });
 
+  it('and RoutePro’s plan, or an engine that does not know the call', async () => {
+    const columns = ['route', 'customerNo', 'branchCode', 'days'];
+    const routePlan = {
+      version: 'a1',
+      planDate: '2031-03-01',
+      routes: ['E2X-9'],
+      columns,
+      rows: [['E2X-9', 'ZZ4401', null, 'SAT']],
+    };
+    await plan({ routePlan });
+    const rows = [{ route: 'E2X-9', customerNo: 'ZZ4401', branchCode: null, days: ['SAT'] }];
+    const body = { version: 'a1', planDate: '2031-03-01', routes: ['E2X-9'], rows };
+    expect(await getQareenPlan()).toEqual({ state: 'answered', body });
+    await plan({ paths: { '/plan': 404 } });
+    expect(await getQareenPlan()).toEqual({ state: 'unknown' });
+    await plan({ paths: { '/plan': 500 } });
+    expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
+  });
+
   it('a wrong key is refused, and counted', async () => {
     vi.stubEnv('NMWC_ENGINE_KEY', 'k'.repeat(43));
     expect(await sendQareenAccounts([row()])).toEqual({ state: 'refused' });
     expect(await getQareenHealth()).toEqual({ state: 'refused' });
-    expect((await seenOf(NOBODY)).unsigned).toBe(2);
+    expect(await getQareenPlan()).toEqual({ state: 'refused' });
+    expect((await seenOf(NOBODY)).unsigned).toBe(3);
   });
 });

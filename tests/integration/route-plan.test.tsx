@@ -1,0 +1,391 @@
+// @vitest-environment node
+/**
+ * Qareen (2026-12; owner decision 2026-12-26) on Postgres: RoutePro's plan of visits, as the morning
+ * job keeps it (lib/route-plan-db.ts keepPlan), and Today, which lists its shops. The page is the
+ * real one, on real rows.
+ *
+ *   - the plan is replaced as a whole or not at all: an answer that is empty or much smaller, a rule
+ *     of the database that says no in the middle, two runs at once;
+ *   - nothing is written when nothing has changed, and never a row of Branch or of its history;
+ *   - a shop that has another route, or was archived, since the morning is on nobody's Today by the
+ *     old plan;
+ *   - the runtime role can replace the plan, and cannot take a shop out of it.
+ *
+ *   RUN_ROUTE_PLAN=1 DATABASE_URL=… DIRECT_URL=… npx vitest run tests/integration/route-plan.test.tsx
+ *
+ * Synthetic rows only (the accountability world), removed again. RoutePlan and BranchPlan are this
+ * suite's alone: it empties them. Never production.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { contextClient, src } from '@/lib/change-context';
+import type { EnginePlan, PlanDay, PlanRow } from '@/lib/route-plan';
+import {
+  assertNotProductionEnv,
+  buildWorld,
+  tearDownWorld,
+  type World,
+} from '../support/accountability-fixture';
+
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+const ENABLED = process.env.RUN_ROUTE_PLAN === '1' && !!process.env.DATABASE_URL;
+
+const h = vi.hoisted(() => ({ me: '', day: 'SAT' }));
+vi.mock('@/lib/auth', () => ({ auth: async () => ({ user: { id: h.me, role: 'SALESMAN' } }) }));
+vi.mock('next/navigation', () => ({
+  redirect: (to: string) => {
+    throw new Error(`redirect ${to}`);
+  },
+  useRouter: () => ({ refresh: () => {} }),
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children }: { href: string; children: ReactNode }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+vi.mock('@/lib/tz', async (original) => ({
+  ...(await original<typeof import('@/lib/tz')>()),
+  omanDayOfWeek: () => h.day,
+}));
+
+describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
+  let prisma: PrismaClient;
+  let keepPlan: (typeof import('@/lib/route-plan-db'))['keepPlan'];
+  let w: World;
+  let db: ReturnType<typeof contextClient>;
+  let codeOfB = '';
+  let salesmanB = '';
+  /** The shops by a letter, which stands in their address: "ZZ place A". */
+  const shop: Record<string, string> = {};
+
+  const row = (
+    letter: string,
+    branchCode: string | null,
+    days: string,
+    route = `${w.sfx.toUpperCase()}R`
+  ): PlanRow => ({
+    route,
+    customerNo: `${w.sfx}${letter}`,
+    branchCode,
+    days: days.split(',').filter(Boolean) as PlanDay[],
+  });
+  /** A and its branch MQ1 (B) on his route, C on the other; D is in nobody's plan. */
+  const plan = (more: Partial<EnginePlan> = {}): EnginePlan => ({
+    version: 'v1',
+    planDate: '2031-02-28',
+    routes: [`${w.sfx.toUpperCase()}R`, codeOfB],
+    rows: [row('A', null, 'SAT,TUE'), row('A', 'MQ1', 'WED'), row('C', null, 'SAT', codeOfB)],
+    ...more,
+  });
+  const kept = async () => ({
+    routes: await prisma.routePlan.findMany({ orderBy: { routeId: 'asc' } }),
+    shops: await prisma.branchPlan.findMany({ orderBy: { branchId: 'asc' } }),
+  });
+  const daysOf = async () =>
+    Object.fromEntries(
+      (await prisma.branchPlan.findMany()).map((s) => [
+        Object.keys(shop).find((letter) => shop[letter] === s.branchId),
+        s.days.join(','),
+      ])
+    );
+  /** What he reads on Today, and the letters of the shops on it. */
+  const today = async (day: string, search: Record<string, string> = {}, who = w.salesman) => {
+    Object.assign(h, { me: who, day });
+    const { default: TodayPage } = await import('@/app/(app)/today/page');
+    const html = renderToStaticMarkup(await TodayPage({ searchParams: Promise.resolve(search) }));
+    const text = html
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&#x27;/g, "'")
+      .replace(/\s+/g, ' ');
+    return { text, shops: [...text.matchAll(/ZZ place ([A-Z])/g)].map((m) => m[1]!) };
+  };
+  const NO_DAY = { view: 'no-day' };
+
+  beforeAll(async () => {
+    assertNotProductionEnv();
+    vi.stubEnv('VERCEL_ENV', '');
+    vi.stubEnv('NMWC_ENGINE_URL', 'https://engine.example.test');
+    vi.stubEnv('NMWC_ENGINE_KEY_ID', 'made-up');
+    vi.stubEnv('NMWC_ENGINE_KEY', 'z'.repeat(43));
+    vi.stubGlobal('fetch', () => {
+      throw new Error('nobody is asked here');
+    });
+    ({ prisma } = await import('@/lib/db'));
+    ({ keepPlan } = await import('@/lib/route-plan-db'));
+    w = await buildWorld(prisma, 'plan');
+    db = contextClient(prisma, { actorId: null, source: src.test('route-plan') });
+    codeOfB = `${w.sfx.toUpperCase()}S`;
+    const routeB = await db.route.create({
+      data: { code: codeOfB, name: `Plan route ${w.sfx}`, regionId: w.regionA },
+    });
+    w.routes.push(routeB.id);
+    salesmanB = (
+      await db.user.create({
+        data: {
+          username: `${w.sfx}.s2`,
+          fullName: 'ZZ Second',
+          role: 'SALESMAN',
+          passwordHash: 'x',
+          ownedRouteId: routeB.id,
+        },
+      })
+    ).id;
+    w.users.push(salesmanB);
+
+    const make = async (letter: string, day: 'SAT' | 'MON' | null, ...branches: string[]) => {
+      const nmwcCode = `${w.sfx}${letter}`.toUpperCase();
+      const customer = await db.customer.create({
+        data: { nmwcCode, legalName: `ZZ ${nmwcCode}`, paymentTerms: 'CASH' },
+      });
+      w.customers.push(customer.id);
+      for (const [i, code] of ['01', ...branches].entries()) {
+        const own = String.fromCharCode(letter.charCodeAt(0) + i);
+        const branch = await db.branch.create({
+          data: {
+            customerId: customer.id,
+            branchCode: `${nmwcCode}-${code}`,
+            branchName: `ZZ ${own}`,
+            routeId: letter === 'C' ? routeB.id : w.route,
+            regionId: w.regionA,
+            address: `ZZ place ${own}`,
+            status: 'ACTIVE',
+            dayOfVisit: day,
+          },
+        });
+        shop[own] = branch.id;
+        w.branches.push(branch.id);
+      }
+    };
+    // The CRM's own days: two on a Monday, D on a Saturday, C on none.
+    await make('A', 'MON', 'MQ1');
+    await make('C', null);
+    await make('D', 'SAT');
+    // The world's own shop is out of the way.
+    await db.branch.update({ where: { id: w.branch }, data: { deletedAt: new Date() } });
+  });
+
+  beforeEach(async () => {
+    await prisma.routePlan.deleteMany({});
+  });
+
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    if (!prisma) return;
+    await prisma.routePlan.deleteMany({});
+    if (w) await tearDownWorld(prisma, w);
+    await prisma.$disconnect();
+  });
+
+  it('without a plan Today is the CRM’s own day; with one it is the plan’s shops, on each of their days', async () => {
+    expect((await today('SAT')).shops).toEqual(['D']);
+    expect((await today('MON')).shops).toEqual(['A', 'B']);
+    expect((await today('SAT', NO_DAY)).shops).toEqual([]);
+
+    expect(await keepPlan(plan())).toEqual({
+      outcome: 'replaced',
+      shops: 3,
+      notFound: 0,
+      otherRoute: 0,
+    });
+    expect(await daysOf()).toEqual({ A: 'SAT,TUE', B: 'WED', C: 'SAT' });
+    for (const [day, shops] of Object.entries({ SAT: ['A'], TUE: ['A'], WED: ['B'], MON: [] })) {
+      const page = await today(day);
+      expect([day, page.shops]).toEqual([day, shops]);
+      expect(page.text).toContain(`Today's visits (${shops.length})`);
+      expect(page.text).toContain('Visit days from RoutePro, plan of 28 Feb 2031.');
+      expect(page.text).toContain('Branches with no visit day (1)');
+    }
+    const without = await today('SAT', NO_DAY);
+    expect(without.shops).toEqual(['D']);
+    expect(without.text).toContain('tell your supervisor which day you visit them');
+    expect((await today('FRI')).text).toContain("RoutePro's plan has no visits on a Friday");
+    // Each man his own route.
+    expect((await today('SAT', {}, salesmanB)).shops).toEqual(['C']);
+  });
+
+  it('Qareen is not connected: Today is the CRM’s own day, whatever is kept', async () => {
+    await keepPlan(plan());
+    vi.stubEnv('NMWC_ENGINE_KEY', '');
+    try {
+      const page = await today('SAT');
+      expect(page.shops).toEqual(['D']);
+      expect(page.text).not.toContain('RoutePro');
+    } finally {
+      vi.stubEnv('NMWC_ENGINE_KEY', 'z'.repeat(43));
+    }
+  });
+
+  it('writes no row of a shop, and none of its history', async () => {
+    const all = { id: { in: w.branches } };
+    const state = async () => ({
+      shops: await prisma.branch.findMany({ where: all, orderBy: { id: 'asc' } }),
+      history: await prisma.branchHistory.count({ where: { branchId: { in: w.branches } } }),
+    });
+    const before = await state();
+    await keepPlan(plan());
+    await keepPlan(plan({ version: 'v2', rows: [row('A', null, 'MON'), row('D', null, 'MON')] }));
+    expect(await state()).toEqual(before);
+  });
+
+  it('the same plan again: not one row is written', async () => {
+    /** Where each row stands, and the transaction that wrote it. */
+    const written = () =>
+      prisma.$queryRaw`
+        SELECT "id", xmin::text AS tx, ctid::text AS at FROM "RoutePlan"
+        UNION ALL SELECT "id", xmin::text, ctid::text FROM "BranchPlan" ORDER BY 1`;
+    await keepPlan(plan());
+    const before = await written();
+    expect(await keepPlan(plan())).toMatchObject({ outcome: 'unchanged', shops: 3 });
+    expect(await written()).toEqual(before);
+    // The other half: another version is written anew.
+    expect(await keepPlan(plan({ version: 'v2' }))).toMatchObject({ outcome: 'replaced' });
+    expect(await written()).not.toEqual(before);
+  });
+
+  it('an empty answer, or one of fewer than half of the shops: the old plan stays, whole', async () => {
+    await keepPlan(plan());
+    const before = await kept();
+    const small = plan({ version: 'v2', rows: [row('A', 'MQ1', 'THU')] });
+    for (const answer of [null, plan({ version: 'v2', rows: [] }), small]) {
+      expect(await keepPlan(answer)).toMatchObject({ outcome: 'held', shops: 3 });
+      expect(await kept()).toEqual(before);
+    }
+  });
+
+  it('the database says no in the middle of it: the old plan stays, whole', async () => {
+    await keepPlan(plan());
+    const before = await kept();
+    // A shop without a day would be on no list of Today: BranchPlan_days_check.
+    const broken = plan({ version: 'v2', rows: [row('A', null, 'SAT'), row('A', 'MQ1', '')] });
+    await expect(keepPlan(broken)).rejects.toThrow(/BranchPlan_days_check/);
+    expect(await kept()).toEqual(before);
+    expect((await today('SAT')).shops).toEqual(['A']);
+  });
+
+  it('two runs at once: one plan, whole, and neither run fails', async () => {
+    const same = await Promise.all([keepPlan(plan()), keepPlan(plan())]);
+    expect(same.map((k) => k.outcome).sort()).toEqual(['replaced', 'unchanged']);
+
+    const other = plan({ version: 'v2', rows: [row('A', null, 'THU'), row('D', null, 'THU')] });
+    await Promise.all([keepPlan(plan({ version: 'v3' })), keepPlan(other)]);
+    const { routes } = await kept();
+    const versions = [...new Set(routes.map((r) => r.version))];
+    expect(versions).toHaveLength(1);
+    expect(await daysOf()).toEqual(
+      versions[0] === 'v2' ? { A: 'THU', B: 'THU', D: 'THU' } : { A: 'SAT,TUE', B: 'WED', C: 'SAT' }
+    );
+  });
+
+  it('a shop that gets another route, or is archived, leaves his Today at once, and the plan the next morning', async () => {
+    const [, routeB] = w.routes;
+    const put = (id: string, data: Prisma.BranchUncheckedUpdateInput) =>
+      db.branch.update({ where: { id }, data });
+    await keepPlan(plan());
+    await put(shop.A!, { routeId: routeB });
+    try {
+      expect((await today('SAT')).shops).toEqual([]);
+      // On its new route it has no day until a plan of that route names it.
+      expect((await today('SAT', {}, salesmanB)).shops).toEqual(['C']);
+      expect((await today('SAT', NO_DAY, salesmanB)).shops).toEqual(['A']);
+      expect(await keepPlan(plan())).toEqual({
+        outcome: 'replaced',
+        shops: 2,
+        notFound: 0,
+        otherRoute: 1,
+      });
+      expect(await daysOf()).toEqual({ B: 'WED', C: 'SAT' });
+      const moved = plan({ version: 'v2', rows: [row('A', null, 'SUN', codeOfB)] });
+      expect(await keepPlan(moved)).toMatchObject({ outcome: 'replaced', shops: 1 });
+      expect((await today('SUN', {}, salesmanB)).shops).toEqual(['A']);
+    } finally {
+      await put(shop.A!, { routeId: w.route });
+    }
+
+    await keepPlan(plan({ version: 'v3' }));
+    await put(shop.B!, { deletedAt: new Date() });
+    try {
+      expect((await today('WED')).shops).toEqual([]);
+      expect(await keepPlan(plan({ version: 'v3' }))).toMatchObject({
+        outcome: 'replaced',
+        shops: 2,
+        notFound: 1,
+      });
+    } finally {
+      await put(shop.B!, { deletedAt: null });
+    }
+  });
+
+  it('a route or a shop that is deleted takes its rows with it, and is not held by them', async () => {
+    const customer = await db.customer.create({
+      data: { nmwcCode: `${w.sfx.toUpperCase()}E`, legalName: 'ZZ gone', paymentTerms: 'CASH' },
+    });
+    w.customers.push(customer.id);
+    const route = await db.route.create({
+      data: { code: `${w.sfx.toUpperCase()}T`, name: `Gone ${w.sfx}`, regionId: w.regionA },
+    });
+    w.routes.push(route.id);
+    const branch = await db.branch.create({
+      data: {
+        customerId: customer.id,
+        branchCode: `${w.sfx.toUpperCase()}E-01`,
+        branchName: 'ZZ E',
+        routeId: route.id,
+        regionId: w.regionA,
+        address: 'ZZ place E',
+        status: 'ACTIVE',
+      },
+    });
+    w.branches.push(branch.id);
+    const more = [row('E', null, 'SAT', route.code)];
+    await keepPlan(
+      plan({ routes: [...plan().routes, route.code], rows: [...plan().rows, ...more] })
+    );
+    const count = async () => [await prisma.routePlan.count(), await prisma.branchPlan.count()];
+    expect(await count()).toEqual([3, 4]);
+    await db.branch.delete({ where: { id: branch.id } });
+    expect(await count()).toEqual([3, 3]);
+    await db.route.delete({ where: { id: route.id } });
+    expect(await count()).toEqual([2, 3]);
+  });
+
+  it('the runtime role: the job can replace the plan, and nobody can empty it shop by shop', async () => {
+    const [role] = await prisma.$queryRaw<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'nmwc_app'`;
+    if (role!.n === 0) return; // set up by app-role.ts in CI and in the local run
+    type Work = (tx: Prisma.TransactionClient) => Promise<unknown>;
+    const asApp = (work: Work, options?: { maxWait?: number; timeout?: number }) =>
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL ROLE nmwc_app');
+        return work(tx);
+      }, options);
+    vi.doMock('@/lib/db', () => ({
+      prisma: { route: prisma.route, customer: prisma.customer, $transaction: asApp },
+    }));
+    vi.resetModules();
+    try {
+      const { keepPlan: keepAsApp } = await import('@/lib/route-plan-db');
+      expect(await keepAsApp(plan())).toMatchObject({ outcome: 'replaced', shops: 3 });
+      const next = plan({ version: 'v2', rows: [row('A', null, 'MON'), row('D', null, 'MON')] });
+      expect(await keepAsApp(next)).toMatchObject({ outcome: 'replaced', shops: 3 });
+      expect(await daysOf()).toEqual({ A: 'MON', B: 'MON', D: 'MON' });
+    } finally {
+      vi.doUnmock('@/lib/db');
+      vi.resetModules();
+    }
+    for (const sql of [
+      'DELETE FROM "BranchPlan"',
+      'TRUNCATE "BranchPlan"',
+      'TRUNCATE "RoutePlan" CASCADE',
+      'ALTER TABLE "RoutePlan" ADD COLUMN "x" TEXT',
+    ]) {
+      await expect(
+        asApp((tx) => tx.$executeRawUnsafe(sql)),
+        sql
+      ).rejects.toThrow(/permission denied|must be owner/);
+    }
+    expect(await prisma.branchPlan.count()).toBe(3);
+  });
+});

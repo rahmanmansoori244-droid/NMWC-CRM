@@ -21,7 +21,8 @@ DECLARE
     'AuthEvent', 'JobRunDay', 'PurgeSummary', 'IntegrityCheckResult', 'SealRecord', 'RateLimit', 'SavedView',
     'CustomerHistory', 'BranchHistory', 'AttachmentHistory', 'UserHistory', 'RouteHistory', 'RouteOwnerHistory',
     'RegionHistory',
-    'TemixDailyFile', 'TemixDailyRow', 'TemixChange', 'TemixChangeReview', 'TemixNoticeSeen', 'TemixRouteMap'];
+    'TemixDailyFile', 'TemixDailyRow', 'TemixChange', 'TemixChangeReview', 'TemixNoticeSeen', 'TemixRouteMap',
+    'RoutePlan', 'BranchPlan'];
   t text;
   n bigint;
 BEGIN

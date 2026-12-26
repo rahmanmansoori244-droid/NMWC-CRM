@@ -19,6 +19,8 @@
     "TemixChangeReview",
     "TemixNoticeSeen",
     "TemixRouteMap",
+    "RoutePlan",
+    "BranchPlan",
     "ExportJob",
     "AuditLog",
     "AuthEvent",

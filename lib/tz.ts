@@ -85,6 +85,12 @@ export function omanDayTime(at: Date | string | number): string {
   return `${two(o.getUTCDate())} ${MONTH_SHORT[o.getUTCMonth()]}, ${two(o.getUTCHours())}:${two(o.getUTCMinutes())}`;
 }
 
+/** "7 Oct 2026": a day in a sentence, on the Oman calendar. */
+export function omanShortDate(at: Date | string | number): string {
+  const o = omanClock(at);
+  return `${o.getUTCDate()} ${MONTH_SHORT[o.getUTCMonth()]} ${o.getUTCFullYear()}`;
+}
+
 /** "Wednesday, 7 October 2026": the Today header — the Oman day, not the server's. */
 export function omanLongDate(at: Date | string | number = new Date()): string {
   const o = omanClock(at);

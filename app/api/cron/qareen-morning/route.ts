@@ -2,16 +2,20 @@
  * Qareen's morning check (2026-12; docs/OPERATIONS.md sections 5d and 5o).
  *
  * Daily via vercel.json at 03:20 UTC (07:20 Oman): the engine, on NMWC's sales dashboard, makes the
- * salesmen's pages of the day at 06:30 when its figures are there. Two calls, and the second is made
- * whatever became of the first:
+ * salesmen's pages of the day at 06:30 when its figures are there. Three things, and each is done
+ * whatever became of the others:
  *   - the salesmen's accounts go to the engine (lib/qareen/accounts.ts), so that its administrator
  *     can link a man who never opened Qareen, and sees a changed name or route the same morning;
- *   - the engine is asked whether it is up, takes our key and has made the pages of today.
+ *   - the engine is asked whether it is up, takes our key and has made the pages of today;
+ *   - RoutePro's plan of visits is fetched and kept here, for Today (lib/route-plan-db.ts). It is the
+ *     last: the alert about the others does not wait for it. An engine that does not know this call
+ *     yet changes nothing and is no finding.
  *
  * What the check finds is one alert to the operators, in numbers, never a name. The run stays a
  * healthy one then: it did its work, and a failed run would be a second alert about the same thing.
- * It fails only when its own work did: the accounts could not be read here, or an engine that is up
- * did not take them. With Qareen not connected nothing is read, called or said.
+ * About the plan there is no alert: yesterday's stays, and the counts say so. The run fails only when
+ * its own work did: the database here did not do its part, or an engine that is up did not take the
+ * accounts. With Qareen not connected nothing is read, called or said.
  *
  * Authenticates by `Authorization: Bearer ${CRON_SECRET}` like every cron route. The answer and the
  * log line hold counts only; the heartbeat keeps the answer as its detail.
@@ -23,8 +27,9 @@ import { withHeartbeat } from '@/lib/heartbeat';
 import { withinDeadline } from '@/lib/insights/rollout';
 import { logger } from '@/lib/logger';
 import { qareenAccounts } from '@/lib/qareen/accounts';
-import { getQareenHealth, sendQareenAccounts } from '@/lib/qareen/client';
+import { getQareenHealth, getQareenPlan, sendQareenAccounts } from '@/lib/qareen/client';
 import { qareenConfigured } from '@/lib/qareen/config';
+import { keepPlan, type KeptPlan } from '@/lib/route-plan-db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,6 +38,8 @@ export const dynamic = 'force-dynamic';
 const ROWS_A_CALL = 250;
 /** A database that stops in the middle of its answer: the engine is asked all the same, in time. */
 const READ_MS = 10_000;
+/** The same for the plan: the run still ends in time to be recorded. */
+const KEEP_MS = 15_000;
 const WHAT_TO_DO = 'What to do: docs/OPERATIONS.md, section 5o.';
 
 type Sent = {
@@ -60,6 +67,19 @@ async function sendList(): Promise<Sent> {
     }
   }
   return { state: 'taken', accounts: accounts.length, leftOut };
+}
+
+/** `unknown`: an older engine, which has no such call. `lost`: no usable answer. */
+async function refreshPlan(): Promise<KeptPlan | 'unknown' | 'lost' | 'not_kept'> {
+  const plan = await getQareenPlan();
+  if (plan.state !== 'answered') return plan.state === 'unknown' ? 'unknown' : 'lost';
+  try {
+    return await withinDeadline(keepPlan(plan.body), KEEP_MS);
+  } catch (err) {
+    const name = err instanceof Error ? err.name : 'unknown';
+    logger.error({ err: name }, 'cron.qareen_morning.plan_not_kept');
+    return 'not_kept';
+  }
 }
 
 async function handle(req: NextRequest) {
@@ -104,6 +124,9 @@ async function handle(req: NextRequest) {
     });
   }
 
+  const plan = await refreshPlan();
+  const kept = typeof plan === 'string' ? null : plan;
+
   const counts = {
     accounts: list.accounts,
     leftOut: list.leftOut,
@@ -115,9 +138,17 @@ async function handle(req: NextRequest) {
     shutOut,
     unreachable: !isUp && !keyRefused ? 1 : 0,
     keyRefused: keyRefused ? 1 : 0,
-    dbErrors: list.state === 'unread' ? 1 : 0,
-    // Only of an engine that is up: when it is not, the alert above says it already.
+    // The plan that is kept now, and the rows of today's answer that no shop of the CRM is on.
+    planShops: kept?.shops ?? null,
+    planNotFound: kept?.notFound ?? 0,
+    planOtherRoute: kept?.otherRoute ?? 0,
+    planUnchanged: kept?.outcome === 'unchanged' ? 1 : 0,
+    // The answer was empty, or much smaller than what is kept.
+    planHeld: kept?.outcome === 'held' ? 1 : 0,
+    // These two only of an engine that is up: when it is not, the alert above says it already.
+    planLost: isUp && plan === 'lost' ? 1 : 0,
     listErrors: isUp && (list.state === 'refused' || list.state === 'lost') ? 1 : 0,
+    dbErrors: (list.state === 'unread' ? 1 : 0) + (plan === 'not_kept' ? 1 : 0),
   };
   logger.info(counts, 'cron.qareen_morning');
   return NextResponse.json(counts);

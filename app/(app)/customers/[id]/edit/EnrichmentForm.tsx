@@ -152,6 +152,7 @@ export function EnrichmentForm({
   canSubmit,
   submitHeldTitle = 'Pending edit already in review',
   photosHeld = false,
+  dayFromRoutePro = [],
   pendingReplacesDraft = false,
   sessionUserId,
   gate: gateProp,
@@ -174,6 +175,8 @@ export function EnrichmentForm({
    * start, so no photo goes up only to be refused once it has.
    */
   photosHeld?: boolean;
+  /** The branches (their ids) on a route with a plan in RoutePro: Today reads that, not the day set here. */
+  dayFromRoutePro?: readonly string[];
   /**
    * Item 22: approving this customer's pending request changes the values this
    * draft started from, which then replaces the draft — a pending update, or a
@@ -1309,6 +1312,9 @@ export function EnrichmentForm({
                     onChange={(e) =>
                       setBranch(b.id, { dayOfVisit: e.currentTarget.value as DayOfWeek | '' })
                     }
+                    aria-describedby={
+                      dayFromRoutePro.includes(b.id) ? `${uid}-day-${b.id}-hint` : undefined
+                    }
                     className="block w-full rounded-md border-slate-300 px-3 py-2.5 text-base shadow-sm"
                   >
                     <option value="">—</option>
@@ -1318,6 +1324,12 @@ export function EnrichmentForm({
                       </option>
                     ))}
                   </select>
+                  {dayFromRoutePro.includes(b.id) && (
+                    <p id={`${uid}-day-${b.id}-hint`} className="mt-1 text-xs text-slate-500">
+                      On {userRole === Role.SALESMAN ? 'your' : 'this'} route the visit day comes
+                      from RoutePro.
+                    </p>
+                  )}
                 </div>
                 <Field
                   label="Opening hours"

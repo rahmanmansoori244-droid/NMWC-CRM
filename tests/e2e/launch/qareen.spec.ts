@@ -34,6 +34,8 @@ import {
 } from '@playwright/test';
 import {
   BASE_URL,
+  OMAN_TODAY,
+  PORT,
   RUN_OMAN_DATE,
   clearSecretFields,
   contextAs,
@@ -44,6 +46,7 @@ import {
   hitTest,
   installLaunchHooks,
   mintSessionCookie,
+  notRunHere,
   planQareen,
   requireLaunchEnv,
   seedPhotoRows,
@@ -288,6 +291,8 @@ async function signInHere(page: Page, user: FixtureUser): Promise<void> {
 
 // ── what the engine saw ──────────────────────────────────────────────────────
 
+/** Whom the stand-in knows the morning job by: its three calls are about nobody. */
+const MORNING = { id: '?' };
 /** Everything the engine was asked for him, as "GET /me/day?lang=en". */
 const callsFor = async (user: FixtureUser): Promise<string[]> =>
   (await seenByQareen(user)).seen.map((s) => `${s.method} ${s.path.replace('/api/v1/qareen', '')}`);
@@ -1936,6 +1941,90 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
         await expect(title(page, name), how).toHaveCount(0);
       }
     }
+  });
+
+  // ── 13. The day of a visit is RoutePro's ────────────────────────────────────
+
+  test('the morning job brings RoutePro’s plan: Today lists the shops of the plan and says so, not those of the CRM’s own day; with the engine down the next morning it still does', async ({
+    browser,
+  }) => {
+    const secret = process.env.CRON_SECRET;
+    notRunHere(!secret, 'CRON_SECRET is not set here: the morning job cannot be called');
+    // The job puts one plan in the place of all that is kept, and here that may be nobody's.
+    notRunHere((await db.routePlan.count()) > 0, 'this database keeps a plan of visits already');
+
+    const user = await salesman('PLAN');
+    const route = world.route('PLAN').code;
+    const code = temixCodeFor(world);
+    const planned = await world.addCustomer({
+      key: 'PLANNED',
+      temixCode: code,
+      branches: [{ key: 'S', route: 'PLAN', day: null }],
+    });
+    const ownDay = await world.addCustomer({
+      key: 'OWNDAY',
+      branches: [{ key: 'S', route: 'PLAN', day: 'TODAY' }],
+    });
+    const routePlan = {
+      version: '0123456789abcdef',
+      loadedAt: '2026-09-03T05:00:00.000Z',
+      planDate: '2026-09-03',
+      routes: [route],
+      columns: ['route', 'customerNo', 'branchCode', 'days'],
+      rows: [[route, code, null, 'SAT,SUN,MON,TUE,WED,THU']],
+    };
+    /** The counts of one run. Node's fetch: its key must not become a step of the report. */
+    const morning = async () => {
+      const res = await fetch(`http://127.0.0.1:${PORT}/api/cron/qareen-morning`, {
+        headers: { authorization: `Bearer ${secret}` },
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, unknown>;
+    };
+
+    const { page } = await phone(browser, user, { width: 320 });
+    const main = page.getByRole('main');
+    const today = async () => {
+      await page.goto('/today');
+      await settle(page, { heading: 'Good day, Salim' });
+    };
+    await today();
+    await expect(title(page, "Today's visits (1)")).toBeVisible();
+    await expect(main).toContainText(ownDay.legalName);
+    await expect(main).not.toContainText('RoutePro');
+
+    await planQareen(MORNING, { routePlan });
+    expect(await morning()).toMatchObject({ planShops: 1, planNotFound: 0, planUnchanged: 0 });
+    for (const when of ['the engine is up', 'the engine is down']) {
+      if (when === 'the engine is down') {
+        await planQareen(MORNING, { down: true });
+        await planQareen(user, { down: true });
+        expect(await morning()).toMatchObject({ unreachable: 1, planShops: null, dbErrors: 0 });
+      }
+      await today();
+      await expect(
+        words(page, 'Visit days from RoutePro, plan of 3 Sep 2026.'),
+        when
+      ).toBeVisible();
+      await expect(main, when).not.toContainText(ownDay.legalName);
+      if (OMAN_TODAY === 'FRI') {
+        // This run is on a Friday, and the plan has none.
+        await expect(title(page, "Today's visits (0)"), when).toBeVisible();
+        await expect(words(page, 'No visits today'), when).toBeVisible();
+      } else {
+        await expect(title(page, "Today's visits (1)"), when).toBeVisible();
+        await expect(main, when).toContainText(planned.legalName);
+      }
+      await expectNoSideScroll(page);
+
+      await link(page, 'Branches with no visit day (1)').click();
+      await expect(title(page, 'Branches with no visit day (1)'), when).toBeVisible();
+      await expect(main, when).toContainText('tell your supervisor which day you visit them');
+      await expect(main, when).toContainText(ownDay.legalName);
+      await expect(main, when).not.toContainText(planned.legalName);
+      await expectNoSideScroll(page);
+    }
+    expect(await callsFor(user), 'Today asked the engine for nothing').toEqual([]);
   });
 
   // The last one: it speaks for every story above.

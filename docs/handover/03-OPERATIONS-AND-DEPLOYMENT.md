@@ -50,7 +50,7 @@ and it says where they are out of date ([§2.5](#25-read-first-and-what-is-stale
 | Errors and traces | Sentry (`NEXT_PUBLIC_SENTRY_DSN`) | See [§10](#10-health-and-monitoring). |
 | CI, backups, drills, checks | GitHub Actions in this repository ([`.github/workflows/`](../../.github/workflows)) | See [§4.4](#44-what-ci-does-and-what-green-means) and [§9](#9-scheduled-jobs). |
 | Schedules | Vercel cron, GitHub Actions schedules, and cron-job.org (being retired) | See [§9](#9-scheduled-jobs). |
-| Salesman's companion (Qareen) | An engine on the NMWC sales dashboard, another system; the CRM server calls it | Off unless three Production variables are set. The CRM keeps nothing of it. One job a morning looks whether it is there ([§9](#9-scheduled-jobs), [OPERATIONS §5o](../OPERATIONS.md)). |
+| Salesman's companion (Qareen) | An engine on the NMWC sales dashboard, another system; the CRM server calls it | Off unless three Production variables are set. The CRM keeps nothing of it but RoutePro's plan of visits, for **Today**. One job a morning looks whether it is there ([§9](#9-scheduled-jobs), [OPERATIONS §5o](../OPERATIONS.md)). |
 
 Console links for each provider are in [OPERATIONS §2](../OPERATIONS.md#2-where-data-lives).
 [SECRETS-INVENTORY §2](../SECRETS-INVENTORY.md#2-runtime-variables-vercel--production--environment-variables)
@@ -523,7 +523,7 @@ The procedure is [OPERATIONS §4](../OPERATIONS.md#4-deploy). In short:
 |---|---|
 | Bad application code, no migration | Instant Rollback, then a revert PR. |
 | The insights dashboard (`/dashboard`) is slow or broken | `INSIGHTS_DASHBOARD_DISABLED=true` in Vercel Production, then **Redeploy**: the page shows a notice and links and runs no dashboard query. Or Instant Rollback (F2 has no migration). |
-| Qareen shows something wrong, or has to stop | In Vercel: Instant Rollback to a deployment made before its variables were set, or delete them and **Redeploy**; or the sales dashboard's administrator removes the key there. Which way when: [OPERATIONS §5o](../OPERATIONS.md). It has no migration. |
+| Qareen shows something wrong, or has to stop | In Vercel: Instant Rollback to a deployment made before its variables were set, or delete them and **Redeploy**; or the sales dashboard's administrator removes the key there. Which way when: [OPERATIONS §5o](../OPERATIONS.md). Its one migration, `20261227090000_routepro_plan` (the copy of RoutePro's plan), adds two tables that an older build does not look at: they stay. |
 | Bad code that shipped with a migration, and the old build works on the new schema | Instant Rollback. Revert the code but keep the migration (step 3). |
 | The migration itself broke production, or the old build cannot run on the new schema | **Not a rollback.** Reverting a migration is a separate, deliberate database change. Stop and plan it. Never revert a migration without the Tier B review ([HANDOVER §2](../HANDOVER.md#2-how-a-change-is-made-verified-and-merged-here) step 8). A fix-forward through [§4.2](#42-the-gates-in-order) may be the only cure. |
 | Bad data written (an import, a script, a mistake) | A database recovery, not an app rollback. Neon point-in-time recovery reaches back 7 days ([OPERATIONS §6.4](../OPERATIONS.md#64-runbook-a--neon-point-in-time-recovery)). |
@@ -944,7 +944,7 @@ Times are UTC. Oman is UTC+4, so `3-14` means 07:00–18:59 in Oman.
 | `retention-sweep` | The personal-data retention sweep | `30 3 * * *` | — | — | warning |
 | `email-drain` | F1 (2026-10-05, not yet merged): sends the notification e-mail digests; does nothing until `NOTIFY_EMAIL_ENABLED=on` ([OPERATIONS §5i](../OPERATIONS.md)) | `*/10 3-14 * * *` | — | — | warning |
 | `integrity-watch` | Checks the data every night, seals the ledgers and copies the seal to R2 ([OPERATIONS §5k](../OPERATIONS.md)) | `30 2 * * *` | — | — | warning |
-| `qareen-morning` | Sends the salesmen's accounts to Qareen's engine and asks whether it is up, takes the key and has made today's pages: if not, one alert, `qareen.morning`. Does nothing while Qareen is not connected ([OPERATIONS §5o](../OPERATIONS.md)) | `20 3 * * *` | — | — | warning |
+| `qareen-morning` | Sends the salesmen's accounts to Qareen's engine and asks whether it is up, takes the key and has made today's pages: if not, one alert, `qareen.morning`. Fetches RoutePro's plan of visits for **Today**. Does nothing while Qareen is not connected ([OPERATIONS §5o](../OPERATIONS.md)) | `20 3 * * *` | — | — | warning |
 | `db-backup` | The nightly encrypted dump | — | `db-backup.yml`, `0 2 * * *` | — | **critical**; `stale` after 40 h |
 | Restore drill | The monthly proof that a restore works | — | `restore-drill.yml`, `0 4 1 * *` | — | — |
 | R2 bucket settings | Checks backup retention and photo versioning | — | `r2-config.yml`, `0 5 * * *` | — | — |
@@ -1126,7 +1126,7 @@ start:
 | **R2 bucket settings** run is red | Which of its two checks failed | Expected until the admin tokens exist. The photo-versioning check stays red after that too, because R2 does not support versioning, until F02's backup half is decided ([§8](#8-backups-and-restores)). It never means a backup failed. |
 | A user quotes an error Reference | Vercel Logs and a Sentry search | [OPERATIONS §5g](../OPERATIONS.md#5g-finding-what-happened--logs-and-the-error-reference-item-10-2026-09-27) |
 | Every salesman reads "Qareen cannot be reached" | The `qareen.call` lines in Vercel's logs: the status and the `ref` | [OPERATIONS §5o](../OPERATIONS.md). The rest of the CRM is not affected |
-| An alert `qareen.morning`, or `qareen-morning:…` among the probe's `warnings` | Its scope: `pages`, `engine` or `key` | [OPERATIONS §5o](../OPERATIONS.md), "What watches it" |
+| An alert `qareen.morning`, or `qareen-morning:…` among the probe's `warnings` | Its scope: `pages`, `linked`, `engine` or `key`; for `planHeld` and `planLost` the counts of the run | [OPERATIONS §5o](../OPERATIONS.md), "What watches it" and "Visit days from RoutePro" |
 | A script fails with `B4: DELETE on "AuditLog" is forbidden` | Nothing is wrong: the audit tables are append-only | [OPERATIONS §5e](../OPERATIONS.md#5e-opening-an-audit-maintenance-window-owner-only) |
 | Bad data written | Stop the cause first | [OPERATIONS §6.2](../OPERATIONS.md#62-recovery-objectives), path A |
 

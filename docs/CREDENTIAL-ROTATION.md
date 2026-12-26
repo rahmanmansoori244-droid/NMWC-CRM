@@ -205,8 +205,9 @@ never logs it, and `lib/sentry-scrub.ts` redacts its exact value from error repo
 NMWC system (docs/OPERATIONS.md §5o). That system holds the same key under the same id
 (`NMWC_ENGINE_KEY_ID`). Whoever holds it can ask the engine as any linked salesman: his
 figures, what his customers owe, his notes, his chat, and the shops near his last position of
-that day, so roughly where he is. They can also send false positions in his name. Rotate it
-when it may have been seen, and when someone who held it leaves.
+that day, so roughly where he is. They can also send false positions in his name, and read
+RoutePro's plan of visits: the customer numbers of every route with their days, no name. Rotate
+it when it may have been seen, and when someone who held it leaves.
 
 The engine accepts two keys at a time, so nothing stops while you change it, as long as
 the engine goes first.
