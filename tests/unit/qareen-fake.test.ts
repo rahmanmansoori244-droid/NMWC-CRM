@@ -349,6 +349,9 @@ describe('the three calls of the morning job, which are about nobody', () => {
     const rows = [{ route: 'E2X-9', customerNo: 'ZZ4401', branchCode: null, days: ['SAT'] }];
     const body = { version: 'a1', planDate: '2031-03-01', routes: ['E2X-9'], rows };
     expect(await getQareenPlan()).toEqual({ state: 'answered', body });
+    await plan({ routePlan: { ...routePlan, noVisit: [['E2X-9', 'ZZ4402', 'MQ1', 'FRI']] } });
+    const noVisit = [{ route: 'E2X-9', customerNo: 'ZZ4402', branchCode: 'MQ1', parked: true }];
+    expect(await getQareenPlan()).toEqual({ state: 'answered', body: { ...body, noVisit } });
     await plan({ paths: { '/plan': 404 } });
     expect(await getQareenPlan()).toEqual({ state: 'unknown' });
     await plan({ paths: { '/plan': 500 } });

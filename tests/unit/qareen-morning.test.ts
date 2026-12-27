@@ -234,6 +234,7 @@ const routePlan = (customers: string[], more: Record<string, unknown> = {}) => (
 });
 const NO_PLAN = {
   planShops: 0,
+  planParked: 0,
   planNotFound: 0,
   planOtherRoute: 0,
   planUnchanged: 1,
@@ -530,7 +531,8 @@ describe('RoutePro’s plan, for Today', () => {
     (h.tables.customers[3]!.branches as { routeId: string }[])[0]!.routeId = 'another-route';
     await plan({ routePlan: routePlan([...THREE, 'ZZ1003', 'ZZ9999']) });
     const { body } = await run();
-    const counts = { planShops: 3, planNotFound: 1, planOtherRoute: 1, planHeld: 0, planLost: 0 };
+    const found = { planShops: 3, planParked: 0, planNotFound: 1, planOtherRoute: 1 };
+    const counts = { ...found, planHeld: 0, planLost: 0 };
     expect(plans(body)).toEqual({ ...counts, planUnchanged: 0 });
     expect(kept()).toEqual(['c-fixture-0-shop', 'c-fixture-1-shop', 'c-fixture-2-shop']);
     expect(h.tables.routePlans).toMatchObject([
@@ -540,6 +542,25 @@ describe('RoutePro’s plan, for Today', () => {
     // Rows that no shop is on are no warning: they stand there every morning.
     expect(probe()).toEqual(HEALTHY);
     expect(plans((await run()).body)).toEqual({ ...counts, planUnchanged: 1 });
+  });
+
+  it('the shops that are parked are kept and counted, and that is no warning', async () => {
+    const noVisit = [
+      ['E2X-9', 'ZZ1002', null, 'FRI'],
+      ['E2X-9', 'ZZ1003', null, ''],
+      // Not in the CRM, as many a closed shop: nobody misses a visit there.
+      ['E2X-9', 'ZZ9999', null, 'FRI'],
+    ];
+    await plan({ routePlan: routePlan(['ZZ1000', 'ZZ1001'], { noVisit }) });
+    const { body } = await run();
+    expect(plans(body)).toEqual({ ...NO_PLAN, planShops: 2, planParked: 1, planUnchanged: 0 });
+    expect(h.tables.branchPlans.map((s) => [s.branchId, s.parked])).toEqual([
+      ['c-fixture-0-shop', false],
+      ['c-fixture-1-shop', false],
+      ['c-fixture-2-shop', true],
+    ]);
+    expect(raised()).toEqual([]);
+    expect(probe()).toEqual(HEALTHY);
   });
 
   it('an empty or a much smaller answer: the old plan stays, a person should look, and there is no alert', async () => {
@@ -581,7 +602,8 @@ describe('RoutePro’s plan, for Today', () => {
   it('an engine that does not know the call yet: nothing is changed, and nothing is said', async () => {
     await plan({ paths: { '/plan': 404 } });
     const { body } = await run();
-    expect(plans(body)).toEqual({ ...NO_PLAN, planShops: null, planUnchanged: 0 });
+    const none = { planShops: null, planParked: null, planUnchanged: 0 };
+    expect(plans(body)).toEqual({ ...NO_PLAN, ...none });
     expect(h.tables.done).toEqual([]);
     expect(raised()).toEqual([]);
     expect(probe()).toEqual(HEALTHY);

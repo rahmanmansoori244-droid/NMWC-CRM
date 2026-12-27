@@ -3,14 +3,15 @@
  * (lib/route-plan-db.ts keepPlan) and of the morning job. On Postgres: tests/integration/route-plan.test.tsx.
  *
  * The stand-in keeps the rules of the tables that keepPlan leans on: one plan a route and one row a
- * shop, no shop without its route's plan, no row without a day, the shops go when their route's plan
- * does, and a transaction that fails leaves everything as it was. Every write is counted.
+ * shop, no shop without its route's plan, a day or the mark that it is parked and never both, the
+ * shops go when their route's plan does, and a transaction that fails leaves everything as it was.
+ * Every write is counted.
  */
 import { findCustomers, type FindCustomers } from './his-customers';
 
 type Row = Record<string, unknown>;
 export type RoutePlanRow = { routeId: string; version: string; planDate: Date | null };
-export type BranchPlanRow = { branchId: string; routeId: string; days: string[] };
+export type BranchPlanRow = { branchId: string; routeId: string; days: string[]; parked: boolean };
 export type PlanTables = {
   routes: { id: string; code: string }[];
   /** As tests/support/his-customers.ts makes them. */
@@ -98,13 +99,13 @@ export function planClient(t: PlanTables) {
           const customer = { deletedAt: customerOf(s.branchId)!.deletedAt };
           return { ...s, branch: { routeId, deletedAt, customer } };
         }),
-      createMany: async ({ data }: { data: BranchPlanRow[] }) => {
+      createMany: async ({ data }: { data: Omit<BranchPlanRow, 'parked'>[] }) => {
         await step(`shops ${data.length}`);
         const kept = new Set(t.branchPlans.map((s) => s.branchId));
-        for (const s of data) {
+        for (const s of data.map((x): BranchPlanRow => ({ parked: false, ...x }))) {
           if (kept.has(s.branchId)) throw new Error('a shop twice');
           if (!t.routePlans.some((r) => r.routeId === s.routeId)) throw new Error('no such plan');
-          if (s.days.length === 0) throw new Error('a shop without a day');
+          if (s.days.length > 0 === s.parked) throw new Error('BranchPlan_days_check');
           kept.add(s.branchId);
           t.branchPlans.push(structuredClone(s));
         }

@@ -859,4 +859,8 @@ export const PII_CLASSIFICATION: Record<string, Classification> = {
     subject: 'business-or-person',
     note: 'the days RoutePro plans a visit to this shop, like Branch.dayOfVisit; a copy that the next plan replaces',
   },
+  'BranchPlan.parked': {
+    subject: 'business-or-person',
+    note: 'RoutePro keeps this shop as closed and plans no visit to it; a copy that the next plan replaces',
+  },
 };

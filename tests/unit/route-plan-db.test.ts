@@ -9,7 +9,7 @@
  * The same on Postgres: tests/integration/route-plan.test.tsx. Every code is made up.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EnginePlan, PlanDay } from '@/lib/route-plan';
+import type { EnginePlan, NoVisitRow, PlanDay } from '@/lib/route-plan';
 import { HIS_ROUTE, madeUpCustomer, madeUpShop } from '../support/his-customers';
 import { planClient, planTables, writesOf } from '../support/plan-tables';
 
@@ -50,6 +50,11 @@ const planOf = (
   })),
   ...more,
 });
+/** And of the customers from `from` up to `to`, not that one: each of them is parked. */
+const parking = (from: number, to: number): { noVisit: NoVisitRow[] } => {
+  const rows = planOf(to).rows.slice(from);
+  return { noVisit: rows.map(({ days: _, ...shop }) => ({ ...shop, parked: true })) };
+};
 const keptShops = () => t.branchPlans.map((s) => s.branchId);
 
 beforeEach(() => {
@@ -76,17 +81,30 @@ describe('a plan takes the place of the one that is kept', () => {
   it('the first one: its routes, its shops and their days, and the day it was read', async () => {
     const rows = [...planOf(1).rows, ...planOf(2, {}, ['MON', 'THU']).rows.slice(1)];
     const kept = await keepPlan(planOf(0, { routes: ['E2X-9', 'E2X-8'], rows }));
-    expect(kept).toEqual({ outcome: 'replaced', shops: 2, notFound: 0, otherRoute: 0 });
+    expect(kept).toEqual({ outcome: 'replaced', shops: 2, parked: 0, notFound: 0, otherRoute: 0 });
     const read = new Date('2031-02-28T00:00:00.000Z');
     expect(t.routePlans).toEqual([
       { routeId: HIS_ROUTE, version: 'v1', planDate: read },
       { routeId: OTHER_ROUTE, version: 'v1', planDate: read },
     ]);
     expect(t.branchPlans).toEqual([
-      { branchId: 'c0-shop', routeId: HIS_ROUTE, days: ['SAT'] },
-      { branchId: 'c1-shop', routeId: HIS_ROUTE, days: ['MON', 'THU'] },
+      { branchId: 'c0-shop', routeId: HIS_ROUTE, days: ['SAT'], parked: false },
+      { branchId: 'c1-shop', routeId: HIS_ROUTE, days: ['MON', 'THU'], parked: false },
     ]);
     expect(h.cause).toEqual({ actorId: null, source: 'cron:qareen-morning' });
+  });
+
+  it('the shops that are parked too, by the same codes, and how many there are', async () => {
+    const answer = planOf(1, parking(1, 3));
+    answer.noVisit!.push({ ...answer.noVisit![0]!, customerNo: 'ZZ1003', parked: false });
+    const counts = { shops: 1, parked: 2, notFound: 0, otherRoute: 0 };
+    expect(await keepPlan(answer)).toEqual({ outcome: 'replaced', ...counts });
+    expect(t.branchPlans).toEqual([
+      { branchId: 'c0-shop', routeId: HIS_ROUTE, days: ['SAT'], parked: false },
+      { branchId: 'c1-shop', routeId: HIS_ROUTE, days: [], parked: true },
+      { branchId: 'c2-shop', routeId: HIS_ROUTE, days: [], parked: true },
+    ]);
+    expect(await keepPlan(answer)).toEqual({ outcome: 'unchanged', ...counts });
   });
 
   it('all is read behind the lock, so of two runs at once the second finds what the first has kept', async () => {
@@ -114,6 +132,7 @@ describe('a plan takes the place of the one that is kept', () => {
     expect(await keepPlan(planOf(4))).toEqual({
       outcome: 'unchanged',
       shops: 4,
+      parked: 0,
       notFound: 0,
       otherRoute: 0,
     });
@@ -130,6 +149,15 @@ describe('a plan takes the place of the one that is kept', () => {
     [
       'another day for one shop, whatever the version says',
       () => ({ rows: planOf(4).rows.map((r, i) => (i === 1 ? { ...r, days: ['THU'] } : r)) }),
+    ],
+    ['a shop that is parked now', () => ({ rows: planOf(3).rows, ...parking(3, 4) })],
+    [
+      'one more shop that is parked, and no other visit',
+      () => {
+        t.customers.push(madeUpCustomer('c4', 'ZZ1004'));
+        return parking(4, 5);
+      },
+      ['c0-shop', 'c1-shop', 'c2-shop', 'c3-shop', 'c4-shop'],
     ],
     [
       'a shop that the CRM has on another route since then',
@@ -177,6 +205,7 @@ describe('a plan takes the place of the one that is kept', () => {
     expect(await keepPlan(planOf(4))).toEqual({
       outcome: 'replaced',
       shops: 2,
+      parked: 0,
       notFound: 1,
       otherRoute: 1,
     });
@@ -186,11 +215,18 @@ describe('a plan takes the place of the one that is kept', () => {
     t.customers = customers(2_300);
     expect(await keepPlan(planOf(2_300))).toMatchObject({ outcome: 'replaced', shops: 2_300 });
     const lots = t.done.filter((d) => /^(customers|shops)/.test(d));
-    expect(lots).toEqual([
+    const inLots = [
       ...['customers 1000', 'customers 1000', 'customers 300'],
       ...['shops 1000', 'shops 1000', 'shops 300'],
-    ]);
+    ];
+    expect(lots).toEqual(inLots);
     expect(new Set(keptShops()).size).toBe(2_300);
+
+    // The parked ones among them are no lots of their own.
+    t.done.length = 0;
+    const counts = { outcome: 'replaced', shops: 1_500, parked: 800 };
+    expect(await keepPlan(planOf(1_500, parking(1_500, 2_300)))).toMatchObject(counts);
+    expect(t.done.filter((d) => /^(customers|shops)/.test(d))).toEqual(inLots);
   });
 });
 
@@ -199,6 +235,7 @@ describe('nothing is taken away by accident', () => {
     ['the engine has no plan on file', () => null],
     ['a plan without a row', () => planOf(0, { version: 'v2' })],
     ['a plan without a route', () => planOf(0, { version: 'v2', routes: [] })],
+    ['a plan that has every shop parked', () => planOf(0, { version: 'v2', ...parking(0, 4) })],
     [
       'a plan none of whose shops is found',
       () => {
@@ -232,6 +269,24 @@ describe('nothing is taken away by accident', () => {
       outcome: 'replaced',
       shops: 2,
     });
+  });
+
+  it('it is the visits that are compared: parked shops do not hide that these are gone', async () => {
+    await keepPlan(planOf(4));
+    const three = planOf(1, { version: 'v2', ...parking(1, 4) });
+    expect(await keepPlan(three)).toMatchObject({ outcome: 'held', shops: 4, parked: 0 });
+    // Half of the shops parked at once is a plan like any other.
+    const two = planOf(2, { version: 'v2', ...parking(2, 4) });
+    expect(await keepPlan(two)).toMatchObject({ outcome: 'replaced', shops: 2, parked: 2 });
+  });
+
+  it('nor do the parked ones that are kept hold a new plan back, when they are gone', async () => {
+    await keepPlan(planOf(1, parking(1, 4)));
+    // An answer that is held counts what is kept, not what it says itself.
+    expect(await keepPlan(null)).toMatchObject({ outcome: 'held', shops: 1, parked: 3 });
+    const without = planOf(1, { version: 'v2' });
+    expect(await keepPlan(without)).toMatchObject({ outcome: 'replaced', shops: 1, parked: 0 });
+    expect(keptShops()).toEqual(['c0-shop']);
   });
 
   it('shops that left every list of today in the meantime do not hold it back', async () => {

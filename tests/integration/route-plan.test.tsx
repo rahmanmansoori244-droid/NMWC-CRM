@@ -9,6 +9,8 @@
  *   - nothing is written when nothing has changed, and never a row of Branch or of its history;
  *   - a shop that has another route, or was archived, since the morning is on nobody's Today by the
  *     old plan;
+ *   - a shop that RoutePro has parked as closed is on neither of his lists, and no other shop of the
+ *     route is lost by it or told twice;
  *   - the runtime role can replace the plan, and cannot take a shop out of it.
  *
  *   RUN_ROUTE_PLAN=1 DATABASE_URL=… DIRECT_URL=… npx vitest run tests/integration/route-plan.test.tsx
@@ -21,7 +23,13 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { contextClient, src } from '@/lib/change-context';
-import type { EnginePlan, PlanDay, PlanRow } from '@/lib/route-plan';
+import {
+  PLAN_DAYS,
+  type EnginePlan,
+  type NoVisitRow,
+  type PlanDay,
+  type PlanRow,
+} from '@/lib/route-plan';
 import {
   assertNotProductionEnv,
   buildWorld,
@@ -79,6 +87,11 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     branchCode,
     days: days.split(',').filter(Boolean) as PlanDay[],
   });
+  /** A row without a visit: the shop is parked, or it is on no day at all. */
+  const closed = (letter: string, branchCode: string | null, parked = true): NoVisitRow => {
+    const { route, customerNo } = row(letter, branchCode, '');
+    return { route, customerNo, branchCode, parked };
+  };
   /** A and its branch MQ1 (B) on his route, C on the other; D is in nobody's plan. */
   const plan = (more: Partial<EnginePlan> = {}): EnginePlan => ({
     version: 'v1',
@@ -95,7 +108,7 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     Object.fromEntries(
       (await prisma.branchPlan.findMany()).map((s) => [
         Object.keys(shop).find((letter) => shop[letter] === s.branchId),
-        s.days.join(','),
+        s.parked ? 'parked' : s.days.join(','),
       ])
     );
   /** What he reads on Today, and the letters of the shops on it. */
@@ -195,6 +208,7 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     expect(await keepPlan(plan())).toEqual({
       outcome: 'replaced',
       shops: 3,
+      parked: 0,
       notFound: 0,
       otherRoute: 0,
     });
@@ -212,6 +226,48 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     expect((await today('FRI')).text).toContain("RoutePro's plan has no visits on a Friday");
     // Each man his own route.
     expect((await today('SAT', {}, salesmanB)).shops).toEqual(['C']);
+  });
+
+  it('a shop that is parked by itself does not get the days of its customer, and is on neither list', async () => {
+    const rows = [row('A', null, 'SAT,TUE'), row('C', null, 'SAT', codeOfB)];
+    // D is on no day in RoutePro: that is a shop without a day, and not a parked one.
+    const noVisit = [closed('A', 'MQ1'), closed('D', null, false)];
+    const counts = { shops: 2, parked: 1, notFound: 0, otherRoute: 0 };
+    expect(await keepPlan(plan({ rows, noVisit }))).toEqual({ outcome: 'replaced', ...counts });
+    expect(await daysOf()).toEqual({ A: 'SAT,TUE', B: 'parked', C: 'SAT' });
+    const visited = new Set<string>();
+    for (const day of PLAN_DAYS) {
+      const page = await today(day);
+      for (const letter of page.shops) visited.add(letter);
+      expect(page.text).toContain('Branches with no visit day (1)');
+      expect(page.text).not.toContain('parked');
+    }
+    const page = await today('SAT', NO_DAY);
+    expect(page.text).toContain(
+      'RoutePro has 1 more branch of your route parked as closed: nobody visits it, and it is not listed here.'
+    );
+    // Every shop of his route is told once: A on its days, D without one, and one that is parked.
+    expect([[...visited], page.shops]).toEqual([['A'], ['D']]);
+    expect(page.text).toContain('3 Route branches');
+
+    // An older engine again: B is one of those that the plain row stands for, as before.
+    expect(await keepPlan(plan({ rows }))).toMatchObject({ outcome: 'replaced', parked: 0 });
+    expect(await daysOf()).toEqual({ A: 'SAT,TUE', B: 'SAT,TUE', C: 'SAT' });
+  });
+
+  it('all the others have a day: the no-day view says so, and says where the parked ones are', async () => {
+    const rows = [row('A', 'MQ1', 'WED'), row('C', null, 'SAT', codeOfB)];
+    await keepPlan(plan({ rows, noVisit: [closed('A', null), closed('D', null)] }));
+    const page = await today('SAT', NO_DAY);
+    expect(page.shops).toEqual([]);
+    expect(page.text).toContain('Branches with no visit day (0)');
+    expect(page.text).toContain(
+      'RoutePro has 2 more branches of your route parked as closed: nobody visits them, and they are not listed here.'
+    );
+    expect(page.text).toContain('Every branch has a visit day or is parked');
+    expect(page.text).toContain('for every branch on your route that is not parked.');
+    // The other man reads nothing of it.
+    expect((await today('SAT', NO_DAY, salesmanB)).text).not.toContain('parked');
   });
 
   it('Qareen is not connected: Today is the CRM’s own day, whatever is kept', async () => {
@@ -244,23 +300,49 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
       prisma.$queryRaw`
         SELECT "id", xmin::text AS tx, ctid::text AS at FROM "RoutePlan"
         UNION ALL SELECT "id", xmin::text, ctid::text FROM "BranchPlan" ORDER BY 1`;
-    await keepPlan(plan());
+    const noVisit = [closed('D', null)];
+    await keepPlan(plan({ noVisit }));
     const before = await written();
-    expect(await keepPlan(plan())).toMatchObject({ outcome: 'unchanged', shops: 3 });
+    expect(await keepPlan(plan({ noVisit }))).toMatchObject({ outcome: 'unchanged', shops: 3 });
     expect(await written()).toEqual(before);
     // The other half: another version is written anew.
-    expect(await keepPlan(plan({ version: 'v2' }))).toMatchObject({ outcome: 'replaced' });
+    expect(await keepPlan(plan({ version: 'v2', noVisit }))).toMatchObject({ outcome: 'replaced' });
     expect(await written()).not.toEqual(before);
   });
 
-  it('an empty answer, or one of fewer than half of the shops: the old plan stays, whole', async () => {
-    await keepPlan(plan());
+  it('an empty answer, or one of fewer than half of the visited shops: the old plan stays, whole', async () => {
+    await keepPlan(plan({ noVisit: [closed('D', null)] }));
     const before = await kept();
+    const empty = plan({ version: 'v2', rows: [] });
     const small = plan({ version: 'v2', rows: [row('A', 'MQ1', 'THU')] });
-    for (const answer of [null, plan({ version: 'v2', rows: [] }), small]) {
-      expect(await keepPlan(answer)).toMatchObject({ outcome: 'held', shops: 3 });
+    // Shops that are parked do not stand in for visits, however many there are.
+    const noVisit = [closed('A', null), closed('D', null)];
+    for (const answer of [null, empty, small, { ...empty, noVisit }, { ...small, noVisit }]) {
+      expect(await keepPlan(answer)).toMatchObject({ outcome: 'held', shops: 3, parked: 1 });
       expect(await kept()).toEqual(before);
     }
+    // Nor do those that are kept count as visits, when an answer has none of them any more.
+    await prisma.routePlan.deleteMany({});
+    await keepPlan({ ...small, noVisit });
+    const alone = { ...small, version: 'v3' };
+    expect(await keepPlan(alone)).toMatchObject({ outcome: 'replaced', shops: 1, parked: 0 });
+  });
+
+  it('the database itself: a shop has a day at least, or it is parked, and never both', async () => {
+    await keepPlan(plan());
+    const put = (days: string, parked: string) =>
+      prisma.$executeRawUnsafe(
+        `UPDATE "BranchPlan" SET "days" = ${days}, "parked" = ${parked} WHERE "branchId" = $1`,
+        shop.A!
+      );
+    for (const days of ['NULL', "'{}'"]) {
+      await expect(put(days, 'false'), days).rejects.toThrow(/BranchPlan_days_check/);
+    }
+    await expect(put("'{SAT}'", 'true')).rejects.toThrow(/BranchPlan_days_check/);
+    // A mark that is neither yes nor no (not_null_violation): a CHECK would let it pass.
+    await expect(put("'{SAT}'", 'NULL')).rejects.toThrow(/23502/);
+    expect(await put("'{}'", 'true')).toBe(1);
+    expect(await put("'{SAT,TUE}'", 'false')).toBe(1);
   });
 
   it('the database says no in the middle of it: the old plan stays, whole', async () => {
@@ -277,13 +359,17 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     const same = await Promise.all([keepPlan(plan()), keepPlan(plan())]);
     expect(same.map((k) => k.outcome).sort()).toEqual(['replaced', 'unchanged']);
 
-    const other = plan({ version: 'v2', rows: [row('A', null, 'THU'), row('D', null, 'THU')] });
+    const noVisit = [closed('A', 'MQ1')];
+    const rows = [row('A', null, 'THU'), row('D', null, 'THU')];
+    const other = plan({ version: 'v2', rows, noVisit });
     await Promise.all([keepPlan(plan({ version: 'v3' })), keepPlan(other)]);
     const { routes } = await kept();
     const versions = [...new Set(routes.map((r) => r.version))];
     expect(versions).toHaveLength(1);
     expect(await daysOf()).toEqual(
-      versions[0] === 'v2' ? { A: 'THU', B: 'THU', D: 'THU' } : { A: 'SAT,TUE', B: 'WED', C: 'SAT' }
+      versions[0] === 'v2'
+        ? { A: 'THU', B: 'parked', D: 'THU' }
+        : { A: 'SAT,TUE', B: 'WED', C: 'SAT' }
     );
   });
 
@@ -313,6 +399,7 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
       expect(await second).toEqual({
         outcome: 'replaced',
         shops: 2,
+        parked: 0,
         notFound: 0,
         otherRoute: 1,
       });
@@ -380,6 +467,7 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
       expect(await keepPlan(plan())).toEqual({
         outcome: 'replaced',
         shops: 2,
+        parked: 0,
         notFound: 0,
         otherRoute: 1,
       });
@@ -389,6 +477,18 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
       expect((await today('SUN', {}, salesmanB)).shops).toEqual(['A']);
     } finally {
       await put(shop.A!, { routeId: w.route });
+    }
+
+    // One that is parked too: of the route it has now, no plan says that.
+    await keepPlan(plan({ noVisit: [closed('D', null)] }));
+    await put(shop.D!, { routeId: routeB });
+    try {
+      expect((await today('SAT', NO_DAY)).text).not.toContain('parked');
+      const there = await today('SAT', NO_DAY, salesmanB);
+      expect(there.shops).toEqual(['D']);
+      expect(there.text).not.toContain('parked');
+    } finally {
+      await put(shop.D!, { routeId: w.route });
     }
 
     await keepPlan(plan({ version: 'v3' }));
@@ -452,9 +552,10 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     try {
       const { keepPlan: keepAsApp } = await import('@/lib/route-plan-db');
       expect(await keepAsApp(plan())).toMatchObject({ outcome: 'replaced', shops: 3 });
-      const next = plan({ version: 'v2', rows: [row('A', null, 'MON'), row('D', null, 'MON')] });
-      expect(await keepAsApp(next)).toMatchObject({ outcome: 'replaced', shops: 3 });
-      expect(await daysOf()).toEqual({ A: 'MON', B: 'MON', D: 'MON' });
+      const rows = [row('A', null, 'MON'), row('A', 'MQ1', 'MON')];
+      const next = plan({ version: 'v2', rows, noVisit: [closed('D', null)] });
+      expect(await keepAsApp(next)).toMatchObject({ outcome: 'replaced', shops: 2, parked: 1 });
+      expect(await daysOf()).toEqual({ A: 'MON', B: 'MON', D: 'parked' });
     } finally {
       vi.doUnmock('@/lib/db');
       vi.resetModules();

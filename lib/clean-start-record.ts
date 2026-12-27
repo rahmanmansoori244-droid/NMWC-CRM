@@ -76,7 +76,7 @@ export const CLEAN_START_KIND_LABELS: Readonly<Record<string, string>> = {
   TemixNoticeSeen: 'Daily Temix notices already listed',
   TemixRouteMap: 'Daily Temix route map entries',
   RoutePlan: 'Routes with a plan of visits',
-  BranchPlan: 'Visit days in those plans (shops)',
+  BranchPlan: 'Shops in those plans',
   ExportJob: 'Exports',
   SavedView: 'Saved filters',
   AuditLog: 'Audit log entries',

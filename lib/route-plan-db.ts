@@ -38,9 +38,10 @@ const SET_LIMITS = Prisma.sql`
 export type KeptPlan = {
   /** `held`: the answer was empty, or much smaller than what is kept. That stays. */
   outcome: 'replaced' | 'unchanged' | 'held';
-  /** The shops of the plan that is kept now. */
+  /** The shops of the plan that is kept now: those with a visit, and those that are parked. */
   shops: number;
-  /** Rows of the answer whose shop the CRM does not have, or has on another route. */
+  parked: number;
+  /** Rows of a visit in the answer whose shop the CRM does not have, or has on another route. */
   notFound: number;
   otherRoute: number;
 };
@@ -69,14 +70,17 @@ export async function keepPlan(plan: EnginePlan | null): Promise<KeptPlan> {
           branchId: true,
           routeId: true,
           days: true,
+          parked: true,
           branch: {
             select: { routeId: true, deletedAt: true, customer: { select: { deletedAt: true } } },
           },
         },
       });
+      const visited = shops.filter((s) => !s.parked);
       const stays = (outcome: 'unchanged' | 'held'): KeptPlan => ({
         outcome,
-        shops: shops.length,
+        shops: visited.length,
+        parked: shops.length - visited.length,
         notFound,
         otherRoute,
       });
@@ -90,10 +94,16 @@ export async function keepPlan(plan: EnginePlan | null): Promise<KeptPlan> {
         version: plan.version,
         planDate,
       }));
-      if (asText(wanted, placed.shops) === asText(routes, shops)) return stays('unchanged');
+      // Only a parked shop has no day (CHECK BranchPlan_days_check): the days tell the two apart.
+      const wantedShops = [
+        ...placed.shops,
+        ...placed.parked.map((s) => ({ ...s, days: [], parked: true })),
+      ];
+      if (asText(wanted, wantedShops) === asText(routes, shops)) return stays('unchanged');
       // Much smaller than what Today can show now. A shop that was archived or has another route
-      // since then is on nobody's list any more, and does not count.
-      const shown = shops.filter(
+      // since then is on nobody's list any more, and does not count. Nor does a parked one, here or
+      // there: many of them must not hide that the visits are gone.
+      const shown = visited.filter(
         ({ routeId, branch: b }) => b.routeId === routeId && !b.deletedAt && !b.customer.deletedAt
       );
       if (placed.shops.length * 2 < shown.length) return stays('held');
@@ -101,8 +111,14 @@ export async function keepPlan(plan: EnginePlan | null): Promise<KeptPlan> {
       // The shops go with their route (ON DELETE CASCADE).
       await tx.routePlan.deleteMany({});
       await tx.routePlan.createMany({ data: wanted });
-      for (const some of inLots(placed.shops)) await tx.branchPlan.createMany({ data: some });
-      return { outcome: 'replaced', shops: placed.shops.length, notFound, otherRoute };
+      for (const some of inLots(wantedShops)) await tx.branchPlan.createMany({ data: some });
+      return {
+        outcome: 'replaced',
+        shops: placed.shops.length,
+        parked: placed.parked.length,
+        notFound,
+        otherRoute,
+      };
     },
     LIMITS
   );
@@ -115,7 +131,8 @@ async function crmShopsOf(
 ): Promise<[{ id: string; code: string }[], CrmCustomer[]]> {
   const routes = await tx.route.findMany({ select: { id: true, code: true } });
   const customers: CrmCustomer[] = [];
-  const codes = [...new Set(plan.rows.map((r) => engineCustomerCode(r.customerNo)))];
+  const rows = [...plan.rows, ...(plan.noVisit ?? [])];
+  const codes = [...new Set(rows.map((r) => engineCustomerCode(r.customerNo)))];
   // Customer.nmwcCode (unique) and Customer.temixCode are indexed, and Branch by customerId.
   for (const some of inLots(codes)) {
     const found = await tx.customer.findMany({
