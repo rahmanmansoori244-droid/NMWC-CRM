@@ -227,7 +227,7 @@ describe('a route with a plan', () => {
     expect(screen.getByText(`${LINE} ${TELL}`)).toBeTruthy();
     expect(
       screen.getByText(
-        'RoutePro has 2 more branches of your route parked as closed: nobody visits them, and they are not listed here.'
+        'RoutePro has 2 more branches of your route parked as closed. They have no visit day and are not listed here. If one of them is open, tell your supervisor.'
       )
     ).toBeTruthy();
   });
@@ -241,7 +241,7 @@ describe('a route with a plan', () => {
     expect(screen.getByRole('heading', { name: 'Branches with no visit day (0)' })).toBeTruthy();
     expect(
       screen.getByText(
-        'RoutePro has 1 more branch of your route parked as closed: nobody visits it, and it is not listed here.'
+        'RoutePro has 1 more branch of your route parked as closed. It has no visit day and is not listed here. If it is open, tell your supervisor.'
       )
     ).toBeTruthy();
     expect(screen.getByText('Every branch has a visit day or is parked')).toBeTruthy();
@@ -250,7 +250,7 @@ describe('a route with a plan', () => {
         "RoutePro's plan has a visit day for every branch on your route that is not parked."
       )
     ).toBeTruthy();
-    expect(words()).not.toMatch(/tell your supervisor/i);
+    expect(words()).not.toContain('which day you visit');
   });
 
   it('every branch is in the plan: it says so, and asks him for nothing', async () => {

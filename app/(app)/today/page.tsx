@@ -286,8 +286,8 @@ export default async function TodayPage({
         {parked > 0 && (
           <p className="mb-3 text-sm text-slate-600">
             {parked === 1
-              ? 'RoutePro has 1 more branch of your route parked as closed: nobody visits it, and it is not listed here.'
-              : `RoutePro has ${parked} more branches of your route parked as closed: nobody visits them, and they are not listed here.`}
+              ? 'RoutePro has 1 more branch of your route parked as closed. It has no visit day and is not listed here. If it is open, tell your supervisor.'
+              : `RoutePro has ${parked} more branches of your route parked as closed. They have no visit day and are not listed here. If one of them is open, tell your supervisor.`}
           </p>
         )}
         {/* The day is set through the enrichment form, which waits for

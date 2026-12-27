@@ -1953,23 +1953,23 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
     // The job puts one plan in the place of all that is kept, and here that may be nobody's.
     notRunHere((await db.routePlan.count()) > 0, 'this database keeps a plan of visits already');
 
-    const user = await salesman('PLAN');
-    const route = world.route('PLAN').code;
+    const user = await salesman('RPPLAN');
+    const route = world.route('RPPLAN').code;
     const code = temixCodeFor(world);
     const planned = await world.addCustomer({
       key: 'PLANNED',
       temixCode: code,
-      branches: [{ key: 'S', route: 'PLAN', day: null }],
+      branches: [{ key: 'S', route: 'RPPLAN', day: null }],
     });
     const ownDay = await world.addCustomer({
       key: 'OWNDAY',
-      branches: [{ key: 'S', route: 'PLAN', day: 'TODAY' }],
+      branches: [{ key: 'S', route: 'RPPLAN', day: 'TODAY' }],
     });
     const closedCode = temixCodeFor(world);
     const parked = await world.addCustomer({
       key: 'PARKED',
       temixCode: closedCode,
-      branches: [{ key: 'S', route: 'PLAN', day: 'TODAY' }],
+      branches: [{ key: 'S', route: 'RPPLAN', day: 'TODAY' }],
     });
     const routePlan = {
       version: '0123456789abcdef',
@@ -2037,7 +2037,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
       await expect(
         words(
           page,
-          'RoutePro has 1 more branch of your route parked as closed: nobody visits it, and it is not listed here.'
+          'RoutePro has 1 more branch of your route parked as closed. It has no visit day and is not listed here. If it is open, tell your supervisor.'
         ),
         when
       ).toBeVisible();
