@@ -10,6 +10,10 @@
  *
  * A row without a branch code stands for the head office, and for every branch of that customer on
  * that route that has no row of its own there.
+ *
+ * The plan also names shops that nobody visits (`noVisit`), most of them parked: RoutePro keeps a
+ * closed shop on the Friday alone. Their rows mean a shop in the same way, so a branch that is
+ * parked by itself does not get the days of its customer's plain row. A visit goes before a parking.
  */
 import type { DayOfWeek } from '@prisma/client';
 import { APP_CUSTOMER_CODE, formatBranchCode } from './codes';
@@ -29,6 +33,10 @@ export type PlanDay = (typeof PLAN_DAYS)[number];
 
 /** A shop on a route. `branchCode`: null in a row without one. */
 export type PlanRow = EngineShop & { route: string; days: PlanDay[] };
+/** A shop without a visit: `parked` on the Friday, or on no day at all. */
+export type NoVisitRow = EngineShop & { route: string; parked: boolean };
+type AnyRow = PlanRow | NoVisitRow;
+const isVisit = (row: AnyRow): row is PlanRow => 'days' in row;
 /** RoutePro's plan, as the engine sends it (lib/qareen/schema.ts parsePlan). */
 export type EnginePlan = {
   /** It changes when, and only when, a route or a row does. */
@@ -38,6 +46,8 @@ export type EnginePlan = {
   /** Every route that has a plan, also one without a visit from Saturday to Thursday. */
   routes: string[];
   rows: PlanRow[];
+  /** An older engine does not send it. */
+  noVisit?: NoVisitRow[];
 };
 
 type CrmShop = { id: string; branchCode: string; routeId: string };
@@ -48,13 +58,18 @@ export type PlacedPlan = {
   /** The routes of the CRM that have a plan, by id. */
   routeIds: string[];
   shops: { branchId: string; routeId: string; days: PlanDay[] }[];
-  /** Rows of the plan whose shop the CRM does not have, or has on another route. */
+  /** The shops that are parked, on those routes. None of them has a visit. */
+  parked: { branchId: string; routeId: string }[];
+  /**
+   * Rows of a visit whose shop the CRM does not have, or has on another route: nobody makes it. The
+   * rows without a visit are not counted, for a closed shop is often not in the CRM.
+   */
   notFound: number;
   otherRoute: number;
 };
 
 export function placePlan(
-  plan: Pick<EnginePlan, 'routes' | 'rows'>,
+  plan: Pick<EnginePlan, 'routes' | 'rows' | 'noVisit'>,
   routes: readonly { id: string; code: string }[],
   customers: readonly CrmCustomer[]
 ): PlacedPlan {
@@ -67,16 +82,21 @@ export function placePlan(
   let notFound = 0;
   let otherRoute = 0;
   const visits = new Map<string, { routeId: string; days: Set<PlanDay> }>();
-  const visit = (shop: CrmShop, days: readonly PlanDay[]) => {
+  const parked = new Map<string, string>();
+  const put = (shop: CrmShop, row: AnyRow) => {
+    if (!isVisit(row)) {
+      if (row.parked) parked.set(shop.id, shop.routeId);
+      return;
+    }
     const v = visits.get(shop.id) ?? { routeId: shop.routeId, days: new Set<PlanDay>() };
-    for (const d of days) v.days.add(d);
+    for (const d of row.days) v.days.add(d);
     visits.set(shop.id, v);
   };
 
-  for (const rows of ofOneCustomerOnOneRoute(plan.rows)) {
+  for (const rows of ofOneCustomerOnOneRoute([...plan.rows, ...(plan.noVisit ?? [])])) {
     const customer = byCode.get(engineCustomerCode(rows[0]!.customerNo));
     if (!customer) {
-      notFound += rows.length;
+      notFound += rows.filter(isVisit).length;
       continue;
     }
     const own = customer.nmwcCode;
@@ -91,8 +111,9 @@ export function placePlan(
       const shop = shopOf(own, row, here);
       if (shop) {
         taken.add(shop.id);
-        visit(shop, row.days);
-      } else if (shopOf(own, row, elsewhere)) otherRoute += 1;
+        put(shop, row);
+      } else if (!isVisit(row)) continue;
+      else if (shopOf(own, row, elsewhere)) otherRoute += 1;
       else notFound += 1;
     }
     // The shops of a customer made in the app have codes of the CRM's own. When the plan names a
@@ -102,35 +123,39 @@ export function placePlan(
       (b) => !taken.has(b.id) && (!headOfficeOnly || b.branchCode === formatBranchCode(own, 1))
     );
     for (const row of rows.filter((r) => r.branchCode === null)) {
-      for (const shop of left) visit(shop, row.days);
-      if (left.length > 0) continue;
+      for (const shop of left) put(shop, row);
+      if (left.length > 0 || !isVisit(row)) continue;
       const isElsewhere = here.length === 0 ? elsewhere.length > 0 : shopOf(own, row, elsewhere);
       if (isElsewhere) otherRoute += 1;
       else notFound += 1;
     }
   }
 
-  // A route none of whose rows was found is a route without a plan here: its salesman would read
-  // that RoutePro sends him nowhere. One that comes without a row has a plan, and it is empty.
+  // A route none of whose visits was found is a route without a plan here: its salesman would read
+  // that RoutePro sends him nowhere. One that comes without a visit has a plan, and it is empty.
   const found = new Set([...visits.values()].map((v) => v.routeId));
   const withRows = new Set(plan.rows.map((r) => capitalCode(r.route)));
   const empty = plan.routes.map(capitalCode).filter((code) => !withRows.has(code));
   const emptyIds = empty.flatMap((code) => routeOf.get(code) ?? []);
+  const withPlan = new Set([...found, ...emptyIds]);
 
   return {
-    routeIds: [...new Set([...found, ...emptyIds])],
+    routeIds: [...withPlan],
     shops: [...visits].map(([branchId, v]) => ({
       branchId,
       routeId: v.routeId,
       days: PLAN_DAYS.filter((d) => v.days.has(d)),
     })),
+    parked: [...parked]
+      .filter(([branchId, routeId]) => !visits.has(branchId) && withPlan.has(routeId))
+      .map(([branchId, routeId]) => ({ branchId, routeId })),
     notFound,
     otherRoute,
   };
 }
 
-function ofOneCustomerOnOneRoute(rows: readonly PlanRow[]): PlanRow[][] {
-  const groups = new Map<string, PlanRow[]>();
+function ofOneCustomerOnOneRoute(rows: readonly AnyRow[]): AnyRow[][] {
+  const groups = new Map<string, AnyRow[]>();
   for (const row of rows) {
     const key = JSON.stringify([capitalCode(row.route), engineCustomerCode(row.customerNo)]);
     const group = groups.get(key);

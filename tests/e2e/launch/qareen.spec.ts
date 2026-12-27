@@ -1945,7 +1945,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
 
   // ── 13. The day of a visit is RoutePro's ────────────────────────────────────
 
-  test('the morning job brings RoutePro’s plan: Today lists the shops of the plan and says so, not those of the CRM’s own day; with the engine down the next morning it still does', async ({
+  test('the morning job brings RoutePro’s plan: Today lists the shops of the plan and says so, not those of the CRM’s own day, and a parked one is on neither list; with the engine down the next morning it still does', async ({
     browser,
   }) => {
     const secret = process.env.CRON_SECRET;
@@ -1965,6 +1965,12 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
       key: 'OWNDAY',
       branches: [{ key: 'S', route: 'PLAN', day: 'TODAY' }],
     });
+    const closedCode = temixCodeFor(world);
+    const parked = await world.addCustomer({
+      key: 'PARKED',
+      temixCode: closedCode,
+      branches: [{ key: 'S', route: 'PLAN', day: 'TODAY' }],
+    });
     const routePlan = {
       version: '0123456789abcdef',
       loadedAt: '2026-09-03T05:00:00.000Z',
@@ -1972,6 +1978,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
       routes: [route],
       columns: ['route', 'customerNo', 'branchCode', 'days'],
       rows: [[route, code, null, 'SAT,SUN,MON,TUE,WED,THU']],
+      noVisit: [[route, closedCode, null, 'FRI']],
     };
     /** The counts of one run. Node's fetch: its key must not become a step of the report. */
     const morning = async () => {
@@ -1989,17 +1996,20 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
       await settle(page, { heading: 'Good day, Salim' });
     };
     await today();
-    await expect(title(page, "Today's visits (1)")).toBeVisible();
+    await expect(title(page, "Today's visits (2)")).toBeVisible();
     await expect(main).toContainText(ownDay.legalName);
+    await expect(main).toContainText(parked.legalName);
     await expect(main).not.toContainText('RoutePro');
 
     await planQareen(MORNING, { routePlan });
-    expect(await morning()).toMatchObject({ planShops: 1, planNotFound: 0, planUnchanged: 0 });
+    const counts = { planShops: 1, planParked: 1, planNotFound: 0, planUnchanged: 0 };
+    expect(await morning()).toMatchObject(counts);
     for (const when of ['the engine is up', 'the engine is down']) {
       if (when === 'the engine is down') {
         await planQareen(MORNING, { down: true });
         await planQareen(user, { down: true });
-        expect(await morning()).toMatchObject({ unreachable: 1, planShops: null, dbErrors: 0 });
+        const none = { unreachable: 1, planShops: null, planParked: null, dbErrors: 0 };
+        expect(await morning()).toMatchObject(none);
       }
       await today();
       await expect(
@@ -2007,6 +2017,7 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
         when
       ).toBeVisible();
       await expect(main, when).not.toContainText(ownDay.legalName);
+      await expect(main, when).not.toContainText(parked.legalName);
       if (OMAN_TODAY === 'FRI') {
         // This run is on a Friday, and the plan has none.
         await expect(title(page, "Today's visits (0)"), when).toBeVisible();
@@ -2022,6 +2033,14 @@ test.describe('Qareen, with an engine', { tag: ['@qareen'] }, () => {
       await expect(main, when).toContainText('tell your supervisor which day you visit them');
       await expect(main, when).toContainText(ownDay.legalName);
       await expect(main, when).not.toContainText(planned.legalName);
+      await expect(main, when).not.toContainText(parked.legalName);
+      await expect(
+        words(
+          page,
+          'RoutePro has 1 more branch of your route parked as closed: nobody visits it, and it is not listed here.'
+        ),
+        when
+      ).toBeVisible();
       await expectNoSideScroll(page);
     }
     expect(await callsFor(user), 'Today asked the engine for nothing').toEqual([]);

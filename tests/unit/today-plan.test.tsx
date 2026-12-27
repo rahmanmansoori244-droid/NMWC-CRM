@@ -16,7 +16,7 @@ type Shop = {
   branchName: string;
   routeId: string;
   dayOfVisit: string | null;
-  plan: { routeId: string; days: string[] } | null;
+  plan: { routeId: string; days: string[]; parked: boolean } | null;
   deletedAt: Date | null;
   customer: { id: string; deletedAt: Date | null };
 };
@@ -57,12 +57,13 @@ vi.mock('@/lib/db', () => {
       if (key === 'customer') return s.customer.deletedAt === (asked as Where).deletedAt;
       if (key !== 'plan') throw new Error(`not known: ${key}`);
       const [[how, of], ...more] = Object.entries(asked as Where) as [[string, Where]];
-      const { routeId, days, ...rest } = of;
+      const { routeId, days, parked, ...rest } = of;
       if (more.length > 0 || Object.keys(rest).length > 0) throw new Error('not known');
       const has = (days as { has: string } | undefined)?.has;
       const fits =
         s.plan !== null &&
         s.plan.routeId === routeId &&
+        (parked === undefined || s.plan.parked === parked) &&
         (has === undefined || s.plan.days.includes(has));
       if (how === 'is') return fits;
       if (how === 'isNot') return !fits;
@@ -90,7 +91,10 @@ vi.mock('@/lib/db', () => {
         },
       },
       branch: {
-        count: async ({ where }: { where: Where }) => found(where).length,
+        count: async ({ where }: { where: Where }) => {
+          if (JSON.stringify(where).includes('"parked":true')) h.asked.push('parked');
+          return found(where).length;
+        },
         findMany: async ({ where, skip, take }: { where: Where; skip: number; take: number }) =>
           found(where).slice(skip, skip + take),
       },
@@ -110,7 +114,9 @@ const shop = (n: number, more: Partial<Shop> = {}): Shop => ({
   customer: { id: `customer-${n}`, deletedAt: null },
   ...more,
 });
-const planned = (...days: string[]) => ({ plan: { routeId: 'route-a', days } });
+const planned = (...days: string[]) => ({ plan: { routeId: 'route-a', days, parked: false } });
+/** RoutePro has it parked as closed. */
+const PARKED = { plan: { routeId: 'route-a', days: [], parked: true } };
 const today = (search: Record<string, string> = {}) =>
   TodayPage({ searchParams: Promise.resolve(search) });
 const listed = () => screen.queryAllByTestId('visit').map((el) => el.textContent);
@@ -135,7 +141,7 @@ beforeEach(() => {
     shop(4, { dayOfVisit: 'MON' }),
     shop(5),
     // Moved here in the CRM since the morning: its days are those of the other route.
-    shop(6, { plan: { routeId: 'route-b', days: ['MON'] } }),
+    shop(6, { plan: { routeId: 'route-b', days: ['MON'], parked: false } }),
     // And one that was moved away, one that was archived, one of an archived customer.
     shop(7, { ...planned('MON'), routeId: 'route-b' }),
     shop(8, { ...planned('MON'), deletedAt: new Date(0) }),
@@ -182,7 +188,7 @@ describe('a route with a plan', () => {
     expect(await days('TUE')).toEqual(theirs(3));
   });
 
-  it('branches with no visit day: the shops the plan does not name, and what he can do about it', async () => {
+  it('branches with no visit day: the shops the plan has no day for, and what he can do about it', async () => {
     render(await today({ view: 'no-day' }));
     expect(listed()).toEqual(theirs(4, 5, 6));
     expect(screen.getByRole('heading', { name: 'Branches with no visit day (3)' })).toBeTruthy();
@@ -191,6 +197,60 @@ describe('a route with a plan', () => {
     // To set the CRM's day would change nothing on this page.
     expect(words()).not.toMatch(SET_IT);
     expect(screen.getByRole('link', { name: "Today's visits (2)" })).toBeTruthy();
+    expect(words()).not.toContain('parked');
+  });
+
+  it('a shop that is parked is on neither list, and the one of no day says where they are', async () => {
+    h.shops.push(
+      shop(10, PARKED),
+      // Whatever day the CRM has for it.
+      shop(11, { ...PARKED, dayOfVisit: 'MON' }),
+      // It says nothing of a shop that was parked on another route and moved here since the morning,
+      shop(12, { plan: { routeId: 'route-b', days: [], parked: true } }),
+      // nor of one that was moved away, or that the CRM has archived, or its customer.
+      shop(13, { ...PARKED, routeId: 'route-b' }),
+      shop(14, { ...PARKED, deletedAt: new Date(0) }),
+      shop(15, { ...PARKED, customer: { id: 'customer-15', deletedAt: new Date(0) } })
+    );
+    render(await today());
+    expect(listed()).toEqual(theirs(1, 2));
+    expect(screen.getByRole('link', { name: 'Branches with no visit day (4)' })).toBeTruthy();
+    expect(words()).not.toContain('parked');
+    // The tile counts them: 1 to 6, 10, 11 and 12.
+    expect(screen.getByText('Route branches').previousElementSibling!.textContent).toBe('9');
+    cleanup();
+
+    render(await today({ view: 'no-day' }));
+    expect(listed()).toEqual(theirs(4, 5, 6, 12));
+    expect(screen.getByRole('heading', { name: 'Branches with no visit day (4)' })).toBeTruthy();
+    expect(screen.getByText('Showing 4 of 4 branches · Page 1 of 1')).toBeTruthy();
+    expect(screen.getByText(`${LINE} ${TELL}`)).toBeTruthy();
+    expect(
+      screen.getByText(
+        'RoutePro has 2 more branches of your route parked as closed: nobody visits them, and they are not listed here.'
+      )
+    ).toBeTruthy();
+  });
+
+  it.each([
+    ['all the others have a visit day', [shop(1, planned('MON')), shop(2, PARKED)]],
+    ['there is no other one', [shop(2, PARKED)]],
+  ])('only a parked branch has no day, and that is what it says: %s', async (_what, shops) => {
+    h.shops = shops;
+    render(await today({ view: 'no-day' }));
+    expect(screen.getByRole('heading', { name: 'Branches with no visit day (0)' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'RoutePro has 1 more branch of your route parked as closed: nobody visits it, and it is not listed here.'
+      )
+    ).toBeTruthy();
+    expect(screen.getByText('Every branch has a visit day or is parked')).toBeTruthy();
+    expect(
+      screen.getByText(
+        "RoutePro's plan has a visit day for every branch on your route that is not parked."
+      )
+    ).toBeTruthy();
+    expect(words()).not.toMatch(/tell your supervisor/i);
   });
 
   it('every branch is in the plan: it says so, and asks him for nothing', async () => {
@@ -284,6 +344,7 @@ describe('nothing has changed', () => {
       cleanup();
       const without = await page(search);
       expect(h.asked.length).toBeGreaterThan(0);
+      expect(h.asked).not.toContain('parked');
 
       // There is a plan, and nobody has connected Qareen here: it is not even looked for.
       h.plan = { routeId: 'route-a', planDate: null };

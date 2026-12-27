@@ -102,18 +102,24 @@ export default async function TodayPage({
   const route = routeBranchWhere(me.ownedRouteId);
   // Owner decision 2026-12-26: RoutePro is the master of the visit day. When its
   // plan has his route, the two lists are the shops the plan sends him to today
-  // and those it does not name. Else, and while Qareen is not connected, they
-  // come from the CRM's own day, as before.
+  // and those it has no day for. A shop that RoutePro has parked as closed is on
+  // neither; the no-day view says how many there are. Else, and while Qareen is
+  // not connected, the lists come from the CRM's own day, as before.
   const scheduledWhere: Prisma.BranchWhereInput = plan
     ? { ...route, plan: { is: { routeId: me.ownedRouteId, days: { has: today } } } }
     : { ...route, dayOfVisit: today };
   const undatedWhere: Prisma.BranchWhereInput = plan
     ? { ...route, plan: { isNot: { routeId: me.ownedRouteId } } }
     : { ...route, dayOfVisit: null };
-  const [scheduled, undated, total] = await Promise.all([
+  const [scheduled, undated, total, parked] = await Promise.all([
     prisma.branch.count({ where: scheduledWhere }),
     prisma.branch.count({ where: undatedWhere }),
     prisma.branch.count({ where: route }),
+    plan && noDay
+      ? prisma.branch.count({
+          where: { ...route, plan: { is: { routeId: me.ownedRouteId, parked: true } } },
+        })
+      : 0,
   ]);
   const listed = noDay ? undated : scheduled;
   // RoutePro's plan has no Friday. A list that is empty on any other day is empty
@@ -277,6 +283,13 @@ export default async function TodayPage({
             )}
           </p>
         )}
+        {parked > 0 && (
+          <p className="mb-3 text-sm text-slate-600">
+            {parked === 1
+              ? 'RoutePro has 1 more branch of your route parked as closed: nobody visits it, and it is not listed here.'
+              : `RoutePro has ${parked} more branches of your route parked as closed: nobody visits them, and they are not listed here.`}
+          </p>
+        )}
         {/* The day is set through the enrichment form, which waits for
             approval: say so, or a submitted branch staying here reads as lost. */}
         {!plan && noDay && undated > 0 && (
@@ -303,10 +316,10 @@ export default async function TodayPage({
         </div>
         {branches.length === 0 && noDay ? (
           <EmptyState
-            title="Every branch has a visit day"
+            title={`Every branch has a visit day${parked > 0 ? ' or is parked' : ''}`}
             description={
               plan
-                ? "RoutePro's plan has a visit day for every branch on your route."
+                ? `RoutePro's plan has a visit day for every branch on your route${parked > 0 ? ' that is not parked' : ''}.`
                 : 'No branch on your route is missing its visit day.'
             }
           />

@@ -1733,14 +1733,17 @@ model RoutePlan {
   shops BranchPlan[]
 }
 
-// BranchPlan: this shop is visited on these days, says the plan of route routeId. The days count
-// only while the CRM has the shop on that same route: every reader asks for both.
+// BranchPlan: this shop is visited on these days, says the plan of route routeId, or it is parked:
+// RoutePro keeps it there as closed, and nobody visits it. That counts only while the CRM has the
+// shop on that same route: every reader asks for both.
 model BranchPlan {
   id       String      @id @default(cuid())
   branchId String      @unique
   routeId  String
-  // Never empty (CHECK BranchPlan_days_check): a shop without a day has no row here.
+  // A day at least, or parked, and never both (CHECK BranchPlan_days_check). A shop that the plan
+  // has on no day at all has no row here.
   days     DayOfWeek[]
+  parked   Boolean     @default(false)
 
   branch    Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   routePlan RoutePlan @relation(fields: [routeId], references: [routeId], onDelete: Cascade)

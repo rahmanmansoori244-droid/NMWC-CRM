@@ -331,13 +331,20 @@ const nearby = z
 
 /** Above any plan there can be: the rows of a longer answer are not looked at one by one. */
 const MAX_PLAN_ROWS = 20_000;
-const planRow = z.object({
+const planShop = {
   route: text,
   customerNo: text,
   /** Null: the customer's plain code. */
   branchCode: text.nullable().transform((v) => v?.trim() || null),
+};
+const planRow = z.object({
+  ...planShop,
   days: text.transform((v) => v.split(',')).pipe(z.array(z.enum(PLAN_DAYS))),
 });
+/** A shop without a visit: on the Friday alone, where RoutePro parks a closed one, or on no day. */
+const noVisitRow = z
+  .object({ ...planShop, days: z.enum(['FRI', '']) })
+  .transform(({ days, ...shop }) => ({ ...shop, parked: days === 'FRI' }));
 const planHead = { version: text, planDate: orNull(isoDay), routes: z.array(text) };
 /**
  * Whole or not at all: a row that is left out would take a shop off somebody's list of today. A
@@ -347,13 +354,17 @@ const plan = z
   .object({
     ...planHead,
     columns: z.array(text).max(20),
-    rows: z.array(z.array(z.unknown())).max(MAX_PLAN_ROWS),
+    rows: z.array(z.array(z.unknown())),
+    /** An older engine does not send it. */
+    noVisit: z.array(z.array(z.unknown())).optional(),
   })
-  .transform(({ columns, rows, ...head }) => ({
-    ...head,
-    rows: rows.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i]]))),
-  }))
-  .pipe(z.object({ ...planHead, rows: z.array(planRow) }));
+  .refine(({ rows, noVisit = [] }) => rows.length + noVisit.length <= MAX_PLAN_ROWS)
+  .transform(({ columns, rows, noVisit, ...head }) => {
+    const named = (list: unknown[][]) =>
+      list.map((row) => Object.fromEntries(columns.map((name, i) => [name, row[i]])));
+    return { ...head, rows: named(rows), ...(noVisit && { noVisit: named(noVisit) }) };
+  })
+  .pipe(z.object({ ...planHead, rows: z.array(planRow), noVisit: z.array(noVisitRow).optional() }));
 
 export type Chip = z.output<typeof chip>;
 export type Item = z.output<typeof item>;

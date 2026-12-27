@@ -554,8 +554,9 @@ live branch is in his regions, can archive a customer. Archive is a soft delete
 - **RoutePro's plan goes first** (owner decision 2026-12-26; only while Qareen is connected,
   4.19). On a route that has a plan in RoutePro, both lists and their counts go by the CRM's copy
   of that plan (`RoutePlan`, `BranchPlan`; `lib/route-plan-db.ts`) and not by
-  `Branch.dayOfVisit`: the shops that have today among their days, and those that the plan does
-  not name. The morning job brings the plan (4.15); the page never waits for the dashboard.
+  `Branch.dayOfVisit`: the shops that have today among their days, and those that the plan has no
+  day for. A shop that RoutePro has parked as closed is on neither; the no-day view says how many
+  there are. The morning job brings the plan (4.15); the page never waits for the dashboard.
   Everything else goes on reading `dayOfVisit`
   ([OPERATIONS §5o](../OPERATIONS.md), "Visit days from RoutePro").
 - There is no status filter, so closed branches are listed too.
@@ -960,7 +961,7 @@ erDiagram
 | `ImportBatch`, `ImportRow` | One upload and its rows. | `kind` `CUSTOMER` or `ACCOUNT`; promote lease fields. Rows keep `state` (`ImportRowState`, default `PENDING`), `raw`, `parsed`, `issues`, `corrections`, exclusion fields. |
 | `TemixSyncBatch` | One outbound Temix batch. | `customerIds` is a **JSON snapshot**, not a relation. `markedLoadedAt` when the Steward confirms. |
 | `Notification` | An in-app message, and the e-mail outbox. | `kind` (`NotificationKind`), `readAt`; `emailedAt`, `emailStatus`, `emailAttempts`, `emailLeaseUntil` (`lib/email/`). |
-| `RoutePlan`, `BranchPlan` | The CRM's copy of RoutePro's plan of visits: which routes have one, and on which days it names which shop. | The morning job replaces both as a whole. `Branch.dayOfVisit` is the CRM's own day and stays as it is. A copy: no history, no seal. |
+| `RoutePlan`, `BranchPlan` | The CRM's copy of RoutePro's plan of visits: which routes have one, on which days each shop is visited, and which shops are parked as closed. | The morning job replaces both as a whole. `Branch.dayOfVisit` is the CRM's own day and stays as it is. A copy: no history, no seal. |
 | Others | `Channel`, `SubChannel` (the channel taxonomy), `SavedView`, `RateLimit`, `CronHeartbeat`, `CronRun`, `CodeSequence`, `ExportJob` (unused). | |
 
 **Raw-SQL objects the schema file does not show** (partial unique indexes, trigram

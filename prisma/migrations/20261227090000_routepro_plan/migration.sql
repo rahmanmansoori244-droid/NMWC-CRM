@@ -9,7 +9,8 @@
 --
 --   RoutePlan    one row for each route that has a plan: the plan's version, the
 --                day RoutePro was read, and when the CRM took it.
---   BranchPlan   this shop is visited on these days, says the plan of its route.
+--   BranchPlan   this shop is visited on these days, says the plan of its route, or
+--                it is parked: RoutePro keeps it as closed, and nobody visits it.
 --
 -- A copy of what another system says: the morning job replaces it as a whole
 -- (lib/route-plan-db.ts). So there is no history, seal or trigger on it, and no
@@ -48,6 +49,7 @@ CREATE TABLE "BranchPlan" (
     "branchId" TEXT NOT NULL,
     "routeId" TEXT NOT NULL,
     "days" "DayOfWeek"[],
+    "parked" BOOLEAN NOT NULL DEFAULT false,
 
     CONSTRAINT "BranchPlan_pkey" PRIMARY KEY ("id")
 );
@@ -72,10 +74,11 @@ ALTER TABLE "BranchPlan" ADD CONSTRAINT "BranchPlan_routeId_fkey" FOREIGN KEY ("
 
 -- ── 2. A CHECK (Prisma ignores it, as PurgeSummary_rule_check) ─────────────
 
--- A shop without a day would be on no list of Today: not on that of a day, and
--- not among the shops that the plan does not name.
+-- A shop with neither a day nor the mark would be on no list of Today, and nothing
+-- would say so: not on that of a day, not among those without a day, not among the
+-- parked ones. And one that is visited is not parked.
 ALTER TABLE "BranchPlan" ADD CONSTRAINT "BranchPlan_days_check"
-  CHECK (COALESCE(cardinality("days"), 0) > 0);
+  CHECK ((COALESCE(cardinality("days"), 0) > 0) <> "parked");
 
 -- ── 3. The runtime role, where it exists ───────────────────────────────────
 

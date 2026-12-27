@@ -2082,6 +2082,35 @@ describe('the calls of the morning job', () => {
     expect(logged()).toMatchObject(planLine('plan'));
   });
 
+  it('and the shops that nobody visits: on the Friday, where the closed ones are parked, or on no day', async () => {
+    const noVisit = [
+      ['FRI', 2, 'E2X-9', null, 'ZZ4403'],
+      ['', 1, 'E2X-9', ' MQ2 ', 'ZZ4402'],
+    ];
+    // The columns are said once, for both lists.
+    const columns = ['days', 'week', 'route', 'branchCode', 'customerNo'];
+    const rows = [
+      ['SAT,TUE', 2, 'E2X-9', null, 'ZZ4401'],
+      ['MON', 1, 'E2X-9', 'MQ 1', 'ZZ4402'],
+    ];
+    answer = says200({ ...PLAN, columns, rows, noVisit });
+    const read = [
+      { route: 'E2X-9', customerNo: 'ZZ4403', branchCode: null, parked: true },
+      { route: 'E2X-9', customerNo: 'ZZ4402', branchCode: 'MQ2', parked: false },
+    ];
+    expect(await getQareenPlan()).toEqual({ state: 'answered', body: { ...READ, noVisit: read } });
+    answer = says200({ ...PLAN, noVisit: [] });
+    expect(await getQareenPlan()).toEqual({ state: 'answered', body: { ...READ, noVisit: [] } });
+    expect(logged()).toMatchObject([...planLine('plan'), ...planLine('plan')]);
+  });
+
+  it('an engine that does not send that list is read as before, and nothing stands in its place', async () => {
+    answer = says200(PLAN);
+    const r = await getQareenPlan();
+    expect(r).toMatchObject({ state: 'answered' });
+    expect(Object.keys((r as { body: object }).body)).toEqual(Object.keys(READ));
+  });
+
   it('no plan on file is an answer too', async () => {
     answer = says200(null);
     expect(await getQareenPlan()).toEqual({ state: 'answered', body: null });
@@ -2096,6 +2125,7 @@ describe('the calls of the morning job', () => {
 
   // One row that is left out would take one shop off somebody's Today, and nobody would know.
   const GOOD = PLAN.rows[0]!;
+  const CLOSED = ['E2X-9', 'ZZ4403', null, 'FRI'];
   it.each<[string, Record<string, unknown> | string | undefined]>([
     ['a Friday among the days', { rows: [GOOD, ['E2X-9', 'ZZ4402', null, 'THU,FRI']] }],
     ['a day in small letters', { rows: [GOOD, ['E2X-9', 'ZZ4402', null, 'sat']] }],
@@ -2112,6 +2142,15 @@ describe('the calls of the morning job', () => {
     ['no version', { version: undefined }],
     ['a word in its place', 'none'],
     ['nothing in its place', undefined],
+    // And one row of the other list would bring a parked shop back among those without a day.
+    ['a visit among the shops without one', { noVisit: [CLOSED, ['E2X-9', 'Z', null, 'SAT']] }],
+    ['a Friday beside another day there', { noVisit: [CLOSED, ['E2X-9', 'Z', null, 'THU,FRI']] }],
+    ['a Friday in small letters there', { noVisit: [CLOSED, ['E2X-9', 'Z', null, 'fri']] }],
+    ['no word about the day there', { noVisit: [CLOSED, ['E2X-9', 'Z', null]] }],
+    ['a customer that is a number there', { noVisit: [CLOSED, ['E2X-9', 7, null, 'FRI']] }],
+    ['a row that is an object there', { noVisit: [CLOSED, { route: 'E2X-9' }] }],
+    ['null in the place of that list', { noVisit: null }],
+    ['a number in the place of that list', { noVisit: 3 }],
   ])('the plan is taken whole or not at all: %s', async (_name, change) => {
     answer = says200(typeof change === 'object' ? { ...PLAN, ...change } : change);
     expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
@@ -2143,10 +2182,20 @@ describe('the calls of the morning job', () => {
     answer = says200({ ...PLAN, rows: rows(20_001) });
     expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
     expect(logged().at(-1)!.line.code).toBe('bad_shape');
+    // They are the rows of both lists together.
+    const noVisit = (n: number) => Array.from({ length: n }, () => ['R', 'Z', null, 'FRI']);
+    answer = says200({ ...PLAN, rows: rows(12_000), noVisit: noVisit(8_000) });
+    expect(await getQareenPlan()).toMatchObject({
+      state: 'answered',
+      body: { rows: { length: 12_000 }, noVisit: { length: 8_000 } },
+    });
+    answer = says200({ ...PLAN, rows: rows(12_000), noVisit: noVisit(8_001) });
+    expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
+    expect(logged().at(-1)!.line.code).toBe('bad_shape');
   });
 
-  it('half a megabyte of empty rows does not hold the server', async () => {
-    answer = says200({ ...PLAN, rows: Array.from({ length: 170_000 }, () => []) });
+  it.each(['rows', 'noVisit'])('half a megabyte of empty %s: the server goes on', async (list) => {
+    answer = says200({ ...PLAN, [list]: Array.from({ length: 170_000 }, () => []) });
     const from = performance.now();
     expect(await getQareenPlan()).toEqual({ state: 'unreachable' });
     expect(performance.now() - from).toBeLessThan(2_000);

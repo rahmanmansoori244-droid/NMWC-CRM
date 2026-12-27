@@ -138,8 +138,9 @@ async function handle(req: NextRequest) {
     shutOut,
     unreachable: !isUp && !keyRefused ? 1 : 0,
     keyRefused: keyRefused ? 1 : 0,
-    // The plan that is kept now, and the rows of today's answer that no shop of the CRM is on.
+    // The plan that is kept now, and the visits in today's answer that no shop of the CRM is on.
     planShops: kept?.shops ?? null,
+    planParked: kept?.parked ?? null,
     planNotFound: kept?.notFound ?? 0,
     planOtherRoute: kept?.otherRoute ?? 0,
     planUnchanged: kept?.outcome === 'unchanged' ? 1 : 0,

@@ -135,7 +135,7 @@ These were found while writing the user guides. Most are defaults that nobody de
 
 #### A1.6 Today lists closed branches — P2
 
-- **What.** Today shows every live branch on the route whose visit day is today, including closed or suspended ones. The counts and the no-visit-day view use the same rule. So it is too where RoutePro's plan says the days (A11).
+- **What.** Today shows every live branch on the route whose visit day is today, including closed or suspended ones. The counts and the no-visit-day view use the same rule. So it is too where RoutePro's plan says the days, except for the shops that are parked there as closed (A11).
 - **Why it matters.** Salesmen plan visits to shops that are closed, and the counts are inflated.
 - **Where.** `app/(app)/today/page.tsx:34` (`routeBranchWhere`). AUDITOR-BRIEF §6 says: "There is no status filter". The test is `tests/unit/today-pagination.test.tsx`.
 - **Options.** Hide closed branches, or list them last with a badge.
@@ -443,7 +443,7 @@ Built: a salesman's day, his chat and the shops near him, drawn from an engine o
 
 - **A shop on another route.** What the CRM has on another route than RoutePro is on nobody's Today by the plan; it is only counted (`planOtherRoute`). Whose route is right is a person's to say, shop by shop.
 - **Day of visit stays in the update form,** with the hint that the visit day of this route comes from RoutePro, and on the customer's page, in the exports and in "No visit day" on the CRM's Dashboard page it is still the CRM's own day. The form for a new customer asks for it too, without the hint. Whether it is still wanted for such a route is the owner's to say.
-- **A Friday in RoutePro is not sent.** A branch that has no other day there comes without a row. When its customer has a row without a branch code too, the CRM takes that branch for one of those the plain row stands for, and shows it on that row's days.
+- **The shops that RoutePro has parked as closed** (there they are on the Friday alone) are on neither list of Today. The view of the branches without a visit day says how many the route has, not which: that is seen in RoutePro. It needs the dashboard's release that sends them. With the one before it they stand on that view, and a branch that is parked by itself is shown on the days of its customer's row without a branch code.
 - **A move or a new shop in the CRM is seen by the plan the next morning,** not the same day.
 - **A plan that is rightly less than half as large** waits for a person (OPERATIONS §5o).
 - **Not tried:** the job on Vercel's own clock and the real database under its load.

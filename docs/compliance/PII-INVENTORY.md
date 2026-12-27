@@ -7,7 +7,7 @@
 
 Every column the database stores, classified by whose personal data it is. This file is generated: the classification lives beside the code in `lib/compliance/pii-classification.ts`, and `tests/unit/pii-classification.test.ts` fails if a column is added without a decision. It is the factual annex to `docs/compliance/DATA-RESIDENCY-REGISTER.md`.
 
-**631 stored columns across 45 tables** — Customer contact: 32 · Employee: 114 · Customer entity (personal if a sole establishment): 56 · Not personal data: 429.
+**632 stored columns across 45 tables** — Customer contact: 32 · Employee: 114 · Customer entity (personal if a sole establishment): 57 · Not personal data: 429.
 
 ## Columns holding personal data
 
@@ -387,6 +387,7 @@ Every column the database stores, classified by whose personal data it is. This 
 | Column | Subject | Kind | Note |
 |---|---|---|---|
 | `days` | Customer entity (personal if a sole establishment) | — | the days RoutePro plans a visit to this shop, like Branch.dayOfVisit; a copy that the next plan replaces |
+| `parked` | Customer entity (personal if a sole establishment) | — | RoutePro keeps this shop as closed and plans no visit to it; a copy that the next plan replaces |
 
 ## Tables with no personal data
 
