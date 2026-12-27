@@ -442,7 +442,7 @@ Built: a salesman's day, his chat and the shops near him, drawn from an engine o
 **RoutePro's visit days on Today: known and left.**
 
 - **A shop on another route.** What the CRM has on another route than RoutePro is on nobody's Today by the plan; it is only counted (`planOtherRoute`). Whose route is right is a person's to say, shop by shop.
-- **Day of visit stays in the update form,** with the hint that the visit day of this route comes from RoutePro, and on the customer's page and in the exports it is still the CRM's own day. Whether it is still wanted for such a route is the owner's to say.
+- **Day of visit stays in the update form,** with the hint that the visit day of this route comes from RoutePro, and on the customer's page, in the exports and in "No visit day" on the CRM's Dashboard page it is still the CRM's own day. The form for a new customer asks for it too, without the hint. Whether it is still wanted for such a route is the owner's to say.
 - **A Friday in RoutePro is not sent.** A branch that has no other day there comes without a row. When its customer has a row without a branch code too, the CRM takes that branch for one of those the plain row stands for, and shows it on that row's days.
 - **A move or a new shop in the CRM is seen by the plan the next morning,** not the same day.
 - **A plan that is rightly less than half as large** waits for a person (OPERATIONS §5o).

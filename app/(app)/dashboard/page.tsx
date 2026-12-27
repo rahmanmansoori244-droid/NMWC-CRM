@@ -21,6 +21,7 @@ import { comparisonFor, type Comparison } from '@/lib/insights/compare';
 import { highlights, highlightsCoverage } from '@/lib/insights/highlights';
 import { insightsDashboardDisabled, WAVE_DEADLINE_MS, withinDeadline } from '@/lib/insights/rollout';
 import type { DashboardQuery } from '@/lib/insights/url';
+import { qareenConfigured } from '@/lib/qareen/config';
 import { STATUS_ROLES } from '@/lib/service-levels';
 import { InsightFilters, type RouteOption } from './InsightFilters';
 import {
@@ -144,7 +145,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     canOpenApprovals: role === 'MANAGER',
     canOpenStatus: STATUS_ROLES.includes(role),
   };
-  const items = highlights(insights, ctx.periodPhrase, comparison.kind);
+  const items = highlights(insights, ctx.periodPhrase, comparison.kind, qareenConfigured());
   const baselineNotes = historyNotes(period, comparison);
   const viewName = describeView(scope, options.regions);
 

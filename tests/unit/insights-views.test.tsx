@@ -173,6 +173,15 @@ describe('What stands out', () => {
     expect(text).toMatch(/Half of the branches located on the map sit in 2 squares/);
   });
 
+  it('visit days: with Qareen connected a Today list can come from RoutePro’s plan, and the sentence says so', () => {
+    const says = (...more: [boolean?]) =>
+      highlights(data, 'in the last 30 days', 'compare', ...more).find((i) => i.key === 'visit-day')!.text;
+    expect(says()).toBe("30 open branches have no visit day (17%), so no day of a salesman's Today list includes them.");
+    expect(says(true)).toBe(
+      "30 open branches have no visit day in the CRM (17%), so a salesman's Today list includes them only where RoutePro's plan does."
+    );
+  });
+
   it('an idle route stays idle when another route’s salesman updated a customer it shares', () => {
     const shared: Insights = {
       ...data,

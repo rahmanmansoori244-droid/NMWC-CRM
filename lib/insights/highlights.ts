@@ -43,8 +43,15 @@ export function concentration(heat: HeatData): { squares: number; sharePct: numb
 /**
  * `comparison`: whether the period before may be compared (lib/insights/compare.ts).
  * When it may not, no sentence says up, down or "none in the period before".
+ * `withRoutePro`: Qareen is connected, so a Today list can come from RoutePro's plan and not from
+ * the visit day that is counted here, the CRM's own (lib/route-plan-db.ts).
  */
-export function highlights(data: Insights, periodPhrase: string, comparison: Comparison['kind']): Highlight[] {
+export function highlights(
+  data: Insights,
+  periodPhrase: string,
+  comparison: Comparison['kind'],
+  withRoutePro = false
+): Highlight[] {
   const out: Highlight[] = [];
 
   if (data.created.ok) {
@@ -114,12 +121,15 @@ export function highlights(data: Insights, periodPhrase: string, comparison: Com
       }.`,
     });
     if (s.total.openNoDay > 0) {
+      const [where, then] = withRoutePro
+        ? [' in the CRM', "a salesman's Today list includes them only where RoutePro's plan does"]
+        : ['', "no day of a salesman's Today list includes them"];
       out.push({
         key: 'visit-day',
-        text: `${fmt(s.total.openNoDay)} open branch${s.total.openNoDay === 1 ? ' has' : 'es have'} no visit day (${pct(
+        text: `${fmt(s.total.openNoDay)} open branch${s.total.openNoDay === 1 ? ' has' : 'es have'} no visit day${where} (${pct(
           s.total.openNoDay,
           s.total.open
-        )}%), so no day of a salesman's Today list includes them.`,
+        )}%), so ${then}.`,
       });
     }
   }

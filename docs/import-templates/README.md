@@ -99,7 +99,7 @@ One sheet named **Customers** (must stay the first sheet) + an Instructions tab.
 > the app so the chain runs. A held row shows the reason on the row; the rest of
 > the batch still loads, and you can fix the sheet and re-upload.
 | `channel` | optional | the CRM channel **code**: `HORECA`, `MODERN_TRADE`, `GENERAL_TRADE`, `CONVENIENCE_AND_GAS`, `ECOMMERCE`, `HOME_OFFICE_DELIVERY`, `INSTITUTIONS`. Anything else → held for review. |
-| `day_of_visit` | optional | the journey-plan visit day for this branch: `SAT` `SUN` `MON` `TUE` `WED` `THU` `FRI`. Drives the salesman's **Today** list. |
+| `day_of_visit` | optional | the journey-plan visit day for this branch: `SAT` `SUN` `MON` `TUE` `WED` `THU` `FRI`. Drives the salesman's **Today** list, except on a route that has a plan in RoutePro while Qareen is connected ([OPERATIONS §5o](../OPERATIONS.md), "Visit days from RoutePro"). |
 | `customer_status` | optional | `ACTIVE` (default) or `CLOSED`. A customer with any ACTIVE branch stays ACTIVE. Read only for a customer or shop the load **creates** — see below. |
 
 ### Re-loading customers that are already in the CRM
