@@ -244,7 +244,7 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     }
     const page = await today('SAT', NO_DAY);
     expect(page.text).toContain(
-      'RoutePro has 1 more branch of your route parked as closed: nobody visits it, and it is not listed here.'
+      'RoutePro has 1 more branch of your route parked as closed. It has no visit day and is not listed here. If it is open, tell your supervisor.'
     );
     // Every shop of his route is told once: A on its days, D without one, and one that is parked.
     expect([[...visited], page.shops]).toEqual([['A'], ['D']]);
@@ -262,7 +262,7 @@ describe.skipIf(!ENABLED)('RoutePro’s plan of visits', () => {
     expect(page.shops).toEqual([]);
     expect(page.text).toContain('Branches with no visit day (0)');
     expect(page.text).toContain(
-      'RoutePro has 2 more branches of your route parked as closed: nobody visits them, and they are not listed here.'
+      'RoutePro has 2 more branches of your route parked as closed. They have no visit day and are not listed here. If one of them is open, tell your supervisor.'
     );
     expect(page.text).toContain('Every branch has a visit day or is parked');
     expect(page.text).toContain('for every branch on your route that is not parked.');
