@@ -165,6 +165,8 @@ describe('a route with a plan', () => {
     // The other list has the shops the plan does not name on this route: 4, 5 and 6.
     expect(screen.getByRole('link', { name: 'Branches with no visit day (3)' })).toBeTruthy();
     expect(words()).not.toContain('tell your supervisor');
+    // The tile counts his whole route, in the plan or not.
+    expect(screen.getByText('Route branches').previousElementSibling!.textContent).toBe('6');
   });
 
   it('a shop of several days a week is there on each of them', async () => {
@@ -294,6 +296,15 @@ describe('nothing has changed', () => {
       expect(await page(search)).not.toBe(without);
     }
   );
+
+  it('a route without a plan on which every branch has a day: its words are as they were', async () => {
+    h.plan = null;
+    h.shops = [shop(1, { dayOfVisit: 'SAT' })];
+    render(await today({ view: 'no-day' }));
+    expect(screen.getByText('Every branch has a visit day')).toBeTruthy();
+    expect(screen.getByText('No branch on your route is missing its visit day.')).toBeTruthy();
+    expect(words()).not.toContain('RoutePro');
+  });
 
   it('a Friday without a plan is a day like the others', async () => {
     h.plan = null;

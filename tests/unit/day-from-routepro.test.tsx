@@ -130,6 +130,7 @@ describe('the day of visit in the update form', () => {
     expect(first!.says).toBe('On your route the visit day comes from RoutePro.');
     // The field works as before: the CRM still keeps a day of its own.
     expect(first!.select.value).toBe('SUN');
+    expect(first!.select.disabled).toBe(false);
     fireEvent.change(first!.select, { target: { value: 'TUE' } });
     expect(days()[0]!.select.value).toBe('TUE');
   });

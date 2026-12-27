@@ -366,6 +366,24 @@ describe('what each role is shown', () => {
     expect(container.querySelectorAll('svg rect title')).toHaveLength(2);
   });
 
+  it('visit days and Today: as it was until Qareen is connected, and then with RoutePro’s plan in mind', async () => {
+    const says = async () => {
+      await open();
+      const { textContent } = screen.getByText(/open branches have no visit day/);
+      cleanup();
+      return textContent;
+    };
+    vi.stubEnv('VERCEL_ENV', '');
+    vi.stubEnv('NMWC_ENGINE_URL', 'https://engine.example.test');
+    vi.stubEnv('NMWC_ENGINE_KEY_ID', 'made-up');
+    vi.stubEnv('NMWC_ENGINE_KEY', '');
+    expect(await says()).toMatch(/no visit day \(\d+%\), so no day of a salesman's Today list includes them\.$/);
+    vi.stubEnv('NMWC_ENGINE_KEY', 'z'.repeat(43));
+    expect(await says()).toMatch(
+      /no visit day in the CRM \(\d+%\), so a salesman's Today list includes them only where RoutePro's plan does\.$/
+    );
+  });
+
   it('every card says what it counts', async () => {
     const { container } = await open();
     const cards = container.querySelectorAll('section[aria-labelledby]');
